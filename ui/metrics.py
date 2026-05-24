@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import json
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -20,7 +21,72 @@ def _get_closed_trades():
     return rows
 
 
+def _get_model_info():
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT ruta_archivo, fecha_entrenamiento, metricas_json "
+            "FROM model_versions WHERE agent_name='PredictionAgent' AND activo=1 "
+            "ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    return row
+
+
+def _render_retrain_section():
+    st.subheader("🔄 Reentrenamiento de modelos")
+
+    model_row = _get_model_info()
+    col_a, col_b = st.columns(2)
+
+    with col_a:
+        if model_row:
+            ruta, fecha_ent, metricas_str = model_row
+            metricas = json.loads(metricas_str) if metricas_str else {}
+            acc = metricas.get("accuracy_test", None)
+            st.info(
+                f"**Modelo activo:** `{Path(ruta).name}`  \n"
+                f"**Accuracy:** {acc:.4f} ({acc:.1%})" if acc else "**Accuracy:** desconocido"
+            )
+            st.caption(f"Último entrenamiento: {(fecha_ent or '—')[:19]}")
+        else:
+            st.warning("No hay registro de versión activa del modelo en la DB.")
+
+    with col_b:
+        if st.button("🔄 Reentrenar modelos ahora", use_container_width=True, type="primary"):
+            with st.spinner("Ejecutando reentrenamiento... (puede tardar varios minutos)"):
+                try:
+                    from training.retrain_scheduler import reentrenar_modelos
+                    resultado = reentrenar_modelos()
+                except Exception as exc:
+                    st.error(f"Error durante el reentrenamiento: {exc}")
+                    return
+
+            status = resultado.get("status")
+            if status == "skipped":
+                st.warning(resultado.get("razon", "Sin trades suficientes."))
+            elif status == "completado":
+                res = resultado.get("resultado", "")
+                acc_ant = resultado.get("acc_anterior", 0)
+                acc_nva = resultado.get("acc_nueva", 0)
+                diff    = resultado.get("diferencia", 0)
+                if res == "mejorado":
+                    st.success(
+                        f"✅ Modelo actualizado — Accuracy: {acc_ant:.4f} → {acc_nva:.4f} "
+                        f"({diff:+.4f})"
+                    )
+                else:
+                    st.warning(
+                        f"⚠️ Modelo archivado (peor) — Accuracy: {acc_ant:.4f} → {acc_nva:.4f} "
+                        f"({diff:+.4f}). Modelo anterior sigue activo."
+                    )
+                st.rerun()
+            else:
+                st.error(f"Estado desconocido: {resultado}")
+
+    st.divider()
+
+
 def render_metrics():
+    _render_retrain_section()
     rows = _get_closed_trades()
 
     if not rows:
