@@ -1,0 +1,48 @@
+# Fase 1 — Capa de Datos
+
+## Contexto
+Proyecto trading-agents. Fase 0 completa. Entorno virtual en venv. 
+Base del proyecto en C:\trading-agents.
+
+## Módulo 1: data/db.py
+Crear módulo de base de datos SQLite con las siguientes tablas:
+- market_data: id, timestamp, open, high, low, close, volume
+- agent_outputs: id, timestamp, agent_name, output_json, confidence
+- trades: id, fecha_apertura, fecha_cierre, direccion, precio_entrada, precio_salida, tamano, stop, take, motivo_cierre, pnl, snapshot_id
+- agent_snapshots: id, timestamp, outputs_json
+- feedback: id, trade_id, agent_name, texto, valoracion, timestamp
+- conversations: id, timestamp, role, agent_name, mensaje
+- model_versions: id, agent_name, ruta_archivo, fecha_entrenamiento, metricas_json, activo
+
+Funciones requeridas:
+- crear_tablas()
+- insertar_vela(df_row)
+- obtener_ultimas_velas(n)
+- insertar_output_agente(agent_name, output_json, confidence)
+- obtener_ultimos_outputs()
+
+Verificacion: correr el archivo y confirmar que storage/trading.db existe.
+
+## Módulo 2: data/yfinance_loader.py
+Tres funciones:
+- descargar_historico(ticker, years=5): descarga datos diarios e inserta en SQLite sin duplicados
+- descargar_vela_reciente(ticker, interval="1m"): descarga la vela mas reciente e inserta si no existe
+- cargar_dataframe(n_velas=200): lee las ultimas N velas de SQLite y devuelve DataFrame listo para agentes
+
+Verificacion: correr el archivo, descargar historico completo e imprimir cuantas velas se insertaron.
+
+## Módulo 3: data/scheduler.py
+Script que cada 60 segundos:
+- Llama a descargar_vela_reciente()
+- Imprime timestamp, precio de cierre actual y total de velas en la base
+- Corre indefinidamente hasta Ctrl+C
+
+Verificacion: correr 2-3 minutos, confirmar que descarga velas nuevas, detener con Ctrl+C.
+
+## Cierre
+Hacer commit con el mensaje: feat: fase 1 completa - capa de datos lista
+
+## Instrucciones generales
+- Activar venv antes de correr cualquier cosa: venv\Scripts\activate
+- Si algo falla, diagnosticar y corregir antes de continuar
+- Confirmar resultado al terminar cada modulo
