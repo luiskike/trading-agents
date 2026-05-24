@@ -1,0 +1,79 @@
+import sys
+import yaml
+from pathlib import Path
+from datetime import date
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import pandas_ta as ta
+from agents.base import AgentBase
+from data.db import connect
+
+# NQ/MNQ tick size en puntos
+TICK_SIZE = 0.25
+
+
+class RiskAgent(AgentBase):
+    def __init__(self):
+        super().__init__("RiskAgent")
+        cfg_path = Path(__file__).parent.parent / "config.yaml"
+        with open(cfg_path) as f:
+            cfg = yaml.safe_load(f)
+        self.capital = float(cfg["trading"]["capital_inicial"])
+        self.valor_por_tick = float(cfg["trading"]["valor_tick_mnq"])
+
+    def _drawdown_hoy(self) -> float:
+        today = date.today().isoformat()
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(pnl), 0.0) FROM trades WHERE fecha_cierre >= ?",
+                (today,)
+            ).fetchone()
+        return float(row[0])
+
+    def analizar(self, df):
+        if len(df) < 20:
+            raise ValueError("Se necesitan al menos 20 velas para calcular ATR.")
+
+        df = df.copy()
+        atr_series = ta.atr(df["high"], df["low"], df["close"], length=14)
+        atr = float(atr_series.iloc[-1])
+        precio_actual = float(df["close"].iloc[-1])
+
+        riesgo_max  = self.capital * 0.01       # 1 % del capital
+        stop_puntos = 2 * atr
+        take_puntos = 3 * atr
+
+        stop_ticks = stop_puntos / TICK_SIZE
+        tamano = riesgo_max / (stop_ticks * self.valor_por_tick)
+        tamano = max(1, round(tamano))
+
+        stop_loss   = round(precio_actual - stop_puntos, 2)
+        take_profit = round(precio_actual + take_puntos, 2)
+
+        drawdown = self._drawdown_hoy()
+        limite_drawdown = self.capital * 0.03
+        operar = drawdown > -limite_drawdown
+
+        if operar:
+            explicacion = (
+                f"Riesgo OK. Tamaño: {tamano} contrato(s). "
+                f"Stop: {stop_puntos:.1f} pts | Target: {take_puntos:.1f} pts | ATR: {atr:.1f}."
+            )
+        else:
+            explicacion = (
+                f"Operación BLOQUEADA. Drawdown del día: ${drawdown:.2f} "
+                f"supera límite de ${-limite_drawdown:.2f}."
+            )
+
+        output = {
+            "tamano_posicion": tamano,
+            "stop_loss": stop_loss,
+            "take_profit": take_profit,
+            "atr": round(atr, 2),
+            "drawdown_hoy": round(drawdown, 2),
+            "operar": operar,
+            "explicacion": explicacion,
+        }
+
+        self.guardar_output(output, 1.0)
+        return output
