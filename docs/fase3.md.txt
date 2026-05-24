@@ -1,0 +1,100 @@
+# Fase 3 — Modelos Predictivos
+
+## Contexto
+Proyecto trading-agents. Fases 0, 1 y 2 completas.
+TechnicalAgent y RiskAgent operativos y guardando outputs en SQLite.
+Entorno virtual en venv. Base del proyecto en C:\trading-agents.
+
+## Módulo 1: training/train_lstm.py
+Construir el pipeline completo de entrenamiento de la LSTM.
+
+Preparación de datos:
+- Cargar histórico completo desde SQLite con cargar_dataframe(1258)
+- Calcular features: retorno logarítmico, volatilidad rolling 20 días,
+  RSI 14, MACD señal, distancia porcentual a SMA50
+- Normalizar cada feature con z-score sobre ventana móvil de 200 períodos
+  para evitar fuga de información
+- Generar ventanas deslizantes de 60 períodos como entrada (X)
+- Etiqueta (y): dirección del retorno a 5 períodos adelante
+  (1 si sube más de 0.1%, 0 si baja o es plano)
+- División temporal estricta: 70% train, 15% validación, 15% test
+  sin mezcla aleatoria
+
+Arquitectura de la red:
+- Capa LSTM de 64 unidades con return_sequences=True
+- Dropout 0.2
+- Capa LSTM de 32 unidades
+- Dropout 0.2
+- Capa Dense de 16 unidades con activación relu
+- Capa Dense de 1 unidad con activación sigmoid
+- Compilar con optimizer=adam, loss=binary_crossentropy, metrics=[accuracy]
+
+Entrenamiento:
+- epochs=50 con EarlyStopping patience=10 monitoreando val_loss
+- batch_size=32
+- Guardar el mejor modelo en models/lstm_nq.h5
+
+Evaluación:
+- Calcular accuracy en set de test
+- Calcular accuracy direccional (porcentaje de veces que predijo
+  la dirección correcta)
+- Imprimir métricas finales
+
+Guardar métricas en model_versions de SQLite con:
+- agent_name: PredictionAgent
+- ruta_archivo: models/lstm_nq.h5
+- activo: 1
+
+## Módulo 2: agents/prediction_agent.py
+Crear PredictionAgent que hereda de AgentBase.
+
+- Cargar modelo desde models/lstm_nq.h5 al inicializar
+- El método analizar(df) debe:
+  - Calcular las mismas features que en entrenamiento
+  - Normalizar con los mismos parámetros
+  - Preparar la ventana de los últimos 60 períodos
+  - Predecir probabilidad de subida
+  - Retornar dict con:
+    - probabilidad_subida: float entre 0 y 1
+    - direccion_esperada: "alcista" si > 0.55, "bajista" si < 0.45, "lateral" si entre
+    - confianza: float (distancia de la probabilidad a 0.5, normalizada)
+    - explicacion: string corto
+- Guardar output en SQLite al finalizar
+
+## Módulo 3: agents/signal_agent.py
+Crear SignalAgent que hereda de AgentBase.
+Este agente combina las salidas de los otros tres agentes.
+
+- Al inicializar, leer los últimos outputs de TechnicalAgent,
+  PredictionAgent y RiskAgent desde SQLite
+- Lógica de combinación v1 (reglas simples, sin ML todavía):
+  - Si RiskAgent.operar es False: señal = HOLD, confianza = 1.0
+  - Si score_tecnico > 0.2 Y probabilidad_subida > 0.55: señal = BUY
+  - Si score_tecnico < -0.2 Y probabilidad_subida < 0.45: señal = SELL
+  - En cualquier otro caso: señal = HOLD
+  - Confianza = promedio de abs(score_tecnico) y abs(probabilidad - 0.5) * 2
+- Retornar dict con:
+  - senal: BUY / SELL / HOLD
+  - confianza: float
+  - razon_tecnica: score del TechnicalAgent
+  - razon_predictiva: probabilidad del PredictionAgent
+  - riesgo_aprobado: boolean del RiskAgent
+  - explicacion: string describiendo por qué se tomó esa decisión
+- Guardar output en SQLite
+
+## Verificación
+Actualizar tests/test_agentes.py para incluir los tres agentes nuevos:
+1. Correr training/train_lstm.py y mostrar métricas finales
+2. Cargar PredictionAgent y correr analizar(df)
+3. Correr SignalAgent y mostrar señal final
+4. Imprimir el pipeline completo:
+   TechnicalAgent → PredictionAgent → RiskAgent → SignalAgent
+
+## Cierre
+Hacer commit con el mensaje: feat: fase 3 completa - pipeline de prediccion operativo
+
+## Instrucciones generales
+- Activar venv antes de correr cualquier cosa: venv\Scripts\activate
+- El entrenamiento de la LSTM puede tardar 10-20 minutos, es normal
+- Si algo falla, diagnosticar y corregir antes de continuar
+- Confirmar resultado al terminar cada módulo
