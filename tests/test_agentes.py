@@ -26,9 +26,9 @@ def main():
     print("  TEST PIPELINE COMPLETO — Fase 3")
     print(SEP)
 
-    # ── Cargar datos (400 filas para dar margen al z-score rolling 200) ──
-    df = cargar_dataframe(400)
-    print(f"\n[Datos] {len(df)} velas cargadas desde SQLite")
+    # ── Cargar datos horarios (400 filas: 200 warm-up z-score + 200 ventanas LSTM) ──
+    df = cargar_dataframe(400, interval="1h")
+    print(f"\n[Datos] {len(df)} velas 1h cargadas desde SQLite")
 
     # ── 1. TechnicalAgent ────────────────────────────────────────────────
     tech = TechnicalAgent()

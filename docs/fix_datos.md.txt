@@ -1,0 +1,54 @@
+# Fix: Reentrenamiento con datos intradía
+
+## Contexto
+La LSTM entrenada en Fase 3 obtuvo 44.8% de accuracy con datos diarios
+(solo 945 muestras). Necesitamos datos intradía de 1 hora para tener
+suficientes muestras. Este fix debe completarse antes de continuar con
+la Fase 4.
+
+## Paso 1: Ampliar yfinance_loader.py
+Agregar nueva función en data/yfinance_loader.py:
+
+def descargar_historico_intradía(ticker, interval="1h", years=2):
+    - yfinance permite máximo 730 días para intervalo 1h
+    - Descargar en bloques de 60 días para no exceder límites de la API
+    - Insertar en la misma tabla market_data evitando duplicados
+    - Imprimir cuántas velas nuevas se insertaron al terminar
+
+## Paso 2: Descargar los datos
+Correr la función con ticker="NQ=F", interval="1h", years=2.
+Imprimir el total de velas en market_data después de la descarga.
+Objetivo: tener al menos 3,000 velas horarias.
+
+## Paso 3: Actualizar data/features.py
+La función de features debe funcionar igual con datos horarios.
+Verificar que no hay cambios necesarios. Si los hay, aplicarlos.
+
+## Paso 4: Reentrenar la LSTM
+Modificar training/train_lstm.py para:
+- Cargar las velas horarias desde SQLite (filtrar por interval="1h"
+  si es necesario agregar esa columna, o simplemente cargar todo
+  y ordenar por timestamp)
+- Mantener exactamente la misma arquitectura de red
+- Aumentar epochs=100 con EarlyStopping patience=15
+- Sobreescribir models/lstm_nq.h5 con el nuevo modelo entrenado
+- Imprimir métricas finales: accuracy en test y accuracy direccional
+
+## Paso 5: Verificar mejora
+Correr tests/test_agentes.py completo con el nuevo modelo.
+Imprimir el pipeline completo con las nuevas predicciones.
+
+## Criterio de éxito
+Accuracy direccional superior a 50%. Idealmente entre 52% y 58%.
+Si sigue por debajo de 50% con los nuevos datos, reportar el resultado
+exacto antes de continuar para tomar una decisión.
+
+## Cierre
+Hacer commit con el mensaje: fix: reentrenamiento LSTM con datos horarios
+
+## Instrucciones generales
+- Activar venv antes de correr cualquier cosa: venv\Scripts\activate
+- La descarga de 2 años de datos horarios puede tardar 3-5 minutos
+- El reentrenamiento puede tardar 20-30 minutos, es normal dejarlo correr
+- Si algo falla, diagnosticar y corregir antes de continuar
+- Reportar el accuracy final antes de dar el paso por completado

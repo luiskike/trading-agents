@@ -22,8 +22,8 @@ THRESHOLD   = 0.001   # 0.1 % de retorno para clasificar como "sube"
 # ── Preparación de datos ─────────────────────────────────────────────────────
 
 def preparar_datos():
-    print("Cargando histórico completo...")
-    raw = cargar_dataframe(1258)
+    print("Cargando velas horarias (1h)...")
+    raw = cargar_dataframe(12000, interval="1h")   # carga todas las disponibles
     print(f"  Filas cargadas: {len(raw)}")
 
     feats = calcular_features(raw)
@@ -118,7 +118,7 @@ def guardar_metricas(acc_test, acc_dir):
 
 def main():
     print("=" * 55)
-    print("ENTRENAMIENTO LSTM — NQ Futures")
+    print("ENTRENAMIENTO LSTM — NQ Futures (datos horarios)")
     print("=" * 55)
 
     X_train, y_train, X_val, y_val, X_test, y_test = preparar_datos()
@@ -129,16 +129,16 @@ def main():
 
     early_stop = EarlyStopping(
         monitor="val_loss",
-        patience=10,
+        patience=15,
         restore_best_weights=True,
         verbose=1,
     )
 
-    print("\nEntrenando (max 50 epochs, EarlyStopping patience=10)...")
+    print("\nEntrenando (max 100 epochs, EarlyStopping patience=15)...")
     model.fit(
         X_train, y_train,
         validation_data=(X_val, y_val),
-        epochs=50,
+        epochs=100,
         batch_size=32,
         callbacks=[early_stop],
         verbose=1,

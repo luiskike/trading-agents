@@ -20,7 +20,8 @@ def crear_tablas():
                 high      REAL,
                 low       REAL,
                 close     REAL,
-                volume    REAL
+                volume    REAL,
+                interval  TEXT    DEFAULT '1d'
             );
             CREATE TABLE IF NOT EXISTS agent_outputs (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -72,26 +73,38 @@ def crear_tablas():
                 activo              INTEGER DEFAULT 0
             );
         """)
-    print(f"Tablas creadas en: {DB_PATH}")
+    # Migración: agregar columna interval si la DB ya existía sin ella
+    with connect() as conn:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(market_data)").fetchall()]
+        if "interval" not in cols:
+            conn.execute("ALTER TABLE market_data ADD COLUMN interval TEXT DEFAULT '1d'")
+    print(f"Tablas OK en: {DB_PATH}")
 
 
-def insertar_vela(df_row):
+def insertar_vela(df_row, interval="1d"):
     ts = str(df_row.name)
     with connect() as conn:
         conn.execute(
-            "INSERT OR IGNORE INTO market_data (timestamp, open, high, low, close, volume) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO market_data (timestamp, open, high, low, close, volume, interval) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (ts, float(df_row["Open"]), float(df_row["High"]),
-             float(df_row["Low"]), float(df_row["Close"]), float(df_row["Volume"]))
+             float(df_row["Low"]), float(df_row["Close"]), float(df_row["Volume"]), interval)
         )
 
 
-def obtener_ultimas_velas(n):
+def obtener_ultimas_velas(n, interval=None):
     with connect() as conn:
-        rows = conn.execute(
-            "SELECT timestamp, open, high, low, close, volume "
-            "FROM market_data ORDER BY timestamp DESC LIMIT ?", (n,)
-        ).fetchall()
+        if interval:
+            rows = conn.execute(
+                "SELECT timestamp, open, high, low, close, volume "
+                "FROM market_data WHERE interval=? ORDER BY timestamp DESC LIMIT ?",
+                (interval, n)
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT timestamp, open, high, low, close, volume "
+                "FROM market_data ORDER BY timestamp DESC LIMIT ?", (n,)
+            ).fetchall()
     return rows
 
 

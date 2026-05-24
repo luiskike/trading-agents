@@ -15,6 +15,8 @@ def _flatten_columns(df):
     return df
 
 
+# ── Histórico diario ─────────────────────────────────────────────────────────
+
 def descargar_historico(ticker="NQ=F", years=5):
     crear_tablas()
     start = (datetime.now() - timedelta(days=years * 365)).strftime("%Y-%m-%d")
@@ -29,17 +31,91 @@ def descargar_historico(ticker="NQ=F", years=5):
         antes = conn.execute("SELECT COUNT(*) FROM market_data").fetchone()[0]
         for ts, row in df.iterrows():
             conn.execute(
-                "INSERT OR IGNORE INTO market_data (timestamp, open, high, low, close, volume) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO market_data "
+                "(timestamp, open, high, low, close, volume, interval) "
+                "VALUES (?, ?, ?, ?, ?, ?, '1d')",
                 (str(ts), float(row["Open"]), float(row["High"]),
                  float(row["Low"]), float(row["Close"]), float(row["Volume"]))
             )
         despues = conn.execute("SELECT COUNT(*) FROM market_data").fetchone()[0]
 
     insertados = despues - antes
-    print(f"Histórico {ticker}: {insertados} velas nuevas de {len(df)} descargadas (total en DB: {despues})")
+    print(f"Historico {ticker} 1d: {insertados} velas nuevas de {len(df)} (total DB: {despues})")
     return insertados
 
+
+# ── Histórico intradía (1h) en bloques de 60 días ───────────────────────────
+
+def descargar_historico_intradiario(ticker="NQ=F", interval="1h", years=2):
+    """
+    Descarga hasta 730 días de datos intradía en bloques de 60 días
+    para respetar los límites de la API de yfinance.
+    Inserta en market_data evitando duplicados por timestamp.
+    """
+    crear_tablas()
+
+    dias_max = 729                          # yfinance admite máx ~730 días para 1h
+    dias_total = min(years * 365, dias_max)
+    bloque = 60
+
+    end   = datetime.now()
+    start = end - timedelta(days=dias_total)
+
+    total_insertados = 0
+    t = start
+    bloque_num = 0
+
+    print(f"Descargando {ticker} intervalo={interval} ({dias_total} dias en bloques de {bloque})...")
+
+    while t < end:
+        t_end = min(t + timedelta(days=bloque), end)
+        bloque_num += 1
+
+        df = yf.download(
+            ticker,
+            start=t.strftime("%Y-%m-%d"),
+            end=t_end.strftime("%Y-%m-%d"),
+            interval=interval,
+            progress=False,
+        )
+
+        if not df.empty:
+            df = _flatten_columns(df)
+            with connect() as conn:
+                antes = conn.execute("SELECT COUNT(*) FROM market_data").fetchone()[0]
+                for ts, row in df.iterrows():
+                    conn.execute(
+                        "INSERT OR IGNORE INTO market_data "
+                        "(timestamp, open, high, low, close, volume, interval) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (str(ts), float(row["Open"]), float(row["High"]),
+                         float(row["Low"]), float(row["Close"]), float(row["Volume"]),
+                         interval)
+                    )
+                despues = conn.execute("SELECT COUNT(*) FROM market_data").fetchone()[0]
+            nuevas = despues - antes
+            total_insertados += nuevas
+            print(f"  Bloque {bloque_num:2d} | {t.strftime('%Y-%m-%d')} a "
+                  f"{t_end.strftime('%Y-%m-%d')} | {nuevas:4d} velas nuevas")
+        else:
+            print(f"  Bloque {bloque_num:2d} | {t.strftime('%Y-%m-%d')} a "
+                  f"{t_end.strftime('%Y-%m-%d')} | sin datos")
+
+        t = t_end
+
+    with connect() as conn:
+        total_interval = conn.execute(
+            "SELECT COUNT(*) FROM market_data WHERE interval=?", (interval,)
+        ).fetchone()[0]
+        total_db = conn.execute("SELECT COUNT(*) FROM market_data").fetchone()[0]
+
+    print(f"\nVelas {interval} en DB : {total_interval}")
+    print(f"Total velas en DB    : {total_db}")
+    print(f"Nuevas insertadas    : {total_insertados}")
+    return total_insertados
+
+
+# ── Vela más reciente ────────────────────────────────────────────────────────
 
 def descargar_vela_reciente(ticker="NQ=F", interval="1m"):
     crear_tablas()
@@ -59,7 +135,7 @@ def descargar_vela_reciente(ticker="NQ=F", interval="1m"):
         ).fetchone()
 
     if not existe:
-        insertar_vela(row)
+        insertar_vela(row, interval=interval)
         print(f"Vela insertada: {ts} | Close: {float(row['Close']):.2f}")
     else:
         print(f"Vela ya existe: {ts} | Close: {float(row['Close']):.2f}")
@@ -67,9 +143,15 @@ def descargar_vela_reciente(ticker="NQ=F", interval="1m"):
     return row
 
 
-def cargar_dataframe(n_velas=200):
+# ── Cargar DataFrame desde SQLite ────────────────────────────────────────────
+
+def cargar_dataframe(n_velas=200, interval=None):
+    """
+    Carga las últimas n_velas de market_data.
+    Si se especifica interval (ej: '1h', '1d'), filtra por ese intervalo.
+    """
     crear_tablas()
-    rows = obtener_ultimas_velas(n_velas)
+    rows = obtener_ultimas_velas(n_velas, interval=interval)
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
@@ -80,6 +162,6 @@ def cargar_dataframe(n_velas=200):
 
 if __name__ == "__main__":
     descargar_historico("NQ=F", years=5)
-    df = cargar_dataframe(200)
-    print(f"\nDataFrame listo para agentes: {len(df)} filas")
+    df = cargar_dataframe(200, interval="1d")
+    print(f"\nDataFrame diario: {len(df)} filas")
     print(df.tail(3))
