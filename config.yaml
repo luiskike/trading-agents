@@ -1,0 +1,14 @@
+proyecto:
+  nombre: Trading Agents NQ
+
+datos:
+  ticker: "NQ=F"
+  intervalo_actualizacion_seg: 60
+  ventana_velas: 200
+
+modelo:
+  ventana_lstm: 60
+
+trading:
+  capital_inicial: 10000
+  valor_tick_mnq: 0.50

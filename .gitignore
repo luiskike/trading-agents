@@ -1,0 +1,24 @@
+# Secretos y entorno
+.env
+
+# Datos binarios y modelos
+*.db
+*.h5
+*.pkl
+models/archive/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# macOS
+.DS_Store
+
+# Entorno virtual
+venv/
+.venv/
+
+# IDE
+.vscode/settings.json
+*.egg-info/
