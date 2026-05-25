@@ -16,10 +16,31 @@ BANNER = r"""
 
 
 def _setup_logging():
+    import os
+    log_path = Path(__file__).parent.parent / "storage" / "atlas.log"
+    log_path.parent.mkdir(exist_ok=True)
+
     fmt = "%(asctime)s [%(levelname)s] %(message)s"
     datefmt = "%H:%M:%S"
-    logging.basicConfig(level=logging.INFO, format=fmt, datefmt=datefmt)
-    # Silenciar logs ruidosos de terceros
+
+    file_handler = logging.FileHandler(log_path, encoding="utf-8")
+    handlers = [file_handler]
+
+    # Añadir consola solo si hay terminal disponible (python.exe, no pythonw.exe)
+    try:
+        if sys.stdout is not None and sys.stdout.fileno() >= 0:
+            handlers.append(logging.StreamHandler(sys.stdout))
+    except Exception:
+        pass
+
+    logging.basicConfig(level=logging.INFO, format=fmt, datefmt=datefmt,
+                        handlers=handlers, force=True)
+
+    # Redirigir print() al log cuando no hay consola (pythonw)
+    if sys.stdout is None or getattr(sys.stdout, 'fileno', None) is None:
+        sys.stdout = open(log_path, "a", encoding="utf-8", buffering=1)
+        sys.stderr = sys.stdout
+
     for lib in ("apscheduler", "yfinance", "peewee", "urllib3"):
         logging.getLogger(lib).setLevel(logging.WARNING)
 
@@ -52,8 +73,14 @@ def _verificar_agentes() -> bool:
 
 
 def main():
+    import os
     _setup_logging()
     log = logging.getLogger("ATLAS")
+
+    # Guardar PID para que stop_atlas.bat pueda detener el proceso
+    pid_file = Path(__file__).parent.parent / "storage" / "atlas.pid"
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    log.info(f"ATLAS iniciado — PID {os.getpid()}")
 
     print(BANNER)
     print("=" * 55)
@@ -87,7 +114,11 @@ def main():
     except (KeyboardInterrupt, SystemExit):
         print("\nDeteniendo ATLAS...")
         engine.stop()
+        log.info("Motor detenido.")
         print("Motor detenido. Hasta la próxima.")
+    finally:
+        if pid_file.exists():
+            pid_file.unlink(missing_ok=True)
 
 
 def _add_weekly_report_job(engine):
