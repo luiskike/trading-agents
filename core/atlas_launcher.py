@@ -7,6 +7,13 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+# Forzar UTF-8 en stdout antes de cualquier print (fix para Windows cp1252)
+try:
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
 ROOT = Path(__file__).parent.parent
 
 # ── Colores ANSI ──────────────────────────────────────────────────────────────
@@ -190,13 +197,13 @@ def main():
     }
 
     os.system("cls" if sys.platform == "win32" else "clear")
-    print(HEADER)
+    print(HEADER, flush=True)
 
     attempt = 0
     while True:
         attempt += 1
         if attempt > 1:
-            print(f"\n{Y}  Intento #{attempt}{Z}\n")
+            print(f"\n{Y}  Intento #{attempt}{Z}\n", flush=True)
 
         proc = None
         try:
@@ -241,8 +248,8 @@ def main():
                     proc.kill()
             if pid_file.exists():
                 pid_file.unlink(missing_ok=True)
-            print(f"\n{Y}  Deteniendo ATLAS...{Z}")
-            print(f"{G}  ATLAS detenido. Hasta la proxima.{Z}\n")
+            print(f"\n{Y}  Deteniendo ATLAS...{Z}", flush=True)
+            print(f"{G}  ATLAS detenido. Hasta la proxima.{Z}\n", flush=True)
             break
 
         # Limpiar PID huerfano
@@ -253,7 +260,7 @@ def main():
         try:
             countdown(10)
         except KeyboardInterrupt:
-            print(f"\n{Y}  Reinicio cancelado. Saliendo.{Z}\n")
+            print(f"\n{Y}  Reinicio cancelado. Saliendo.{Z}\n", flush=True)
             break
 
 
