@@ -123,29 +123,39 @@ def render_dashboard(df: pd.DataFrame, results: dict):
         return
 
     chart_df = df.tail(100).copy()
-    sma20 = ta.sma(df["close"], length=20).reindex(chart_df.index)
-    sma50 = ta.sma(df["close"], length=50).reindex(chart_df.index)
+    chart_df["SMA20"] = ta.sma(df["close"], length=20).reindex(chart_df.index)
+    chart_df["SMA50"] = ta.sma(df["close"], length=50).reindex(chart_df.index)
 
-    fig = go.Figure()
+    # Normalizar índice a datetime con zona horaria para que Plotly muestre fechas legibles
+    chart_df.index = pd.to_datetime(chart_df.index, utc=True)
+    chart_df.index = chart_df.index.tz_convert("America/New_York")
+    chart_df = chart_df.reset_index()
+    chart_df.columns = [col if col != "index" else "Datetime" for col in chart_df.columns]
 
-    fig.add_trace(go.Candlestick(
-        x=chart_df.index,
-        open=chart_df["open"],
-        high=chart_df["high"],
-        low=chart_df["low"],
-        close=chart_df["close"],
-        name="NQ=F",
-        increasing_line_color="#26a69a",
-        decreasing_line_color="#ef5350",
-    ))
-    fig.add_trace(go.Scatter(
-        x=chart_df.index, y=sma20,
-        line=dict(color="orange", width=1.5), name="SMA20",
-    ))
-    fig.add_trace(go.Scatter(
-        x=chart_df.index, y=sma50,
-        line=dict(color="royalblue", width=1.5), name="SMA50",
-    ))
+    fig = go.Figure(data=[
+        go.Candlestick(
+            x=chart_df["Datetime"],
+            open=chart_df["open"],
+            high=chart_df["high"],
+            low=chart_df["low"],
+            close=chart_df["close"],
+            name="NQ=F",
+            increasing_line_color="#26a69a",
+            decreasing_line_color="#ef5350",
+        ),
+        go.Scatter(
+            x=chart_df["Datetime"],
+            y=chart_df["SMA20"],
+            line=dict(color="orange", width=1),
+            name="SMA20",
+        ),
+        go.Scatter(
+            x=chart_df["Datetime"],
+            y=chart_df["SMA50"],
+            line=dict(color="blue", width=1),
+            name="SMA50",
+        ),
+    ])
 
     # Signal markers from SQLite
     try:
@@ -162,16 +172,16 @@ def render_dashboard(df: pd.DataFrame, results: dict):
             ts = pd.Timestamp(ts_str)
             if ts.tzinfo is None:
                 ts = ts.tz_localize("UTC")
-            else:
-                ts = ts.tz_convert("UTC")
-            if ts < chart_df.index[0] or ts > chart_df.index[-1]:
+            ts = ts.tz_convert("America/New_York")
+            dt_col = chart_df["Datetime"]
+            if ts < dt_col.iloc[0] or ts > dt_col.iloc[-1]:
                 continue
-            idx = min(chart_df.index.searchsorted(ts), len(chart_df) - 1)
-            bar_close = chart_df["close"].iloc[idx]
+            row_idx = (dt_col - ts).abs().idxmin()
+            bar_close = chart_df["close"].iloc[row_idx]
             color = "lime" if senal == "BUY" else "crimson"
             symbol = "triangle-up" if senal == "BUY" else "triangle-down"
             fig.add_trace(go.Scatter(
-                x=[chart_df.index[idx]], y=[bar_close],
+                x=[chart_df["Datetime"].iloc[row_idx]], y=[bar_close],
                 mode="markers",
                 marker=dict(color=color, symbol=symbol, size=18,
                             line=dict(width=1, color="white")),
@@ -182,9 +192,10 @@ def render_dashboard(df: pd.DataFrame, results: dict):
 
     fig.update_layout(
         xaxis_rangeslider_visible=False,
-        height=480,
+        xaxis_type="date",
+        height=400,
         template="plotly_dark",
         margin=dict(l=10, r=10, t=20, b=10),
         legend=dict(orientation="h", y=1.05),
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
