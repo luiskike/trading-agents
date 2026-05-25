@@ -101,6 +101,28 @@ def crear_tablas():
                 ops_usadas       INTEGER,
                 mejoro           INTEGER DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS daily_lessons (
+                id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha                 TEXT UNIQUE,
+                regimen_dominante     TEXT,
+                estrategia_activa     TEXT,
+                mejor_op_id           INTEGER,
+                peor_op_id            INTEGER,
+                patron_detectado      TEXT,
+                tarea_manana          TEXT,
+                contenido_completo_json TEXT,
+                generado_en           TEXT
+            );
+            CREATE TABLE IF NOT EXISTS trader_profile (
+                id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha_analisis        TEXT,
+                total_ops             INTEGER DEFAULT 0,
+                win_rate              REAL    DEFAULT 0.0,
+                fortalezas_json       TEXT,
+                mejoras_json          TEXT,
+                estrategia_recomendada TEXT,
+                horario_recomendado   TEXT
+            );
         """)
     # Migración: agregar columna interval si la DB ya existía sin ella
     with connect() as conn:
@@ -230,6 +252,91 @@ def drawdown_autonomo_hoy() -> float:
             (today + "%",)
         ).fetchone()
     return float(row[0])
+
+
+def guardar_daily_lesson(fecha: str, regimen: str, estrategia: str,
+                          mejor_op_id, peor_op_id, patron: str,
+                          tarea: str, contenido: dict):
+    ts = datetime.utcnow().isoformat()
+    with connect() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO daily_lessons "
+            "(fecha, regimen_dominante, estrategia_activa, mejor_op_id, peor_op_id, "
+            " patron_detectado, tarea_manana, contenido_completo_json, generado_en) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (fecha, regimen, estrategia, mejor_op_id, peor_op_id,
+             patron, tarea, json.dumps(contenido, ensure_ascii=False), ts)
+        )
+
+
+def obtener_lesson_hoy() -> dict | None:
+    hoy = datetime.utcnow().strftime("%Y-%m-%d")
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT fecha, regimen_dominante, estrategia_activa, patron_detectado, "
+            "tarea_manana, contenido_completo_json, generado_en "
+            "FROM daily_lessons WHERE fecha=?", (hoy,)
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "fecha": row[0], "regimen": row[1], "estrategia": row[2],
+        "patron": row[3], "tarea": row[4],
+        "contenido": json.loads(row[5]) if row[5] else {},
+        "generado_en": row[6],
+    }
+
+
+def obtener_lesson_reciente() -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT fecha, regimen_dominante, estrategia_activa, patron_detectado, "
+            "tarea_manana, contenido_completo_json, generado_en "
+            "FROM daily_lessons ORDER BY fecha DESC LIMIT 1"
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "fecha": row[0], "regimen": row[1], "estrategia": row[2],
+        "patron": row[3], "tarea": row[4],
+        "contenido": json.loads(row[5]) if row[5] else {},
+        "generado_en": row[6],
+    }
+
+
+def guardar_trader_profile(total_ops: int, win_rate: float,
+                            fortalezas: list, mejoras: list,
+                            estrategia_rec: str, horario_rec: str):
+    ts = datetime.utcnow().isoformat()
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO trader_profile "
+            "(fecha_analisis, total_ops, win_rate, fortalezas_json, mejoras_json, "
+            " estrategia_recomendada, horario_recomendado) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (ts, total_ops, win_rate,
+             json.dumps(fortalezas, ensure_ascii=False),
+             json.dumps(mejoras, ensure_ascii=False),
+             estrategia_rec, horario_rec)
+        )
+
+
+def obtener_trader_profile() -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT fecha_analisis, total_ops, win_rate, fortalezas_json, "
+            "mejoras_json, estrategia_recomendada, horario_recomendado "
+            "FROM trader_profile ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "fecha": row[0], "total_ops": row[1], "win_rate": row[2],
+        "fortalezas": json.loads(row[3]) if row[3] else [],
+        "mejoras":    json.loads(row[4]) if row[4] else [],
+        "estrategia_rec": row[5],
+        "horario_rec": row[6],
+    }
 
 
 if __name__ == "__main__":

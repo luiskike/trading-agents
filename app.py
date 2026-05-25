@@ -18,6 +18,7 @@ from ui.trades import render_trades
 from ui.metrics import render_metrics
 from ui.mission_control import render_mission_control
 from ui.config_panel import render_config_panel
+from ui.atlas_profesor import render_atlas_profesor
 
 # ── Schema migration (runs once per session, idempotent) ──────────────────────
 crear_tablas()
@@ -237,7 +238,7 @@ with tab_met:
     render_metrics()
 
 with tab_prof:
-    render_dashboard(df, results, learning_mode=learning_mode)
+    render_atlas_profesor()
 
 with tab_cfg:
     render_config_panel()
