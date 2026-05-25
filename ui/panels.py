@@ -191,7 +191,7 @@ def render_dashboard(df: pd.DataFrame, results: dict):
         pass
 
     fig.update_layout(
-        xaxis_rangeslider_visible=False,
+        xaxis_rangeslider_visible=True,
         xaxis_type="date",
         height=400,
         template="plotly_dark",
