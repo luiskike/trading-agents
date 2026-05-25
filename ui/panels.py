@@ -129,8 +129,8 @@ def render_dashboard(df: pd.DataFrame, results: dict):
     # Normalizar índice a datetime con zona horaria para que Plotly muestre fechas legibles
     chart_df.index = pd.to_datetime(chart_df.index, utc=True)
     chart_df.index = chart_df.index.tz_convert("America/New_York")
+    chart_df.index.name = "Datetime"
     chart_df = chart_df.reset_index()
-    chart_df.columns = [col if col != "index" else "Datetime" for col in chart_df.columns]
 
     fig = go.Figure(data=[
         go.Candlestick(
