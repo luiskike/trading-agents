@@ -5,22 +5,22 @@
   "strategies": [
     {
       "strategy": "ORB",
-      "n_ops": 5,
-      "win_rate": 40.0,
-      "profit_factor": 1.1508,
-      "pnl_total": 114.0,
-      "max_drawdown": 756.0,
-      "max_loss_streak": 3,
+      "n_ops": 196,
+      "win_rate": 47.45,
+      "profit_factor": 1.125,
+      "pnl_total": 6798.5,
+      "max_drawdown": 5255.5,
+      "max_loss_streak": 9,
       "best_month": {
-        "month": "2024-11",
-        "pnl": 528.75
+        "month": "2025-04",
+        "pnl": 4108.25
       },
       "worst_month": {
-        "month": "2025-07",
-        "pnl": -381.0
+        "month": "2026-05",
+        "pnl": -3008.5
       },
-      "avg_win": 435.0,
-      "avg_loss": 252.0
+      "avg_win": 657.89,
+      "avg_loss": 528.01
     },
     {
       "strategy": "VWAP",

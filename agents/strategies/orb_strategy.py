@@ -3,15 +3,35 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import numpy as np
+import pytz
 from agents.strategies.base_strategy import BaseStrategy
+
+EASTERN          = pytz.timezone('America/New_York')
+SESSION_START_H  = 9    # 9:00 ET  — primera vela (incluye el open 9:30 RTH)
+SESSION_RANGE_H  = 10   # 10:00 ET — segunda vela del rango
+SIGNAL_FROM_H    = 11   # señales válidas a partir de las 11:00 ET
+SIGNAL_TO_H      = 15   # hasta las 15:00 ET
+MIN_RANGE_PTS    = 50   # puntos mínimos para que el rango sea válido
 
 
 class ORBStrategy(BaseStrategy):
-    name        = "ORB"
-    description = "Opening Range Breakout — rompimiento del rango de las primeras 2h"
-    timeframe   = "1h"
+    name              = "ORB"
+    description       = "Opening Range Breakout — rango 9-11am ET, señales 11am-3pm ET"
+    timeframe         = "1h"
     _min_window       = 30
     _max_trades_per_day = 1
+
+    # ── Conversión de timezone ────────────────────────────────────────────────
+
+    def _to_eastern(self, df):
+        """Devuelve df con índice en Eastern Time."""
+        df = df.copy()
+        if df.index.tzinfo is None:
+            df.index = df.index.tz_localize('UTC')
+        df.index = df.index.tz_convert(EASTERN)
+        return df
+
+    # ── Signal ────────────────────────────────────────────────────────────────
 
     def generate_signal(self, df) -> dict:
         hold = lambda r: {
@@ -23,60 +43,60 @@ class ORBStrategy(BaseStrategy):
         if len(df) < 10:
             return hold("ORB: datos insuficientes")
 
-        # Convert to Eastern Time
-        try:
-            df_et = df.copy()
-            df_et.index = df_et.index.tz_convert('America/New_York')
-        except Exception:
-            return hold("ORB: error convirtiendo timezone")
+        df_et   = self._to_eastern(df)
+        current = df_et.index[-1]
+        hour    = current.hour
 
-        current    = df_et.index[-1]
-        cur_hour   = current.hour + current.minute / 60.0
+        # Solo días hábiles
+        if current.dayofweek >= 5:
+            return hold("ORB: fin de semana")
 
-        # Solo operar entre 9:30 y 12:00 ET
-        if cur_hour < 9.5 or cur_hour >= 12.0:
-            return hold(f"ORB: fuera de ventana ({current.strftime('%H:%M')} ET)")
+        # Solo en la ventana de señal (11am - 15pm ET)
+        if hour < SIGNAL_FROM_H or hour >= SIGNAL_TO_H:
+            return hold(f"ORB: fuera de ventana de señal ({current.strftime('%H:%M')} ET)")
 
-        # Candles de la sesión de hoy (≥ 9:30 ET)
-        today       = current.date()
-        today_mask  = (df_et.index.date == today) & \
-                      (df_et.index.hour * 60 + df_et.index.minute >= 570)  # 9h30m = 570 min
-        today_bars  = df_et[today_mask]
+        # Velas de hoy
+        today      = current.date()
+        today_mask = (df_et.index.date == today) & (df_et.index.dayofweek < 5)
+        today_df   = df_et[today_mask]
 
-        if len(today_bars) < 2:
-            return hold("ORB: esperando 2 velas de sesión para definir rango")
+        # Paso 3: rango de apertura = velas de 9am y 10am ET
+        range_bars = today_df[today_df.index.hour.isin([SESSION_START_H, SESSION_RANGE_H])]
 
-        # El rango lo definen las primeras 2 velas del día
-        range_bars = today_bars.iloc[:2]
-        range_high = float(range_bars['high'].max())
-        range_low  = float(range_bars['low'].min())
-        range_size = range_high - range_low
+        if len(range_bars) < 2:
+            return hold(f"ORB: rango incompleto ({len(range_bars)}/2 velas)")
 
-        if range_size < 1:
-            return hold("ORB: rango demasiado pequeño")
+        orb_high  = float(range_bars['high'].max())
+        orb_low   = float(range_bars['low'].min())
+        orb_range = orb_high - orb_low
+
+        # Paso 5: filtro de rango mínimo
+        if orb_range < MIN_RANGE_PTS:
+            return hold(f"ORB: rango {orb_range:.1f} pts < mínimo {MIN_RANGE_PTS} pts")
 
         current_close = float(df['close'].iloc[-1])
 
-        if current_close > range_high:
+        # Paso 4: señal de ruptura
+        if current_close > orb_high:
             return {
                 'signal':      'BUY',
-                'confidence':  0.70,
+                'confidence':  min(0.5 + (current_close - orb_high) / orb_range, 0.95),
                 'entry_price': current_close,
-                'stop_loss':   range_low,
-                'take_profit': current_close + 1.5 * range_size,
-                'reason':      f"ORB BUY: rompe high {range_high:.1f}. "
-                               f"Rango [{range_low:.1f}, {range_high:.1f}]",
+                'stop_loss':   orb_low,
+                'take_profit': current_close + 1.5 * orb_range,
+                'reason':      f"ORB BUY: close {current_close:.1f} > ORB_High {orb_high:.1f} "
+                               f"(rango {orb_range:.0f}pts)",
             }
-        elif current_close < range_low:
+        elif current_close < orb_low:
             return {
                 'signal':      'SELL',
-                'confidence':  0.70,
+                'confidence':  min(0.5 + (orb_low - current_close) / orb_range, 0.95),
                 'entry_price': current_close,
-                'stop_loss':   range_high,
-                'take_profit': current_close - 1.5 * range_size,
-                'reason':      f"ORB SELL: rompe low {range_low:.1f}. "
-                               f"Rango [{range_low:.1f}, {range_high:.1f}]",
+                'stop_loss':   orb_high,
+                'take_profit': current_close - 1.5 * orb_range,
+                'reason':      f"ORB SELL: close {current_close:.1f} < ORB_Low {orb_low:.1f} "
+                               f"(rango {orb_range:.0f}pts)",
             }
         else:
-            return hold(f"ORB: precio {current_close:.1f} dentro del rango "
-                        f"[{range_low:.1f}, {range_high:.1f}]")
+            return hold(f"ORB: {current_close:.1f} dentro del rango "
+                        f"[{orb_low:.1f}, {orb_high:.1f}] ({orb_range:.0f}pts)")
