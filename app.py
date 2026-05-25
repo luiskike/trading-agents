@@ -19,6 +19,7 @@ from ui.metrics import render_metrics
 from ui.mission_control import render_mission_control
 from ui.config_panel import render_config_panel
 from ui.atlas_profesor import render_atlas_profesor
+from ui.reports_panel import render_reports_panel
 
 # ── Schema migration (runs once per session, idempotent) ──────────────────────
 crear_tablas()
@@ -215,12 +216,13 @@ with st.sidebar:
         for alert in st.session_state.alert_log:
             st.caption(alert)
 
-# ── 5 Pestañas principales ────────────────────────────────────────────────────
-tab_mc, tab_ops, tab_met, tab_prof, tab_cfg = st.tabs([
+# ── 6 Pestañas principales ────────────────────────────────────────────────────
+tab_mc, tab_ops, tab_met, tab_prof, tab_rep, tab_cfg = st.tabs([
     "🎯 Mission Control",
     "📝 Mis Operaciones",
     "📈 Métricas",
     "🎓 ATLAS Profesor",
+    "📋 Reportes",
     "⚙️ Configuración",
 ])
 
@@ -239,6 +241,9 @@ with tab_met:
 
 with tab_prof:
     render_atlas_profesor()
+
+with tab_rep:
+    render_reports_panel()
 
 with tab_cfg:
     render_config_panel()

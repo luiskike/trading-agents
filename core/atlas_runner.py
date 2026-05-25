@@ -79,12 +79,55 @@ def main():
     from core.background_engine import BackgroundEngine
     engine = BackgroundEngine()
 
+    # 4. Job semanal: reporte cada domingo 8:00 AM Colombia (13:00 UTC)
+    _add_weekly_report_job(engine)
+
     try:
         engine.start()          # bloqueante hasta Ctrl+C
     except (KeyboardInterrupt, SystemExit):
         print("\nDeteniendo ATLAS...")
         engine.stop()
         print("Motor detenido. Hasta la próxima.")
+
+
+def _add_weekly_report_job(engine):
+    """Agrega job de reporte semanal al scheduler del motor."""
+    import logging
+    log = logging.getLogger("ATLAS")
+
+    def _generar_reporte_semanal():
+        try:
+            from core.report_generator import ReportGenerator
+            from core.notifier import notify_signal
+            gen = ReportGenerator()
+            ruta = gen.generate_weekly_report()
+            log.info(f"Reporte semanal generado: {ruta}")
+            # Notificación desktop
+            try:
+                from plyer import notification
+                notification.notify(
+                    title="ATLAS — Reporte semanal",
+                    message=f"Reporte guardado en {ruta}",
+                    timeout=10,
+                )
+            except Exception:
+                pass
+        except Exception as exc:
+            log.error(f"Error generando reporte semanal: {exc}")
+
+    try:
+        engine._scheduler.add_job(
+            _generar_reporte_semanal,
+            trigger="cron",
+            day_of_week="sun",
+            hour=13,
+            minute=0,
+            id="reporte_semanal",
+            replace_existing=True,
+        )
+        log.info("Job reporte semanal: domingos 13:00 UTC (8:00 AM Colombia).")
+    except Exception as exc:
+        log.warning(f"No se pudo agregar job de reporte semanal: {exc}")
 
 
 if __name__ == "__main__":
