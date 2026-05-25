@@ -11,6 +11,10 @@ set "LOGFILE=%ROOT%storage\atlas.log"
 :: Crear carpeta storage si no existe
 if not exist "%ROOT%storage" mkdir "%ROOT%storage"
 
+:: Forzar UTF-8 para que Python maneje caracteres Unicode correctamente
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
+
 :: Verificar si ATLAS ya está corriendo
 if exist "%PIDFILE%" (
     set /p OLD_PID=<"%PIDFILE%"

@@ -82,8 +82,12 @@ def main():
     pid_file.write_text(str(os.getpid()), encoding="utf-8")
     log.info(f"ATLAS iniciado — PID {os.getpid()}")
 
-    print(BANNER)
-    print("=" * 55)
+    try:
+        print(BANNER)
+        print("=" * 55)
+    except UnicodeEncodeError:
+        print("ATLAS — Motor de Trading Autonomo NQ")
+        print("=" * 55)
 
     # 1. Verificar internet
     print("Verificando conexión a internet...", end=" ")
