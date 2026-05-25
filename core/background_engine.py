@@ -129,10 +129,13 @@ class BackgroundEngine:
                 f"Vela {ts} | NQ: {precio_actual:,.2f} | Señal: {senal} {confianza:.0%}",
                 {"senal": senal, "confianza": confianza, "precio": precio_actual},
             )
+            logger.info(f"Ciclo: NQ {precio_actual:,.2f} | {senal} {confianza:.0%}")
 
             # Heartbeat — registrar que el motor está vivo
             try:
                 actualizar_heartbeat(precio=precio_actual, timestamp_vela=ts)
+                timestamp_hb = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                print(f"[HEARTBEAT] Actualizado: {timestamp_hb}")
             except Exception as exc:
                 logger.warning(f"heartbeat error: {exc}")
 
