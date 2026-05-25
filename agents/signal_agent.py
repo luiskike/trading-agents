@@ -10,10 +10,10 @@ TOURNAMENT_PATH = Path(__file__).parent.parent / "storage" / "strategy_tournamen
 
 
 def _load_strategies():
-    from agents.strategies.orb_strategy           import ORBStrategy
-    from agents.strategies.vwap_strategy          import VWAPStrategy
-    from agents.strategies.ema_trend_strategy     import EMATrendStrategy
-    from agents.strategies.supply_demand_strategy import SupplyDemandStrategy
+    from agents.strategies.orb_strategy            import ORBStrategy
+    from agents.strategies.vwap_strategy           import VWAPStrategy
+    from agents.strategies.ema_trend_strategy      import EMATrendStrategy
+    from agents.strategies.supply_demand_strategy  import SupplyDemandStrategy
     from agents.strategies.first_pullback_strategy import FirstPullbackStrategy
     return [
         ORBStrategy(),
@@ -24,8 +24,8 @@ def _load_strategies():
     ]
 
 
-def _load_weights() -> tuple[dict, str | None]:
-    """Load profit factors and winner from tournament JSON. Returns (weights, winner_name)."""
+def _load_base_weights() -> tuple[dict, str | None]:
+    """Carga profit factors y ganadora del torneo. Retorna (weights, winner_name)."""
     if not TOURNAMENT_PATH.exists():
         return {}, None
     try:
@@ -39,7 +39,7 @@ def _load_weights() -> tuple[dict, str | None]:
         pf = s.get('profit_factor')
         if pf is None or pf == 0:
             pf = 1.0
-        pf = min(float(pf), 10.0)   # cap to avoid 9999 values
+        pf = min(float(pf), 10.0)
         weights[s['strategy']] = pf
     return weights, winner
 
@@ -47,8 +47,18 @@ def _load_weights() -> tuple[dict, str | None]:
 class SignalAgent(AgentBase):
     def __init__(self):
         super().__init__("SignalAgent")
-        self._strategies = _load_strategies()
-        self._weights, self._winner = _load_weights()
+        self._strategies      = _load_strategies()
+        self._base_weights, self._winner = _load_base_weights()
+
+        # Nuevos agentes de contexto
+        from agents.regime_agent  import RegimeAgent
+        from agents.session_agent import SessionAgent
+        from agents.macro_agent   import MacroAgent
+        self._regime_agent  = RegimeAgent()
+        self._session_agent = SessionAgent()
+        self._macro_agent   = MacroAgent()
+
+    # ── Leer último output de un agente desde DB ──────────────────────────────
 
     def _leer_ultimo_output(self, agent_name: str) -> dict | None:
         with connect() as conn:
@@ -59,10 +69,39 @@ class SignalAgent(AgentBase):
             ).fetchone()
         return json.loads(row[0]) if row else None
 
-    # ── Estrategia votes ──────────────────────────────────────────────────────
+    # ── Construir pesos dinámicos ─────────────────────────────────────────────
 
-    def _run_strategies(self, df) -> tuple[str, float, dict]:
-        """Run all strategies, weighted vote. Returns (signal, score, votes_dict)."""
+    def _build_dynamic_weights(self, regime_out: dict, session_out: dict) -> dict:
+        """Ajusta pesos base con multiplicadores de régimen y sesión."""
+        weights = dict(self._base_weights)
+
+        # La estrategia ganadora tiene doble peso base
+        if self._winner and self._winner in weights:
+            weights[self._winner] = weights[self._winner] * 2.0
+
+        # Régimen: estrategias favorecidas x1.5, desfavorecidas x0.5
+        for est in regime_out.get("estrategias_favorecidas", []):
+            if est in weights:
+                weights[est] = weights[est] * 1.5
+        for est in regime_out.get("estrategias_desfavorecidas", []):
+            if est in weights:
+                weights[est] = weights[est] * 0.5
+
+        # Sesión: estrategia favorecida recibe el multiplicador de sesión
+        est_sesion = session_out.get("estrategia_favorecida")
+        mult_sesion = float(session_out.get("multiplicador_peso", 1.0))
+        if est_sesion and est_sesion in weights:
+            weights[est_sesion] = weights[est_sesion] * mult_sesion
+
+        # Alta volatilidad: todos los pesos reducidos 30%
+        if regime_out.get("regimen") == "ALTA_VOLATILIDAD":
+            weights = {k: v * 0.7 for k, v in weights.items()}
+
+        return weights
+
+    # ── Votación de estrategias ───────────────────────────────────────────────
+
+    def _run_strategies(self, df, dynamic_weights: dict) -> tuple[str, float, dict]:
         votes        = {}
         weight_buy   = 0.0
         weight_sell  = 0.0
@@ -72,13 +111,9 @@ class SignalAgent(AgentBase):
             try:
                 sig = strategy.generate_signal(df)
             except Exception as exc:
-                sig = {'signal': 'HOLD', 'confidence': 0.0,
-                       'reason': f"Error: {exc}"}
+                sig = {'signal': 'HOLD', 'confidence': 0.0, 'reason': f"Error: {exc}"}
 
-            w = self._weights.get(strategy.name, 1.0)
-            # La estrategia ganadora tiene doble peso
-            if strategy.name == self._winner:
-                w *= 2.0
+            w = dynamic_weights.get(strategy.name, 1.0)
 
             votes[strategy.name] = {
                 'signal':     sig.get('signal', 'HOLD'),
@@ -100,7 +135,7 @@ class SignalAgent(AgentBase):
         score_sell = weight_sell / total_weight
 
         if score_buy >= 0.6:
-            return 'HOLD' if score_buy < 0.6 else 'BUY',  score_buy,  votes
+            return 'BUY',  score_buy,  votes
         if score_sell >= 0.6:
             return 'SELL', score_sell, votes
         return 'HOLD', max(score_buy, score_sell), votes
@@ -108,6 +143,66 @@ class SignalAgent(AgentBase):
     # ── analizar ─────────────────────────────────────────────────────────────
 
     def analizar(self, df=None):
+        # ── Contexto de mercado ───────────────────────────────────────────────
+        try:
+            regime_out = self._regime_agent.analizar(df) if df is not None else {}
+        except Exception as exc:
+            regime_out = {"regimen": "RANGO_LATERAL", "confianza": 0.0,
+                          "estrategias_favorecidas": [], "estrategias_desfavorecidas": [],
+                          "ajuste_tamanio": 1.0, "explicacion": f"Error: {exc}"}
+
+        try:
+            session_out = self._session_agent.analizar(df)
+        except Exception as exc:
+            session_out = {"momento": "DESCONOCIDO", "operar": True,
+                           "multiplicador_peso": 1.0, "advertencia": None,
+                           "explicacion": f"Error: {exc}"}
+
+        try:
+            macro_out = self._macro_agent.analizar(df)
+        except Exception as exc:
+            macro_out = {"operar": True, "razon": "",
+                         "proximo_evento": None, "eventos_semana": [],
+                         "explicacion": f"Error MacroAgent: {exc}"}
+
+        # ── PASO 0 — Vetos absolutos ──────────────────────────────────────────
+        momento = session_out.get("momento", "")
+        if not macro_out.get("operar", True):
+            output = {
+                "senal": "HOLD", "confianza": 1.0,
+                "razon_tecnica": None, "razon_predictiva": None,
+                "riesgo_aprobado": False,
+                "explicacion": f"HOLD: MacroAgent bloqueó. {macro_out.get('razon', '')}",
+                "votos": {}, "estrategia_lider": None, "consenso": 0,
+                "regimen_actual":   regime_out.get("regimen"),
+                "momento_sesion":   momento,
+                "eventos_macro":    macro_out.get("proximo_semana"),
+                "pesos_usados":     {},
+                "razon_completa":   macro_out.get("explicacion", ""),
+                "ajuste_tamanio":   regime_out.get("ajuste_tamanio", 1.0),
+            }
+            self.guardar_output(output, 1.0)
+            return output
+
+        if momento in ("ALMUERZO_NY", "CIERRE", "FIN_SEMANA"):
+            adv = session_out.get("advertencia") or f"No operar en {momento}"
+            output = {
+                "senal": "HOLD", "confianza": 1.0,
+                "razon_tecnica": None, "razon_predictiva": None,
+                "riesgo_aprobado": False,
+                "explicacion": f"HOLD: SessionAgent bloqueó ({momento}). {adv}",
+                "votos": {}, "estrategia_lider": None, "consenso": 0,
+                "regimen_actual":   regime_out.get("regimen"),
+                "momento_sesion":   momento,
+                "eventos_macro":    macro_out.get("proximo_semana"),
+                "pesos_usados":     {},
+                "razon_completa":   session_out.get("explicacion", ""),
+                "ajuste_tamanio":   regime_out.get("ajuste_tamanio", 1.0),
+            }
+            self.guardar_output(output, 1.0)
+            return output
+
+        # ── Leer outputs de agentes clásicos ─────────────────────────────────
         tech_out = self._leer_ultimo_output("TechnicalAgent")
         pred_out = self._leer_ultimo_output("PredictionAgent")
         risk_out = self._leer_ultimo_output("RiskAgent")
@@ -122,6 +217,12 @@ class SignalAgent(AgentBase):
                 "riesgo_aprobado": False,
                 "explicacion": f"HOLD: Faltan outputs de: {', '.join(faltantes)}.",
                 "votos": {}, "estrategia_lider": None, "consenso": 0,
+                "regimen_actual":   regime_out.get("regimen"),
+                "momento_sesion":   momento,
+                "eventos_macro":    macro_out.get("proximo_semana"),
+                "pesos_usados":     {},
+                "razon_completa":   "",
+                "ajuste_tamanio":   regime_out.get("ajuste_tamanio", 1.0),
             }
             self.guardar_output(output, 0.0)
             return output
@@ -130,43 +231,43 @@ class SignalAgent(AgentBase):
         prob_subida   = float(pred_out.get("probabilidad_subida", 0.5))
         operar        = bool(risk_out.get("operar", False))
 
-        # ── Lógica clásica de agentes ─────────────────────────────────────
+        # ── Lógica clásica de agentes ─────────────────────────────────────────
         if not operar:
-            senal_base  = "HOLD"
-            conf_base   = 1.0
-            expl_base   = (f"HOLD: RiskAgent bloqueó. "
-                           f"Drawdown: ${risk_out.get('drawdown_hoy', 0):.2f}.")
+            senal_base = "HOLD"
+            conf_base  = 1.0
+            expl_base  = (f"HOLD: RiskAgent bloqueó. "
+                          f"Drawdown: ${risk_out.get('drawdown_hoy', 0):.2f}.")
         elif score_tecnico > 0.2 and prob_subida > 0.55:
-            senal_base  = "BUY"
-            conf_base   = (abs(score_tecnico) + abs(prob_subida - 0.5) * 2) / 2
-            expl_base   = (f"Score técnico {score_tecnico:+.2f} + "
-                           f"prob subida {prob_subida:.2%}.")
+            senal_base = "BUY"
+            conf_base  = (abs(score_tecnico) + abs(prob_subida - 0.5) * 2) / 2
+            expl_base  = (f"Score técnico {score_tecnico:+.2f} + "
+                          f"prob subida {prob_subida:.2%}.")
         elif score_tecnico < -0.2 and prob_subida < 0.45:
-            senal_base  = "SELL"
-            conf_base   = (abs(score_tecnico) + abs(prob_subida - 0.5) * 2) / 2
-            expl_base   = (f"Score técnico {score_tecnico:+.2f} + "
-                           f"prob subida {prob_subida:.2%}.")
+            senal_base = "SELL"
+            conf_base  = (abs(score_tecnico) + abs(prob_subida - 0.5) * 2) / 2
+            expl_base  = (f"Score técnico {score_tecnico:+.2f} + "
+                          f"prob subida {prob_subida:.2%}.")
         else:
-            senal_base  = "HOLD"
-            conf_base   = (abs(score_tecnico) + abs(prob_subida - 0.5) * 2) / 2
-            expl_base   = (f"Señales mixtas. Score {score_tecnico:+.2f}, "
-                           f"prob {prob_subida:.2%}.")
+            senal_base = "HOLD"
+            conf_base  = (abs(score_tecnico) + abs(prob_subida - 0.5) * 2) / 2
+            expl_base  = (f"Señales mixtas. Score {score_tecnico:+.2f}, "
+                          f"prob {prob_subida:.2%}.")
 
-        # ── Votos de estrategias (si hay df disponible) ───────────────────
+        # ── PASO 1 y 2 — Pesos dinámicos + votación ───────────────────────────
         votos          = {}
         senal_est      = None
         score_est      = 0.0
         estrategia_lider = None
         consenso       = 0
+        dynamic_weights = {}
 
         if df is not None and len(df) >= 50:
+            dynamic_weights = self._build_dynamic_weights(regime_out, session_out)
             try:
-                senal_est, score_est, votos = self._run_strategies(df)
-                # Contar consenso (cuántas estrategias coinciden con la señal final)
+                senal_est, score_est, votos = self._run_strategies(df, dynamic_weights)
                 consenso = sum(
                     1 for v in votos.values() if v['signal'] == senal_est
                 )
-                # Estrategia con mayor influencia (peso * confianza)
                 if votos:
                     estrategia_lider = max(
                         votos.items(),
@@ -175,19 +276,17 @@ class SignalAgent(AgentBase):
             except Exception as exc:
                 votos = {'error': str(exc)}
 
-        # ── Señal final: combinar agentes + estrategias ───────────────────
+        # ── PASO 3 — Señal final ──────────────────────────────────────────────
         if not operar:
             senal_final = "HOLD"
             confianza   = 1.0
             explicacion = expl_base
         elif senal_est and senal_est != "HOLD" and senal_est == senal_base:
-            # Consenso entre agentes clásicos y estrategias: refuerzo
             senal_final = senal_base
             confianza   = min(1.0, conf_base * 1.2 + score_est * 0.2)
             explicacion = (f"{senal_base} confirmado por agentes Y estrategias. "
                            f"{expl_base} Líder: {estrategia_lider}.")
         elif senal_est and senal_est != "HOLD" and senal_base == "HOLD":
-            # Solo estrategias dan señal
             senal_final = senal_est
             confianza   = score_est
             explicacion = (f"{senal_est} por estrategias (score {score_est:.2f}). "
@@ -196,6 +295,17 @@ class SignalAgent(AgentBase):
             senal_final = senal_base
             confianza   = conf_base
             explicacion = expl_base
+
+        # Reducción de confianza por alta volatilidad
+        if regime_out.get("regimen") == "ALTA_VOLATILIDAD":
+            confianza = confianza * 0.7
+
+        razon_completa = (
+            f"Régimen: {regime_out.get('regimen', '—')} | "
+            f"Sesión: {momento} | "
+            f"Macro: {'OK' if macro_out.get('operar') else macro_out.get('razon', '?')} | "
+            f"{explicacion}"
+        )
 
         output = {
             "senal":             senal_final,
@@ -207,6 +317,13 @@ class SignalAgent(AgentBase):
             "votos":             votos,
             "estrategia_lider":  estrategia_lider,
             "consenso":          consenso,
+            # ── Nuevos campos ──
+            "regimen_actual":    regime_out.get("regimen"),
+            "momento_sesion":    momento,
+            "eventos_macro":     macro_out.get("proximo_semana"),
+            "pesos_usados":      {k: round(v, 3) for k, v in dynamic_weights.items()},
+            "razon_completa":    razon_completa,
+            "ajuste_tamanio":    regime_out.get("ajuste_tamanio", 1.0),
         }
 
         self.guardar_output(output, float(confianza))

@@ -101,6 +101,15 @@ def crear_tablas():
                 ops_usadas       INTEGER,
                 mejoro           INTEGER DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS macro_events (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha      TEXT,
+                hora_et    TEXT,
+                nombre     TEXT,
+                impacto    TEXT,
+                procesado  INTEGER DEFAULT 0,
+                UNIQUE(fecha, hora_et, nombre)
+            );
             CREATE TABLE IF NOT EXISTS daily_lessons (
                 id                    INTEGER PRIMARY KEY AUTOINCREMENT,
                 fecha                 TEXT UNIQUE,

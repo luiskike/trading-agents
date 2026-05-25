@@ -319,6 +319,46 @@ def _render_right_panel(signal_out: dict):
         else:
             st.caption(f"Umbral mínimo para operar: {umbral:.0%} — actual: {confianza:.0%}")
 
+        # ── Contexto de mercado (nuevos agentes) ─────────────────────────
+        regimen  = signal_out.get("regimen_actual")
+        momento  = signal_out.get("momento_sesion")
+        ev_macro = signal_out.get("eventos_macro")
+
+        if regimen or momento:
+            st.divider()
+            st.markdown("**Contexto de mercado ahora:**")
+            ctx1, ctx2, ctx3 = st.columns(3)
+
+            REGIMEN_ICONS = {
+                "TENDENCIA_ALCISTA_FUERTE": "📈",
+                "TENDENCIA_BAJISTA_FUERTE": "📉",
+                "RANGO_LATERAL":            "🌊",
+                "SOBREEXTENDIDO":           "⚡",
+                "ALTA_VOLATILIDAD":         "🔴",
+            }
+            MOMENTO_ICONS = {
+                "PRE_MARKET":   "🌅",
+                "APERTURA":     "🔔",
+                "MEDIA_MANANA": "⭐",
+                "ALMUERZO_NY":  "🚫",
+                "TARDE":        "🌇",
+                "CIERRE":       "🔒",
+                "FIN_SEMANA":   "⛔",
+            }
+            r_icon = REGIMEN_ICONS.get(regimen, "⚪")
+            m_icon = MOMENTO_ICONS.get(momento, "⏰")
+
+            ctx1.metric(f"{r_icon} Régimen",
+                        (regimen or "—").replace("_", " ").title())
+            ctx2.metric(f"{m_icon} Sesión",
+                        (momento or "—").replace("_", " ").title())
+            if ev_macro:
+                ctx3.metric("📅 Próximo evento",
+                            ev_macro.get("nombre", "—")[:22],
+                            ev_macro.get("hora_ny", ""))
+            else:
+                ctx3.metric("📅 Macro", "Sin eventos")
+
 
 # ── Feed de actividad ─────────────────────────────────────────────────────────
 
@@ -337,6 +377,9 @@ def _render_activity_feed():
         "INIT":        "🚀",
         "WARN":        "⚠️",
         "ERROR":       "❌",
+        "REGIMEN":     "🌊",
+        "SESION":      "⏰",
+        "MACRO":       "📅",
     }
 
     lines = []
