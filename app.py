@@ -7,7 +7,7 @@ import pytz
 import streamlit as st
 from datetime import datetime
 
-from data.db import connect, crear_tablas
+from data.db import connect, crear_tablas, obtener_ultima_actividad
 from data.yfinance_loader import cargar_dataframe
 from agents.technical_agent import TechnicalAgent
 from agents.prediction_agent import PredictionAgent
@@ -71,8 +71,36 @@ def _get_today_stats():
 
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
+def _motor_status():
+    """Retorna (activo: bool, texto: str) según la última entrada de activity_log."""
+    try:
+        row = obtener_ultima_actividad()
+        if not row:
+            return False, "Sin actividad registrada"
+        ts_str, tipo, agente, mensaje = row
+        from datetime import timezone
+        ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+        ahora = datetime.now(timezone.utc)
+        segundos = (ahora - ts).total_seconds()
+        if segundos < 150:
+            return True, f"última vela: hace {int(segundos)}s"
+        return False, f"última actividad hace {int(segundos // 60)} min"
+    except Exception:
+        return False, "No disponible"
+
+
 with st.sidebar:
     st.title("⚙️ Configuración")
+
+    # Estado del motor ATLAS
+    motor_activo, motor_texto = _motor_status()
+    if motor_activo:
+        st.success(f"🟢 ATLAS activo ({motor_texto})")
+    else:
+        st.error(f"🔴 ATLAS inactivo — iniciar con:\n`python core/atlas_runner.py`")
+        if motor_texto != "Sin actividad registrada":
+            st.caption(motor_texto)
+
     st.divider()
 
     interval = st.selectbox(

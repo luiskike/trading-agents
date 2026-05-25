@@ -72,6 +72,35 @@ def crear_tablas():
                 metricas_json       TEXT,
                 activo              INTEGER DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS activity_log (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT,
+                tipo      TEXT,
+                agente    TEXT,
+                mensaje   TEXT,
+                datos_json TEXT
+            );
+            CREATE TABLE IF NOT EXISTS autonomous_stats (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha        TEXT UNIQUE,
+                total_ops    INTEGER DEFAULT 0,
+                wins         INTEGER DEFAULT 0,
+                losses       INTEGER DEFAULT 0,
+                pnl_dia      REAL    DEFAULT 0.0,
+                mejor_op     REAL    DEFAULT 0.0,
+                peor_op      REAL    DEFAULT 0.0,
+                racha_actual INTEGER DEFAULT 0,
+                racha_tipo   TEXT    DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS model_performance (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp        TEXT,
+                agent_name       TEXT,
+                accuracy_antes   REAL,
+                accuracy_despues REAL,
+                ops_usadas       INTEGER,
+                mejoro           INTEGER DEFAULT 0
+            );
         """)
     # Migración: agregar columna interval si la DB ya existía sin ella
     with connect() as conn:
@@ -85,6 +114,16 @@ def crear_tablas():
             conn.execute("ALTER TABLE trades ADD COLUMN simulado INTEGER DEFAULT 0")
         if "notas" not in cols:
             conn.execute("ALTER TABLE trades ADD COLUMN notas TEXT")
+        if "autonoma" not in cols:
+            conn.execute("ALTER TABLE trades ADD COLUMN autonoma INTEGER DEFAULT 0")
+        if "estrategia_principal" not in cols:
+            conn.execute("ALTER TABLE trades ADD COLUMN estrategia_principal TEXT")
+        if "contexto_mercado" not in cols:
+            conn.execute("ALTER TABLE trades ADD COLUMN contexto_mercado TEXT")
+        if "razon_entrada" not in cols:
+            conn.execute("ALTER TABLE trades ADD COLUMN razon_entrada TEXT")
+        if "razon_salida" not in cols:
+            conn.execute("ALTER TABLE trades ADD COLUMN razon_salida TEXT")
     print(f"Tablas OK en: {DB_PATH}")
 
 
@@ -132,6 +171,65 @@ def obtener_ultimos_outputs(n=10):
             "SELECT timestamp, agent_name, output_json, confidence "
             "FROM agent_outputs ORDER BY timestamp DESC LIMIT ?", (n,)
         ).fetchall()
+
+
+def log_actividad(tipo: str, agente: str, mensaje: str, datos=None):
+    ts = datetime.utcnow().isoformat()
+    payload = json.dumps(datos) if datos is not None else None
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO activity_log (timestamp, tipo, agente, mensaje, datos_json) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (ts, tipo, agente, mensaje, payload)
+        )
+
+
+def obtener_ultima_actividad():
+    with connect() as conn:
+        return conn.execute(
+            "SELECT timestamp, tipo, agente, mensaje FROM activity_log "
+            "ORDER BY timestamp DESC LIMIT 1"
+        ).fetchone()
+
+
+def obtener_trades_autonomos_abiertos():
+    with connect() as conn:
+        return conn.execute(
+            "SELECT id, direccion, precio_entrada, stop, take, estrategia_principal "
+            "FROM trades WHERE autonoma=1 AND fecha_cierre IS NULL"
+        ).fetchall()
+
+
+def cerrar_trade_autonomo(trade_id: int, precio_salida: float, pnl: float,
+                          motivo: str, razon_salida: str):
+    ts = datetime.utcnow().isoformat()
+    with connect() as conn:
+        conn.execute(
+            "UPDATE trades SET fecha_cierre=?, precio_salida=?, pnl=?, "
+            "motivo_cierre=?, razon_salida=? WHERE id=?",
+            (ts, precio_salida, pnl, motivo, razon_salida, trade_id)
+        )
+
+
+def contar_trades_autonomos_hoy() -> int:
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM trades WHERE autonoma=1 AND fecha_apertura LIKE ?",
+            (today + "%",)
+        ).fetchone()
+    return int(row[0])
+
+
+def drawdown_autonomo_hoy() -> float:
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(pnl), 0.0) FROM trades "
+            "WHERE autonoma=1 AND fecha_cierre LIKE ?",
+            (today + "%",)
+        ).fetchone()
+    return float(row[0])
 
 
 if __name__ == "__main__":

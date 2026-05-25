@@ -1,0 +1,299 @@
+"""Motor ATLAS — corre en segundo plano, analiza el mercado cada minuto."""
+import sys
+import json
+import logging
+from pathlib import Path
+from datetime import datetime, timezone
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import yfinance as yf
+from apscheduler.schedulers.blocking import BlockingScheduler
+
+from data.db import (
+    connect, crear_tablas,
+    insertar_vela, insertar_output_agente,
+    log_actividad, obtener_ultima_actividad,
+    obtener_trades_autonomos_abiertos, cerrar_trade_autonomo,
+    contar_trades_autonomos_hoy, drawdown_autonomo_hoy,
+)
+from data.yfinance_loader import cargar_dataframe
+from agents.technical_agent import TechnicalAgent
+from agents.prediction_agent import PredictionAgent
+from agents.risk_agent import RiskAgent
+from agents.signal_agent import SignalAgent
+from core.notifier import (
+    notify_signal, notify_trade_closed, notify_model_updated
+)
+
+logger = logging.getLogger("ATLAS")
+
+MAX_OPS_DIA = 3
+MAX_DRAWDOWN_DIA = 300.0  # USD
+CONFIANZA_MINIMA = 0.60
+TICKER = "NQ=F"
+INTERVAL_DATOS = "1h"
+N_VELAS = 400
+
+
+def _ahora() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _flatten(df):
+    import pandas as pd
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    return df
+
+
+class BackgroundEngine:
+    def __init__(self):
+        crear_tablas()
+        self._scheduler = BlockingScheduler(timezone="UTC")
+        self._agentes = self._cargar_agentes()
+        self._ultima_vela_ts: str | None = None
+        logger.info("BackgroundEngine iniciado.")
+
+    # ── Carga de agentes ──────────────────────────────────────────────────────
+
+    def _cargar_agentes(self) -> dict:
+        agentes = {
+            "tech":   TechnicalAgent(),
+            "pred":   PredictionAgent(),
+            "risk":   RiskAgent(),
+            "signal": SignalAgent(),
+        }
+        log_actividad("INIT", "ATLAS", "Agentes cargados correctamente.")
+        return agentes
+
+    # ── Ciclo principal ───────────────────────────────────────────────────────
+
+    def run_cycle(self):
+        try:
+            df_raw = yf.download(TICKER, period="2d", interval="1m", progress=False)
+            if df_raw.empty:
+                logger.warning("run_cycle: sin datos de yfinance.")
+                log_actividad("WARN", "ATLAS", "Sin datos de yfinance en este ciclo.")
+                return
+
+            df_raw = _flatten(df_raw)
+            ultima_fila = df_raw.iloc[-1].copy()
+            ultima_fila.name = df_raw.index[-1]
+            ts = str(ultima_fila.name)
+
+            precio_actual = float(ultima_fila["Close"])
+
+            # Detectar vela nueva
+            es_nueva = ts != self._ultima_vela_ts
+            if es_nueva:
+                insertar_vela(ultima_fila, interval="1m")
+                self._ultima_vela_ts = ts
+                logger.info(f"Vela nueva | NQ: {precio_actual:,.2f} | {ts}")
+            else:
+                logger.debug(f"Vela ya vista: {ts}")
+
+            # Cargar historial y correr agentes
+            df = cargar_dataframe(N_VELAS, interval=INTERVAL_DATOS)
+            if len(df) < 60:
+                log_actividad("WARN", "ATLAS", f"Pocas velas en DB: {len(df)}")
+                return
+
+            resultados = {}
+            for clave, agente in [
+                ("tech",   self._agentes["tech"]),
+                ("pred",   self._agentes["pred"]),
+                ("risk",   self._agentes["risk"]),
+            ]:
+                try:
+                    resultados[clave] = agente.analizar(df)
+                except Exception as exc:
+                    resultados[clave] = {"error": str(exc)}
+                    logger.error(f"Agente {clave} error: {exc}")
+
+            try:
+                resultados["signal"] = self._agentes["signal"].analizar(df)
+            except Exception as exc:
+                resultados["signal"] = {"error": str(exc)}
+                logger.error(f"SignalAgent error: {exc}")
+
+            # Evaluar semáforo
+            sig_out = resultados.get("signal", {})
+            senal = sig_out.get("senal", "HOLD")
+            confianza = float(sig_out.get("confianza", 0.0))
+            estrategia = sig_out.get("estrategia_lider") or "SignalAgent"
+
+            log_actividad(
+                "CICLO", "ATLAS",
+                f"Vela {ts} | NQ: {precio_actual:,.2f} | Señal: {senal} {confianza:.0%}",
+                {"senal": senal, "confianza": confianza, "precio": precio_actual},
+            )
+
+            # Decisión de trade autónomo
+            if senal in ("BUY", "SELL") and confianza >= CONFIANZA_MINIMA:
+                self.auto_trade(senal, confianza, estrategia, precio_actual,
+                                resultados.get("risk", {}), sig_out)
+
+        except Exception as exc:
+            logger.error(f"run_cycle excepción: {exc}", exc_info=True)
+            log_actividad("ERROR", "ATLAS", f"run_cycle falló: {exc}")
+
+    # ── Trade autónomo ────────────────────────────────────────────────────────
+
+    def auto_trade(self, senal: str, confianza: float, estrategia: str,
+                   precio: float, risk_out: dict, signal_out: dict):
+        # Verificar operación abierta
+        abiertos = obtener_trades_autonomos_abiertos()
+        if abiertos:
+            logger.info("auto_trade: ya hay operación abierta, omitiendo.")
+            return
+
+        # Verificar límites del día
+        ops_hoy = contar_trades_autonomos_hoy()
+        if ops_hoy >= MAX_OPS_DIA:
+            logger.info(f"auto_trade: límite diario alcanzado ({ops_hoy} ops).")
+            return
+
+        dd = drawdown_autonomo_hoy()
+        if dd <= -MAX_DRAWDOWN_DIA:
+            logger.info(f"auto_trade: drawdown máximo alcanzado (${dd:.2f}).")
+            return
+
+        # Calcular stop y take del RiskAgent
+        stop_loss   = float(risk_out.get("stop_loss",   precio * 0.995))
+        take_profit = float(risk_out.get("take_profit", precio * 1.005))
+        tamano      = float(risk_out.get("tamano_posicion", 1))
+
+        if senal == "SELL":
+            stop_loss   = float(risk_out.get("take_profit", precio * 1.005))
+            take_profit = float(risk_out.get("stop_loss",   precio * 0.995))
+
+        ts = _ahora()
+        contexto = json.dumps({
+            "votos":      signal_out.get("votos", {}),
+            "consenso":   signal_out.get("consenso", 0),
+            "confianza":  confianza,
+        })
+        razon = signal_out.get("explicacion", "")
+
+        # Insertar trade autónomo
+        with connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO trades "
+                "(fecha_apertura, direccion, precio_entrada, tamano, stop, take, "
+                " simulado, autonoma, estrategia_principal, contexto_mercado, razon_entrada) "
+                "VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)",
+                (ts, senal, precio, tamano, stop_loss, take_profit,
+                 estrategia, contexto, razon)
+            )
+            trade_id = cur.lastrowid
+
+        msg = (f"Op #{trade_id} abierta | {senal} {confianza:.0%} | "
+               f"{estrategia} | Precio: {precio:,.2f}")
+        logger.info(msg)
+        log_actividad("TRADE_OPEN", estrategia, msg,
+                      {"trade_id": trade_id, "senal": senal, "precio": precio})
+
+        notify_signal(senal, confianza, estrategia, precio, stop_loss)
+
+        # Guardar snapshot de agentes
+        with connect() as conn:
+            snap_json = json.dumps({
+                "senal": senal, "confianza": confianza,
+                "estrategia": estrategia,
+            })
+            cur2 = conn.execute(
+                "INSERT INTO agent_snapshots (timestamp, outputs_json) VALUES (?, ?)",
+                (ts, snap_json)
+            )
+            snap_id = cur2.lastrowid
+            conn.execute(
+                "UPDATE trades SET snapshot_id=? WHERE id=?",
+                (snap_id, trade_id)
+            )
+
+    # ── Verificar trades abiertos ─────────────────────────────────────────────
+
+    def check_open_trades(self):
+        try:
+            abiertos = obtener_trades_autonomos_abiertos()
+            if not abiertos:
+                return
+
+            df_raw = yf.download(TICKER, period="1d", interval="1m", progress=False)
+            if df_raw.empty:
+                return
+            df_raw = _flatten(df_raw)
+            precio_actual = float(df_raw["Close"].iloc[-1])
+
+            for row in abiertos:
+                trade_id, direccion, precio_entrada, stop, take, estrategia = row
+                precio_entrada = float(precio_entrada)
+                stop  = float(stop)
+                take  = float(take)
+
+                if direccion == "BUY":
+                    pnl = (precio_actual - precio_entrada) * 2.0  # MNQ ~$2/punto
+                    cerrar = precio_actual >= take or precio_actual <= stop
+                    motivo = "WIN" if precio_actual >= take else "LOSS"
+                else:
+                    pnl = (precio_entrada - precio_actual) * 2.0
+                    cerrar = precio_actual <= take or precio_actual >= stop
+                    motivo = "WIN" if precio_actual <= take else "LOSS"
+
+                if cerrar:
+                    razon = f"Precio {precio_actual:,.2f} alcanzó {motivo}"
+                    cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon)
+                    msg = (f"Op #{trade_id} cerrada | {motivo} | "
+                           f"PnL: {pnl:+.2f} | {estrategia}")
+                    logger.info(msg)
+                    log_actividad("TRADE_CLOSE", estrategia or "ATLAS", msg,
+                                  {"trade_id": trade_id, "pnl": pnl, "motivo": motivo})
+                    notify_trade_closed(pnl, motivo, trade_id, estrategia or "")
+                    self.update_models_incrementally(motivo, pnl)
+
+        except Exception as exc:
+            logger.error(f"check_open_trades error: {exc}", exc_info=True)
+
+    # ── Actualización incremental de modelos ──────────────────────────────────
+
+    def update_models_incrementally(self, resultado: str, pnl: float):
+        try:
+            ts = _ahora()
+            mejoro = 1 if resultado == "WIN" else 0
+            with connect() as conn:
+                conn.execute(
+                    "INSERT INTO model_performance "
+                    "(timestamp, agent_name, accuracy_antes, accuracy_despues, "
+                    " ops_usadas, mejoro) VALUES (?, ?, ?, ?, ?, ?)",
+                    (ts, "BackgroundEngine", 0.0, 0.0, 1, mejoro)
+                )
+            log_actividad("MODEL", "ATLAS",
+                          f"Resultado registrado: {resultado} | PnL: {pnl:+.2f}",
+                          {"resultado": resultado, "pnl": pnl})
+        except Exception as exc:
+            logger.error(f"update_models_incrementally error: {exc}")
+
+    # ── Arranque del scheduler ────────────────────────────────────────────────
+
+    def start(self):
+        self._scheduler.add_job(
+            self.run_cycle,
+            trigger="interval",
+            seconds=60,
+            id="run_cycle",
+            next_run_time=datetime.now(timezone.utc),
+        )
+        self._scheduler.add_job(
+            self.check_open_trades,
+            trigger="interval",
+            seconds=60,
+            id="check_trades",
+        )
+        logger.info("Scheduler iniciado. Ciclo cada 60s.")
+        self._scheduler.start()
+
+    def stop(self):
+        if self._scheduler.running:
+            self._scheduler.shutdown(wait=False)
+        logger.info("BackgroundEngine detenido.")
