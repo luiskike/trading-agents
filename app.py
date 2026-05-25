@@ -7,7 +7,7 @@ import pytz
 import streamlit as st
 from datetime import datetime, timezone
 
-from data.db import connect, crear_tablas, obtener_ultima_actividad
+from data.db import connect, crear_tablas, obtener_ultima_actividad, leer_heartbeat
 from data.yfinance_loader import cargar_dataframe
 from agents.technical_agent import TechnicalAgent
 from agents.prediction_agent import PredictionAgent
@@ -76,18 +76,18 @@ def _get_today_stats():
 
 def _motor_status():
     try:
-        row = obtener_ultima_actividad()
-        if not row:
-            return False, "Sin actividad registrada"
-        ts_str = row[0]
+        hb = leer_heartbeat()
+        if hb is None:
+            return "inactivo", None
+        ts_str = hb["ultimo_ciclo"]
         ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
         ahora = datetime.now(timezone.utc)
-        segundos = (ahora - ts).total_seconds()
-        if segundos < 150:
-            return True, f"última vela: hace {int(segundos)}s"
-        return False, f"última actividad hace {int(segundos // 60)} min"
+        segundos = int((ahora - ts).total_seconds())
+        if segundos < 120:
+            return "activo", hb
+        return "pausado", hb
     except Exception:
-        return False, "No disponible"
+        return "inactivo", None
 
 
 # ── Cargar configuración de intervalo ─────────────────────────────────────────
@@ -105,12 +105,25 @@ def _intervalo_config() -> int:
 with st.sidebar:
     st.title("🎯 ATLAS")
 
-    # Estado del motor ATLAS
-    motor_activo, motor_texto = _motor_status()
-    if motor_activo:
-        st.success(f"🟢 Motor activo ({motor_texto})")
+    # Estado del motor ATLAS via heartbeat
+    motor_estado, hb = _motor_status()
+    if motor_estado == "activo" and hb:
+        ts = datetime.fromisoformat(hb["ultimo_ciclo"].replace("Z", "+00:00"))
+        segs = int((datetime.now(timezone.utc) - ts).total_seconds())
+        precio = hb.get("ultimo_precio") or 0.0
+        st.success(
+            f"🟢 ATLAS activo | "
+            f"Última vela: hace {segs}s | "
+            f"NQ: {precio:,.2f}"
+        )
+        st.caption(f"Ciclos: {hb.get('ciclos_completados', 0)}")
+    elif motor_estado == "pausado" and hb:
+        ts = datetime.fromisoformat(hb["ultimo_ciclo"].replace("Z", "+00:00"))
+        mins = int((datetime.now(timezone.utc) - ts).total_seconds()) // 60
+        st.warning(f"🟡 ATLAS pausado | Último ciclo: hace {mins}m")
+        st.caption("`python core/atlas_runner.py`")
     else:
-        st.error("🔴 Motor inactivo")
+        st.error("🔴 ATLAS inactivo")
         st.caption("`python core/atlas_runner.py`")
 
     st.divider()

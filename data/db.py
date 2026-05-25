@@ -132,6 +132,14 @@ def crear_tablas():
                 estrategia_recomendada TEXT,
                 horario_recomendado   TEXT
             );
+            CREATE TABLE IF NOT EXISTS atlas_heartbeat (
+                id                 INTEGER PRIMARY KEY,
+                ultimo_ciclo       TEXT,
+                ultimo_precio      REAL,
+                ultima_vela        TEXT,
+                ciclos_completados INTEGER DEFAULT 0,
+                estado             TEXT    DEFAULT 'OK'
+            );
         """)
     # Migración: agregar columna interval si la DB ya existía sin ella
     with connect() as conn:
@@ -345,6 +353,44 @@ def obtener_trader_profile() -> dict | None:
         "mejoras":    json.loads(row[4]) if row[4] else [],
         "estrategia_rec": row[5],
         "horario_rec": row[6],
+    }
+
+
+def actualizar_heartbeat(precio: float, timestamp_vela: str, estado: str = "OK"):
+    ts = datetime.utcnow().isoformat()
+    with connect() as conn:
+        existing = conn.execute(
+            "SELECT ciclos_completados FROM atlas_heartbeat WHERE id=1"
+        ).fetchone()
+        if existing:
+            ciclos = (existing[0] or 0) + 1
+            conn.execute(
+                "UPDATE atlas_heartbeat SET ultimo_ciclo=?, ultimo_precio=?, "
+                "ultima_vela=?, ciclos_completados=?, estado=? WHERE id=1",
+                (ts, precio, timestamp_vela, ciclos, estado)
+            )
+        else:
+            conn.execute(
+                "INSERT INTO atlas_heartbeat (id, ultimo_ciclo, ultimo_precio, "
+                "ultima_vela, ciclos_completados, estado) VALUES (1, ?, ?, ?, 1, ?)",
+                (ts, precio, timestamp_vela, estado)
+            )
+
+
+def leer_heartbeat() -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT ultimo_ciclo, ultimo_precio, ultima_vela, ciclos_completados, estado "
+            "FROM atlas_heartbeat WHERE id=1"
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "ultimo_ciclo":       row[0],
+        "ultimo_precio":      row[1],
+        "ultima_vela":        row[2],
+        "ciclos_completados": row[3],
+        "estado":             row[4],
     }
 
 

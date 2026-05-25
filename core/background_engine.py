@@ -16,6 +16,7 @@ from data.db import (
     log_actividad, obtener_ultima_actividad,
     obtener_trades_autonomos_abiertos, cerrar_trade_autonomo,
     contar_trades_autonomos_hoy, drawdown_autonomo_hoy,
+    actualizar_heartbeat,
 )
 from data.yfinance_loader import cargar_dataframe
 from agents.technical_agent import TechnicalAgent
@@ -128,6 +129,12 @@ class BackgroundEngine:
                 f"Vela {ts} | NQ: {precio_actual:,.2f} | Señal: {senal} {confianza:.0%}",
                 {"senal": senal, "confianza": confianza, "precio": precio_actual},
             )
+
+            # Heartbeat — registrar que el motor está vivo
+            try:
+                actualizar_heartbeat(precio=precio_actual, timestamp_vela=ts)
+            except Exception as exc:
+                logger.warning(f"heartbeat error: {exc}")
 
             # Decisión de trade autónomo
             if senal in ("BUY", "SELL") and confianza >= CONFIANZA_MINIMA:
