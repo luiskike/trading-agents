@@ -46,7 +46,7 @@ def run_agents(df):
         except Exception as exc:
             results[key] = {"error": str(exc)}
     try:
-        results["signal"] = agents["signal"].analizar()
+        results["signal"] = agents["signal"].analizar(df)
     except Exception as exc:
         results["signal"] = {"error": str(exc)}
     return results

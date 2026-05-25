@@ -1,0 +1,80 @@
+{
+  "strategy": "ORB",
+  "generado": "2026-05-25T00:58:00.285847",
+  "stats": {
+    "strategy": "ORB",
+    "n_ops": 5,
+    "win_rate": 40.0,
+    "profit_factor": 1.1508,
+    "pnl_total": 114.0,
+    "max_drawdown": 756.0,
+    "max_loss_streak": 3,
+    "best_month": {
+      "month": "2024-11",
+      "pnl": 528.75
+    },
+    "worst_month": {
+      "month": "2025-07",
+      "pnl": -381.0
+    },
+    "avg_win": 435.0,
+    "avg_loss": 252.0
+  },
+  "trades": [
+    {
+      "entry_time": "2024-07-03 15:30:00+00:00",
+      "exit_time": "2024-07-05 14:00:00+00:00",
+      "direction": "BUY",
+      "entry": 20379.5,
+      "stop": 20207.0,
+      "take": 20550.125,
+      "pnl_usd": 341.25,
+      "outcome": "take",
+      "qty": 1
+    },
+    {
+      "entry_time": "2024-11-29 16:30:00+00:00",
+      "exit_time": "2024-12-03 16:00:00+00:00",
+      "direction": "BUY",
+      "entry": 20996.5,
+      "stop": 20805.5,
+      "take": 21260.875,
+      "pnl_usd": 528.75,
+      "outcome": "take",
+      "qty": 1
+    },
+    {
+      "entry_time": "2025-07-03 15:30:00+00:00",
+      "exit_time": "2025-07-04 10:00:00+00:00",
+      "direction": "BUY",
+      "entry": 23081.75,
+      "stop": 22891.25,
+      "take": 23346.5,
+      "pnl_usd": -381.0,
+      "outcome": "stop",
+      "qty": 1
+    },
+    {
+      "entry_time": "2025-11-28 16:30:00+00:00",
+      "exit_time": "2025-12-01 00:00:00+00:00",
+      "direction": "BUY",
+      "entry": 25426.25,
+      "stop": 25331.0,
+      "take": 25562.75,
+      "pnl_usd": -190.5,
+      "outcome": "stop",
+      "qty": 1
+    },
+    {
+      "entry_time": "2025-12-24 16:30:00+00:00",
+      "exit_time": "2025-12-29 08:00:00+00:00",
+      "direction": "BUY",
+      "entry": 25876.25,
+      "stop": 25784.0,
+      "take": 25961.375,
+      "pnl_usd": -184.5,
+      "outcome": "stop",
+      "qty": 1
+    }
+  ]
+}

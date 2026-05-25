@@ -114,6 +114,39 @@ def render_dashboard(df: pd.DataFrame, results: dict):
                 else:
                     st.caption("🚫 Riesgo no aprobado")
 
+                # ── Votos de estrategias ──────────────────────────────
+                votos = sig.get("votos", {})
+                if votos and isinstance(votos, dict) and "error" not in votos:
+                    st.divider()
+                    consenso        = sig.get("consenso", 0)
+                    lider           = sig.get("estrategia_lider")
+                    st.caption(f"**Consenso:** {consenso}/5 estrategias")
+
+                    rows = []
+                    for nombre, v in votos.items():
+                        emoji = {"BUY": "🟢", "SELL": "🔴", "HOLD": "⚪"}.get(
+                            v.get("signal", "HOLD"), "⚪"
+                        )
+                        es_lider = " ⭐" if nombre == lider else ""
+                        rows.append({
+                            "Estrategia": nombre + es_lider,
+                            "Voto":       emoji + " " + v.get("signal", "?"),
+                            "Peso":       f"{v.get('weight', 0):.2f}",
+                            "Conf.":      f"{v.get('confidence', 0):.0%}",
+                        })
+                    if rows:
+                        st.dataframe(
+                            rows,
+                            use_container_width=True,
+                            hide_index=True,
+                            column_config={
+                                "Estrategia": st.column_config.TextColumn(width="medium"),
+                                "Voto":       st.column_config.TextColumn(width="small"),
+                                "Peso":       st.column_config.TextColumn(width="small"),
+                                "Conf.":      st.column_config.TextColumn(width="small"),
+                            },
+                        )
+
     st.divider()
 
     # ── Plotly price chart ────────────────────────────────────────────────

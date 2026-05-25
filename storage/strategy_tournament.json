@@ -1,0 +1,102 @@
+{
+  "generado": "2026-05-25T00:58:35.038953",
+  "n_velas": 11352,
+  "ganadora": "VWAP",
+  "strategies": [
+    {
+      "strategy": "ORB",
+      "n_ops": 5,
+      "win_rate": 40.0,
+      "profit_factor": 1.1508,
+      "pnl_total": 114.0,
+      "max_drawdown": 756.0,
+      "max_loss_streak": 3,
+      "best_month": {
+        "month": "2024-11",
+        "pnl": 528.75
+      },
+      "worst_month": {
+        "month": "2025-07",
+        "pnl": -381.0
+      },
+      "avg_win": 435.0,
+      "avg_loss": 252.0
+    },
+    {
+      "strategy": "VWAP",
+      "n_ops": 2864,
+      "win_rate": 62.33,
+      "profit_factor": 2.5403,
+      "pnl_total": 165960.05,
+      "max_drawdown": 912.85,
+      "max_loss_streak": 9,
+      "best_month": {
+        "month": "2025-06",
+        "pnl": 15078.43
+      },
+      "worst_month": {
+        "month": "2024-05",
+        "pnl": 2542.86
+      },
+      "avg_win": 153.34,
+      "avg_loss": 99.86
+    },
+    {
+      "strategy": "EMA",
+      "n_ops": 364,
+      "win_rate": 31.04,
+      "profit_factor": 0.9188,
+      "pnl_total": -3210.95,
+      "max_drawdown": 6950.67,
+      "max_loss_streak": 11,
+      "best_month": {
+        "month": "2026-03",
+        "pnl": 1741.27
+      },
+      "worst_month": {
+        "month": "2024-08",
+        "pnl": -2114.75
+      },
+      "avg_win": 321.56,
+      "avg_loss": 157.56
+    },
+    {
+      "strategy": "SupplyDemand",
+      "n_ops": 1375,
+      "win_rate": 40.36,
+      "profit_factor": 1.3581,
+      "pnl_total": 37149.24,
+      "max_drawdown": 7356.82,
+      "max_loss_streak": 13,
+      "best_month": {
+        "month": "2026-01",
+        "pnl": 13922.95
+      },
+      "worst_month": {
+        "month": "2025-03",
+        "pnl": -2105.36
+      },
+      "avg_win": 253.83,
+      "avg_loss": 126.49
+    },
+    {
+      "strategy": "FirstPullback",
+      "n_ops": 81,
+      "win_rate": 37.04,
+      "profit_factor": 0.8045,
+      "pnl_total": -1356.0,
+      "max_drawdown": 2540.0,
+      "max_loss_streak": 10,
+      "best_month": {
+        "month": "2025-11",
+        "pnl": 779.0
+      },
+      "worst_month": {
+        "month": "2024-07",
+        "pnl": -776.0
+      },
+      "avg_win": 186.0,
+      "avg_loss": 136.0
+    }
+  ]
+}
