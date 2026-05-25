@@ -78,6 +78,13 @@ def crear_tablas():
         cols = [r[1] for r in conn.execute("PRAGMA table_info(market_data)").fetchall()]
         if "interval" not in cols:
             conn.execute("ALTER TABLE market_data ADD COLUMN interval TEXT DEFAULT '1d'")
+    # Migración: agregar simulado y notas a trades
+    with connect() as conn:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(trades)").fetchall()]
+        if "simulado" not in cols:
+            conn.execute("ALTER TABLE trades ADD COLUMN simulado INTEGER DEFAULT 0")
+        if "notas" not in cols:
+            conn.execute("ALTER TABLE trades ADD COLUMN notas TEXT")
     print(f"Tablas OK en: {DB_PATH}")
 
 

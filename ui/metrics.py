@@ -9,6 +9,8 @@ import streamlit as st
 
 from data.db import connect
 
+TOURNAMENT_PATH = Path(__file__).parent.parent / "storage" / "strategy_tournament.json"
+
 
 def _get_closed_trades():
     with connect() as conn:
@@ -16,9 +18,40 @@ def _get_closed_trades():
             "SELECT fecha_apertura, fecha_cierre, direccion, "
             "precio_entrada, precio_salida, tamano, pnl, motivo_cierre "
             "FROM trades WHERE fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
+            "AND (simulado IS NULL OR simulado = 0) "
             "ORDER BY fecha_cierre ASC"
         ).fetchall()
     return rows
+
+
+def _win_rate_label(wr: float) -> str:
+    if wr >= 55:
+        return f":green[{wr:.1f}% — Excelente. Ganas más de la mitad de las veces.]"
+    if wr >= 45:
+        return f":blue[{wr:.1f}% — Bueno. Buen porcentaje de victorias.]"
+    if wr >= 40:
+        return f":orange[{wr:.1f}% — Aceptable si tu profit factor > 1.3]"
+    return f":red[{wr:.1f}% — Preocupante. Revisa tus condiciones de entrada.]"
+
+
+def _pf_label(pf: float) -> str:
+    if pf == float("inf"):
+        return ":green[∞ — Perfecto. Aún no has tenido pérdidas.]"
+    if pf >= 2.0:
+        return f":green[{pf:.2f} — Excelente. Por cada $1 perdido ganas ${pf:.1f}]"
+    if pf >= 1.3:
+        return f":blue[{pf:.2f} — Aceptable. El sistema tiene edge positivo.]"
+    if pf >= 1.0:
+        return f":orange[{pf:.2f} — Justo. Sin ventaja clara aún.]"
+    return f":red[{pf:.2f} — Negativo. Estás perdiendo dinero en promedio.]"
+
+
+def _dd_label(dd: float) -> str:
+    if dd < 100:
+        return f":green[${dd:,.2f} — Controlado. Dentro de los límites normales.]"
+    if dd < 500:
+        return f":orange[${dd:,.2f} — Moderado. Vigila el tamaño de posición.]"
+    return f":red[${dd:,.2f} — Alto. Considera reducir el tamaño de posición.]"
 
 
 def _get_model_info():
@@ -139,6 +172,17 @@ def render_metrics():
     k5.metric("Drawdown máx.",   f"${max_dd:,.2f}")
     k6.metric("Racha win/loss",  f"{max_win_streak}W / {max_loss_streak}L")
 
+    # ── Mejora 7: interpretaciones en lenguaje humano ─────────────────────
+    with st.container(border=True):
+        st.markdown("**¿Qué significan estos números?**")
+        i1, i2, i3 = st.columns(3)
+        with i1:
+            st.markdown(f"Win rate: {_win_rate_label(win_rate)}")
+        with i2:
+            st.markdown(f"Profit factor: {_pf_label(pf)}")
+        with i3:
+            st.markdown(f"Drawdown: {_dd_label(max_dd)}")
+
     st.divider()
 
     # ── Equity curve ──────────────────────────────────────────────────────
@@ -191,3 +235,38 @@ def render_metrics():
         use_container_width=True,
         hide_index=True,
     )
+
+    # ── Mejora 7: tabla de estrategias por backtest ───────────────────────
+    st.divider()
+    st.subheader("🏆 Rendimiento histórico de estrategias (backtesting)")
+    st.caption("Datos del torneo de backtesting sobre 2 años de velas horarias del NQ.")
+
+    if not TOURNAMENT_PATH.exists():
+        st.info("No hay datos del torneo. Corre: `python training/strategy_backtester.py`")
+        return
+
+    with open(TOURNAMENT_PATH) as f:
+        tournament = json.load(f)
+
+    strategies = tournament.get("strategies", [])
+    ganadora   = tournament.get("ganadora")
+
+    rows = []
+    for s in strategies:
+        nombre = s.get("strategy", "?")
+        n_ops  = s.get("n_ops", 0)
+        wr     = s.get("win_rate", 0)
+        pf_s   = s.get("profit_factor", 0)
+        pnl_s  = s.get("pnl_total", 0)
+        estado = "✅ Válida" if n_ops >= 20 else "⚠️ Pocas ops"
+        rows.append({
+            "Estrategia":        ("🏆 " if nombre == ganadora else "") + nombre,
+            "Ops (backtest)":    n_ops,
+            "Win rate":          f"{wr:.1f}%",
+            "Profit Factor":     f"{pf_s:.2f}",
+            "PnL USD (backtest)":f"${pnl_s:+,.2f}",
+            "Estado":            estado,
+        })
+
+    if rows:
+        st.dataframe(rows, use_container_width=True, hide_index=True)
