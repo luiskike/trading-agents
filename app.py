@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import time
 import pytz
 import streamlit as st
-from datetime import datetime
+from datetime import datetime, timezone
 
 from data.db import connect, crear_tablas, obtener_ultima_actividad
 from data.yfinance_loader import cargar_dataframe
@@ -16,15 +16,17 @@ from agents.signal_agent import SignalAgent
 from ui.panels import render_dashboard
 from ui.trades import render_trades
 from ui.metrics import render_metrics
+from ui.mission_control import render_mission_control
+from ui.config_panel import render_config_panel
 
 # ── Schema migration (runs once per session, idempotent) ──────────────────────
 crear_tablas()
 
-# ── Page config (debe ir primero) ─────────────────────────────────────────────
+# ── Page config ───────────────────────────────────────────────────────────────
 st.set_page_config(
     layout="wide",
-    page_title="Trading Agents NQ",
-    page_icon="📈",
+    page_title="ATLAS — Trading NQ",
+    page_icon="🎯",
 )
 
 # ── Agentes cargados una sola vez ─────────────────────────────────────────────
@@ -70,15 +72,12 @@ def _get_today_stats():
     return int(row[0] or 0), float(row[1] or 0.0), float(row[2] or 0.0)
 
 
-# ── Sidebar ───────────────────────────────────────────────────────────────────
 def _motor_status():
-    """Retorna (activo: bool, texto: str) según la última entrada de activity_log."""
     try:
         row = obtener_ultima_actividad()
         if not row:
             return False, "Sin actividad registrada"
-        ts_str, tipo, agente, mensaje = row
-        from datetime import timezone
+        ts_str = row[0]
         ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
         ahora = datetime.now(timezone.utc)
         segundos = (ahora - ts).total_seconds()
@@ -89,23 +88,35 @@ def _motor_status():
         return False, "No disponible"
 
 
+# ── Cargar configuración de intervalo ─────────────────────────────────────────
+def _intervalo_config() -> int:
+    try:
+        import yaml
+        with open(Path(__file__).parent / "config.yaml") as f:
+            cfg = yaml.safe_load(f)
+        return int(cfg.get("sistema", {}).get("intervalo_actualizacion", 60))
+    except Exception:
+        return 60
+
+
+# ── Sidebar ───────────────────────────────────────────────────────────────────
 with st.sidebar:
-    st.title("⚙️ Configuración")
+    st.title("🎯 ATLAS")
 
     # Estado del motor ATLAS
     motor_activo, motor_texto = _motor_status()
     if motor_activo:
-        st.success(f"🟢 ATLAS activo ({motor_texto})")
+        st.success(f"🟢 Motor activo ({motor_texto})")
     else:
-        st.error(f"🔴 ATLAS inactivo — iniciar con:\n`python core/atlas_runner.py`")
-        if motor_texto != "Sin actividad registrada":
-            st.caption(motor_texto)
+        st.error("🔴 Motor inactivo")
+        st.caption("`python core/atlas_runner.py`")
 
     st.divider()
 
     interval = st.selectbox(
         "Actualización automática",
-        options=[60, 120, 300],
+        options=[30, 60, 120, 300],
+        index=1,
         format_func=lambda x: f"Cada {x} s",
     )
     capital = st.number_input(
@@ -118,14 +129,13 @@ with st.sidebar:
 
     st.divider()
 
-    # Mejora 8: Modo Aprendizaje
     learning_mode = st.toggle(
         "🎓 Modo Aprendizaje",
         value=False,
-        help="Las operaciones se simulan y no afectan las métricas reales. Ideal para practicar.",
+        help="Las operaciones se simulan y no afectan las métricas reales.",
     )
     if learning_mode:
-        st.caption(":blue[Modo activo: las operaciones son simuladas.]")
+        st.caption(":blue[Modo activo: operaciones simuladas.]")
     else:
         st.caption(":gray[Modo operación real activo.]")
 
@@ -135,14 +145,11 @@ with st.sidebar:
     if "last_update" not in st.session_state:
         st.session_state.last_update = "—"
     st.caption(f"Última actualización: **{st.session_state.last_update}**")
-    st.caption("_La UI se congela durante la pausa de actualización automática. "
-               "Usa el botón de arriba para refrescar manualmente._")
-
 
 # ── Header ────────────────────────────────────────────────────────────────────
 col_h1, col_h2 = st.columns([4, 1])
 with col_h1:
-    st.title("📈 Trading Agents NQ — Dashboard")
+    st.title("🎯 ATLAS — Trading NQ")
 with col_h2:
     weekday = datetime.now().weekday()
     if weekday < 5:
@@ -158,16 +165,16 @@ with st.spinner("Ejecutando agentes..."):
     results = run_agents(df)
     st.session_state.last_update = datetime.now().strftime("%H:%M:%S")
 
-# ── Mejora 5: Detección de cambio de señal y alertas ─────────────────────────
+# ── Detección de cambio de señal ──────────────────────────────────────────────
 if "prev_signal" not in st.session_state:
     st.session_state.prev_signal = None
 if "alert_log" not in st.session_state:
     st.session_state.alert_log = []
 
+EASTERN = pytz.timezone("America/New_York")
 current_signal = results.get("signal", {}).get("senal", "HOLD")
 if (st.session_state.prev_signal is not None
         and current_signal != st.session_state.prev_signal):
-    EASTERN = pytz.timezone("America/New_York")
     hora_ny = datetime.now(EASTERN).strftime("%I:%M%p")
     conf    = results.get("signal", {}).get("confianza", 0)
     if current_signal in ("BUY", "SELL"):
@@ -179,7 +186,7 @@ if (st.session_state.prev_signal is not None
     st.session_state.alert_log = st.session_state.alert_log[:5]
 st.session_state.prev_signal = current_signal
 
-# ── Mejora 4: Progreso del día en sidebar ─────────────────────────────────────
+# ── Progreso del día en sidebar ───────────────────────────────────────────────
 MAX_OPS      = 3
 ops_hoy, pnl_hoy, perdidas_hoy = _get_today_stats()
 max_loss_usd = capital * drawdown_limit / 100
@@ -191,34 +198,33 @@ with st.sidebar:
     ops_ratio  = min(ops_hoy / MAX_OPS, 1.0)
     loss_ratio = min(abs(perdidas_hoy) / max_loss_usd, 1.0) if max_loss_usd > 0 else 0.0
 
-    st.progress(ops_ratio,
-                text=f"Operaciones: {ops_hoy}/{MAX_OPS} máximo")
+    st.progress(ops_ratio, text=f"Operaciones: {ops_hoy}/{MAX_OPS}")
     if ops_hoy >= MAX_OPS:
-        st.warning("Has alcanzado el máximo de operaciones por hoy. Descansa y vuelve mañana.")
+        st.warning("Máximo de operaciones alcanzado.")
 
-    st.progress(loss_ratio,
-                text=f"Pérdida: ${abs(perdidas_hoy):,.0f} / ${max_loss_usd:,.0f} límite")
+    st.progress(loss_ratio, text=f"Pérdida: ${abs(perdidas_hoy):,.0f} / ${max_loss_usd:,.0f}")
     if loss_ratio >= 0.8 and abs(perdidas_hoy) > 0:
-        st.warning(f"⚠️ Llevas ${abs(perdidas_hoy):,.0f} de pérdida. Solo quedan ${max_loss_usd - abs(perdidas_hoy):,.0f}.")
+        st.warning(f"⚠️ ${abs(perdidas_hoy):,.0f} de pérdida.")
 
     st.metric("PnL del día", f"${pnl_hoy:+,.2f}")
 
-    # Alert log
     if st.session_state.alert_log:
         st.divider()
         st.markdown("**📢 Últimas alertas:**")
         for alert in st.session_state.alert_log:
             st.caption(alert)
 
-# ── Tabs principales ──────────────────────────────────────────────────────────
-tab_dash, tab_ops, tab_met = st.tabs([
-    "📊 Dashboard",
-    "📝 Operaciones",
+# ── 5 Pestañas principales ────────────────────────────────────────────────────
+tab_mc, tab_ops, tab_met, tab_prof, tab_cfg = st.tabs([
+    "🎯 Mission Control",
+    "📝 Mis Operaciones",
     "📈 Métricas",
+    "🎓 ATLAS Profesor",
+    "⚙️ Configuración",
 ])
 
-with tab_dash:
-    render_dashboard(df, results, learning_mode=learning_mode)
+with tab_mc:
+    render_mission_control(results.get("signal", {}))
 
 with tab_ops:
     render_trades(
@@ -229,6 +235,12 @@ with tab_ops:
 
 with tab_met:
     render_metrics()
+
+with tab_prof:
+    render_dashboard(df, results, learning_mode=learning_mode)
+
+with tab_cfg:
+    render_config_panel()
 
 # ── Auto-refresh ──────────────────────────────────────────────────────────────
 time.sleep(interval)

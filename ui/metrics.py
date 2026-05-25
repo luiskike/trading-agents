@@ -24,6 +24,36 @@ def _get_closed_trades():
     return rows
 
 
+def _get_atlas_trades():
+    with connect() as conn:
+        return conn.execute(
+            "SELECT fecha_cierre, pnl FROM trades "
+            "WHERE autonoma=1 AND fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
+            "ORDER BY fecha_cierre ASC"
+        ).fetchall()
+
+
+def _get_manual_trades():
+    with connect() as conn:
+        return conn.execute(
+            "SELECT fecha_cierre, pnl FROM trades "
+            "WHERE (autonoma IS NULL OR autonoma=0) "
+            "AND (simulado IS NULL OR simulado=0) "
+            "AND fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
+            "ORDER BY fecha_cierre ASC"
+        ).fetchall()
+
+
+def _get_trades_por_estrategia():
+    with connect() as conn:
+        return conn.execute(
+            "SELECT estrategia_principal, pnl, motivo_cierre, fecha_apertura "
+            "FROM trades WHERE fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
+            "AND estrategia_principal IS NOT NULL "
+            "ORDER BY fecha_apertura ASC"
+        ).fetchall()
+
+
 def _win_rate_label(wr: float) -> str:
     if wr >= 55:
         return f":green[{wr:.1f}% — Excelente. Ganas más de la mitad de las veces.]"
@@ -185,30 +215,67 @@ def render_metrics():
 
     st.divider()
 
-    # ── Equity curve ──────────────────────────────────────────────────────
-    st.subheader("📈 Equity curve")
+    # ── Equity curve manual ───────────────────────────────────────────────
+    st.subheader("📈 Equity curve — operaciones manuales")
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=df["fecha_cierre"],
         y=cum_pnl,
         mode="lines+markers",
-        line=dict(color="royalblue", width=2),
+        line=dict(color="limegreen", width=2),
         marker=dict(
             color=["limegreen" if p > 0 else "crimson" for p in df["pnl"]],
             size=9,
         ),
-        name="PnL acumulado",
+        name="Manual",
         fill="tozeroy",
-        fillcolor="rgba(65,105,225,0.15)",
+        fillcolor="rgba(50,205,50,0.12)",
     ))
     fig.update_layout(
-        height=340,
+        height=300,
         template="plotly_dark",
         xaxis_title="Fecha cierre",
         yaxis_title="PnL acumulado ($)",
         margin=dict(l=10, r=10, t=20, b=10),
     )
     st.plotly_chart(fig, use_container_width=True)
+
+    # ── Equity curve ATLAS vs manual ──────────────────────────────────────
+    st.subheader("📊 ATLAS vs tú — comparativa de equity")
+    atlas_rows  = _get_atlas_trades()
+    manual_rows = _get_manual_trades()
+
+    fig2 = go.Figure()
+    if atlas_rows:
+        df_a = pd.DataFrame(atlas_rows, columns=["fecha", "pnl"])
+        df_a["fecha"] = pd.to_datetime(df_a["fecha"])
+        df_a["pnl"]   = pd.to_numeric(df_a["pnl"], errors="coerce").fillna(0.0)
+        fig2.add_trace(go.Scatter(
+            x=df_a["fecha"], y=df_a["pnl"].cumsum(),
+            mode="lines+markers", name="ATLAS (autónomo)",
+            line=dict(color="royalblue", width=2),
+            fill="tozeroy", fillcolor="rgba(65,105,225,0.12)",
+        ))
+    if manual_rows:
+        df_m = pd.DataFrame(manual_rows, columns=["fecha", "pnl"])
+        df_m["fecha"] = pd.to_datetime(df_m["fecha"])
+        df_m["pnl"]   = pd.to_numeric(df_m["pnl"], errors="coerce").fillna(0.0)
+        fig2.add_trace(go.Scatter(
+            x=df_m["fecha"], y=df_m["pnl"].cumsum(),
+            mode="lines+markers", name="Manual (tú)",
+            line=dict(color="limegreen", width=2),
+        ))
+
+    if atlas_rows or manual_rows:
+        fig2.update_layout(
+            height=300, template="plotly_dark",
+            xaxis_title="Fecha", yaxis_title="PnL acumulado ($)",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            margin=dict(l=10, r=10, t=30, b=10),
+        )
+        st.plotly_chart(fig2, use_container_width=True)
+    else:
+        st.info("Aún no hay operaciones autónomas de ATLAS para comparar.")
 
     st.divider()
 
@@ -235,6 +302,40 @@ def render_metrics():
         use_container_width=True,
         hide_index=True,
     )
+
+    # ── Rendimiento real por estrategia ──────────────────────────────────
+    st.divider()
+    st.subheader("🎯 Rendimiento real por estrategia (operaciones ATLAS)")
+    est_rows = _get_trades_por_estrategia()
+    if est_rows:
+        from collections import defaultdict
+        est_data: dict = defaultdict(lambda: {"ops": 0, "wins": 0, "pnl": 0.0, "horas": []})
+        for estrategia, pnl_val, motivo, fecha_ap in est_rows:
+            e = est_data[estrategia]
+            e["ops"]  += 1
+            e["pnl"]  += float(pnl_val or 0)
+            if motivo == "WIN":
+                e["wins"] += 1
+            try:
+                hora = int(fecha_ap[11:13])
+                e["horas"].append(hora)
+            except Exception:
+                pass
+
+        est_tabla = []
+        for nombre, d in sorted(est_data.items()):
+            wr = d["wins"] / d["ops"] * 100 if d["ops"] > 0 else 0
+            mejor_hora = f"{max(set(d['horas']), key=d['horas'].count):02d}:xx" if d["horas"] else "—"
+            est_tabla.append({
+                "Estrategia":       nombre,
+                "Ops":              d["ops"],
+                "Win %":            f"{wr:.0f}%",
+                "PnL ($)":          f"${d['pnl']:+,.2f}",
+                "Mejor hora del día": mejor_hora,
+            })
+        st.dataframe(est_tabla, use_container_width=True, hide_index=True)
+    else:
+        st.info("Sin operaciones con estrategia registrada aún.")
 
     # ── Mejora 7: tabla de estrategias por backtest ───────────────────────
     st.divider()

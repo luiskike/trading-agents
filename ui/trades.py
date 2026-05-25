@@ -41,7 +41,8 @@ def _get_history(n: int = 10):
     with connect() as conn:
         return conn.execute(
             "SELECT fecha_apertura, fecha_cierre, direccion, precio_entrada, "
-            "precio_salida, tamano, pnl, motivo_cierre, COALESCE(simulado, 0) "
+            "precio_salida, tamano, pnl, motivo_cierre, COALESCE(simulado, 0), "
+            "COALESCE(estrategia_principal, '—'), COALESCE(contexto_mercado, '') "
             "FROM trades WHERE fecha_cierre IS NOT NULL "
             "ORDER BY fecha_cierre DESC LIMIT ?", (n,)
         ).fetchall()
@@ -235,16 +236,18 @@ def render_trades(risk_out: dict, signal_out: dict, learning_mode: bool = False)
         return
 
     df_h = pd.DataFrame(rows, columns=[
-        "Apertura", "Cierre", "Dir.", "Entrada", "Salida", "Contratos", "PnL ($)", "Motivo", "simulado",
+        "Apertura", "Cierre", "Dir.", "Entrada", "Salida", "Contratos",
+        "PnL ($)", "Motivo", "simulado", "Estrategia", "Contexto",
     ])
-    df_h["Tipo"]    = df_h["simulado"].apply(lambda x: "🎓 SIM" if x else "💼 REAL")
-    df_h["Apertura"]= df_h["Apertura"].apply(lambda x: (x or "")[:16])
-    df_h["Cierre"]  = df_h["Cierre"].apply(lambda x: (x or "")[:16])
-    df_h["Entrada"] = df_h["Entrada"].apply(lambda x: f"{x:,.2f}" if x else "—")
-    df_h["Salida"]  = df_h["Salida"].apply(lambda x: f"{x:,.2f}" if x else "—")
-    df_h["PnL ($)"] = df_h["PnL ($)"].apply(lambda x: f"${x:+,.2f}" if x is not None else "—")
+    df_h["Tipo"]       = df_h["simulado"].apply(lambda x: "🎓 SIM" if x else "💼 REAL")
+    df_h["Apertura"]   = df_h["Apertura"].apply(lambda x: (x or "")[:16])
+    df_h["Cierre"]     = df_h["Cierre"].apply(lambda x: (x or "")[:16])
+    df_h["Entrada"]    = df_h["Entrada"].apply(lambda x: f"{x:,.2f}" if x else "—")
+    df_h["Salida"]     = df_h["Salida"].apply(lambda x: f"{x:,.2f}" if x else "—")
+    df_h["PnL ($)"]    = df_h["PnL ($)"].apply(lambda x: f"${x:+,.2f}" if x is not None else "—")
+    df_h["Contexto"]   = df_h["Contexto"].apply(lambda x: (x or "")[:60])
     st.dataframe(
-        df_h[["Tipo", "Apertura", "Cierre", "Dir.", "Entrada", "Salida",
-              "Contratos", "PnL ($)", "Motivo"]],
+        df_h[["Tipo", "Apertura", "Cierre", "Dir.", "Estrategia",
+              "Entrada", "Salida", "Contratos", "PnL ($)", "Motivo", "Contexto"]],
         use_container_width=True, hide_index=True,
     )
