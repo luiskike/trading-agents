@@ -1,0 +1,138 @@
+# Fase 8A — Motor en segundo plano y paper trading autónomo
+
+## Contexto
+Proyecto trading-agents. Fases 0-7 completas.
+5 agentes operativos, 5 estrategias con backtesting.
+Dashboard Streamlit en app.py.
+Entorno virtual en venv. Base en C:\trading-agents.
+
+## Objetivo
+Crear un motor que corra siempre en segundo plano,
+analice el mercado cada minuto, tome decisiones autónomas
+de paper trading con precios reales, y notifique al usuario
+cuando hay señales importantes.
+
+## Módulo 1: core/background_engine.py
+Crear el motor principal del sistema ATLAS.
+
+Clase BackgroundEngine:
+  - Al iniciar: conectar a SQLite, cargar todos los agentes
+    y estrategias, iniciar APScheduler
+  - Método run_cycle(): ejecutar cada 60 segundos
+    1. Descargar vela más reciente con yfinance
+    2. Verificar que es una vela nueva (no duplicada)
+    3. Correr los 5 agentes en secuencia
+    4. Guardar outputs en agent_outputs
+    5. Evaluar semáforo de decisión
+    6. Si señal BUY o SELL con confianza >= 60%:
+       llamar a auto_trade()
+    7. Guardar log de actividad en tabla activity_log
+  - Método auto_trade(signal, agents_context):
+    1. Verificar que no hay operación abierta ya
+    2. Verificar límites del día (máx 3 ops, drawdown)
+    3. Abrir operación en tabla trades con
+       simulado=1, autonoma=1
+    4. Guardar snapshot de agentes vinculado al trade
+    5. Enviar notificación de escritorio
+  - Método check_open_trades(): correr cada 60 segundos
+    1. Para cada operación autónoma abierta:
+       obtener precio actual
+       calcular PnL flotante
+       si precio >= take_profit: cerrar con WIN
+       si precio <= stop_loss: cerrar con LOSS
+       actualizar en SQLite
+  - Método update_models_incrementally():
+    correr después de cada operación cerrada:
+    registrar el resultado (ganó o perdió) junto
+    al contexto de los agentes en ese momento
+    esto alimenta el reentrenamiento semanal
+
+## Módulo 2: core/notifier.py
+Sistema de notificaciones con plyer.
+
+Instalar primero: pip install plyer
+
+Funciones:
+- notify_signal(direction, confidence, strategy, price):
+  Notificación de escritorio cuando hay señal nueva
+  Título: "ATLAS — Nueva señal BUY"
+  Mensaje: "VWAP detectó entrada. Precio: 29,558
+            Confianza: 74% | Stop: 29,362"
+
+- notify_trade_closed(pnl, result, trade_id):
+  Notificación cuando se cierra una operación
+  Título: "ATLAS — Operación cerrada ✅ WIN"
+  Mensaje: "Op #47 cerrada | PnL: +$147 | VWAP"
+
+- notify_model_updated(old_acc, new_acc):
+  Notificación cuando el modelo mejora
+  Título: "ATLAS — Modelo actualizado"
+  Mensaje: "Accuracy: 55.0% → 57.3% ▲"
+
+- notify_market_open():
+  Notificación a las 8:30am Colombia cada día
+  Título: "ATLAS — Mercado abierto"
+  Mensaje: "NQ abrió. Sistema activado."
+
+## Módulo 3: data/db.py — Nuevas tablas
+Agregar estas tablas a SQLite:
+
+activity_log:
+  id, timestamp, tipo, agente, mensaje, datos_json
+
+autonomous_stats:
+  id, fecha, total_ops, wins, losses, pnl_dia,
+  mejor_op, peor_op, racha_actual, racha_tipo
+
+model_performance:
+  id, timestamp, agent_name, accuracy_antes,
+  accuracy_despues, ops_usadas, mejoro
+
+Agregar columnas a tabla trades:
+  autonoma (boolean, default 0)
+  estrategia_principal (texto)
+  contexto_mercado (texto)
+  razon_entrada (texto)
+  razon_salida (texto)
+
+## Módulo 4: core/atlas_runner.py
+Script independiente que arranca el motor.
+
+Al ejecutar python core/atlas_runner.py:
+- Mostrar banner ATLAS en consola
+- Verificar que hay conexión a internet
+- Cargar todos los agentes y verificar que funcionan
+- Iniciar BackgroundEngine
+- Mostrar en consola cada ciclo:
+  [10:32:15] Vela nueva | NQ: 29,558 | Agentes: OK
+  [10:32:17] Señal: BUY 74% | VWAP | Op #47 abierta
+  [10:35:12] Op #47 cerrada | WIN | +$147
+- Correr indefinidamente hasta Ctrl+C
+
+## Módulo 5: Actualizar app.py
+Agregar en el sidebar de Streamlit:
+- Indicador de estado del motor:
+  🟢 ATLAS activo (última vela: hace 23s)
+  🔴 ATLAS inactivo (iniciar con atlas_runner.py)
+- El dashboard lee los datos del motor desde SQLite
+  (el motor y el dashboard son procesos separados)
+
+## Verificación
+1. pip install plyer
+2. python core/atlas_runner.py
+3. Dejar correr 5 minutos y verificar en consola
+   que descarga velas y corre agentes
+4. Verificar en SQLite que activity_log tiene entradas
+5. Si el mercado está abierto: verificar que se abren
+   y cierran operaciones autónomas
+6. Si el mercado está cerrado: verificar que el motor
+   detecta el estado y espera sin errores
+7. Probar notificación manual con notifier.py
+
+## Cierre
+commit: feat: fase 8A - motor ATLAS en segundo plano
+
+## Instrucciones generales
+- Activar venv: venv\Scripts\activate
+- El motor y Streamlit corren en terminales separadas
+- Si algo falla, diagnosticar antes de continuar

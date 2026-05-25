@@ -1,0 +1,170 @@
+# Fase 7 — Estrategias Probadas y Torneo de Backtesting
+
+## Contexto
+Proyecto trading-agents. Fases 0-6 completas.
+11,352 velas horarias del NQ en SQLite.
+Entorno virtual en venv. Base del proyecto en C:\trading-agents.
+
+## Objetivo
+Implementar 5 estrategias probadas de trading, backtestear cada una
+sobre los datos históricos del NQ, comparar su desempeño y configurar
+el SignalAgent para priorizar la mejor estrategia según condiciones
+del mercado.
+
+## Módulo 1: agents/strategies/base_strategy.py
+Crear clase base que todas las estrategias heredan:
+
+class BaseStrategy:
+    - Atributos: name, description, timeframe
+    - Método abstracto generate_signal(df) que retorna:
+      {
+        'signal': 'BUY' / 'SELL' / 'HOLD',
+        'confidence': float entre 0 y 1,
+        'entry_price': float,
+        'stop_loss': float,
+        'take_profit': float,
+        'reason': string explicando la señal
+      }
+    - Método backtest(df) que simula la estrategia sobre el
+      histórico completo y retorna métricas
+
+## Módulo 2: agents/strategies/orb_strategy.py
+### Opening Range Breakout (ORB)
+Lógica:
+- Definir el rango de apertura como el high y low de las
+  primeras 2 velas de cada sesión (primeras 2 horas)
+- Si el precio rompe el high del rango hacia arriba: BUY
+- Si el precio rompe el low del rango hacia abajo: SELL
+- Stop loss: lado opuesto del rango
+- Take profit: 1.5x el tamaño del rango desde la entrada
+- Solo operar entre las 9:30am y 12:00pm hora Nueva York
+  (convertir timestamps a Eastern Time)
+- Máximo 1 operación por sesión
+
+## Módulo 3: agents/strategies/vwap_strategy.py
+### VWAP Reversion
+Lógica:
+- Calcular VWAP acumulado del día usando (H+L+C)/3 * Volume
+- Calcular desviación estándar del precio respecto al VWAP
+- Si precio está 1.5 desviaciones estándar SOBRE el VWAP: SELL
+  (precio sobreextendido, espera retorno)
+- Si precio está 1.5 desviaciones estándar BAJO el VWAP: BUY
+  (precio sobreextendido, espera retorno)
+- Stop loss: 2 desviaciones estándar desde el VWAP
+- Take profit: el VWAP mismo
+- Resetear VWAP al inicio de cada sesión diaria
+
+## Módulo 4: agents/strategies/ema_trend_strategy.py
+### EMA Trend Following
+Lógica:
+- Calcular EMA 9 y EMA 21
+- Señal BUY: EMA9 cruza hacia arriba sobre EMA21 Y precio
+  está sobre ambas EMAs
+- Señal SELL: EMA9 cruza hacia abajo bajo EMA21 Y precio
+  está bajo ambas EMAs
+- Confirmación adicional: RSI entre 45 y 65 para BUY,
+  entre 35 y 55 para SELL (evitar sobrecompra/sobreventa)
+- Stop loss: EMA21 en el momento de entrada
+- Take profit: 2x el riesgo (ratio 2:1)
+
+## Módulo 5: agents/strategies/supply_demand_strategy.py
+### Supply and Demand Zones
+Lógica:
+- Identificar zonas de demanda: áreas donde el precio rebotó
+  al alza con fuerza al menos 2 veces en los últimos 100 períodos
+  (mínimos locales con rebote mayor al 0.3%)
+- Identificar zonas de oferta: áreas donde el precio rebotó
+  a la baja con fuerza al menos 2 veces en los últimos 100 períodos
+  (máximos locales con caída mayor al 0.3%)
+- Señal BUY: precio entra en zona de demanda (toca el nivel)
+- Señal SELL: precio entra en zona de oferta (toca el nivel)
+- Stop loss: 0.2% más allá de la zona
+- Take profit: siguiente zona opuesta
+- Invalidar zona si el precio la rompe con fuerza
+
+## Módulo 6: agents/strategies/first_pullback_strategy.py
+### First Pullback
+Lógica:
+- Detectar ruptura de nivel: precio supera un máximo de
+  20 períodos (para BUY) o mínimo de 20 períodos (para SELL)
+- Esperar retroceso: precio vuelve entre 38% y 62% del
+  movimiento de ruptura (zona de Fibonacci)
+- Señal BUY: ruptura alcista + retroceso a zona Fibonacci
+  + vela de confirmación alcista (close > open)
+- Señal SELL: ruptura bajista + retroceso a zona Fibonacci
+  + vela de confirmación bajista (close < open)
+- Stop loss: mínimo del retroceso
+- Take profit: 2x el tamaño de la ruptura original
+
+## Módulo 7: training/strategy_backtester.py
+Crear el motor de backtesting y torneo comparativo.
+
+Para cada estrategia:
+- Cargar las 11,352 velas horarias desde SQLite
+- Simular todas las operaciones que la estrategia habría
+  generado sobre ese histórico
+- Aplicar las reglas del RiskAgent: máximo 1% de riesgo
+  por operación, máximo 3% drawdown diario
+- Calcular métricas completas:
+  * Total de operaciones
+  * Win rate (%)
+  * Profit factor (suma ganancias / suma pérdidas absolutas)
+  * PnL total en USD
+  * Drawdown máximo (%)
+  * Racha perdedora más larga
+  * Mejor mes y peor mes
+  * Promedio de ganancia vs promedio de pérdida
+
+Al finalizar todas las estrategias:
+- Imprimir tabla comparativa con todas las métricas
+- Determinar ganadora por profit factor (la métrica más
+  confiable para evaluar estrategias)
+- Guardar resultados en storage/strategy_tournament.json
+- Guardar también resultados individuales en
+  storage/backtest_{nombre_estrategia}.json
+
+## Módulo 8: Actualizar agents/signal_agent.py
+Modificar el SignalAgent para incorporar las 5 estrategias:
+
+- Al inicializar: cargar las 5 estrategias
+- En cada análisis: correr las 5 estrategias sobre el df actual
+- Sistema de votación ponderado por profit factor histórico:
+  * Cada estrategia vota BUY, SELL o HOLD
+  * El peso del voto es proporcional a su profit factor
+    del backtesting
+  * La estrategia ganadora tiene el doble de peso
+- Señal final:
+  * BUY si la suma ponderada supera 0.6
+  * SELL si la suma ponderada es menor a -0.6
+  * HOLD en cualquier otro caso
+- Agregar al output: qué estrategias votaron qué,
+  y cuál tuvo más influencia en la decisión final
+
+## Módulo 9: ui/panels.py — Actualizar panel del SignalAgent
+Agregar en el panel del SignalAgent:
+- Tabla de votos: estrategia | voto | peso | confianza
+- Highlight de la estrategia con mayor influencia
+- Indicador de consenso: cuántas estrategias coinciden
+
+## Verificación
+1. Correr training/strategy_backtester.py y mostrar
+   la tabla comparativa completa de las 5 estrategias
+2. Verificar que strategy_tournament.json existe con
+   los resultados
+3. Correr tests/test_agentes.py y verificar que el
+   SignalAgent ahora muestra qué estrategias votaron
+4. Correr streamlit run app.py y verificar que el panel
+   del SignalAgent muestra la tabla de votos
+
+## Cierre
+Hacer commit con el mensaje:
+feat: fase 7 completa - torneo de estrategias y SignalAgent mejorado
+
+## Instrucciones generales
+- Activar venv: venv\Scripts\activate
+- El backtesting de 5 estrategias puede tardar 10-15 minutos
+- Si una estrategia no genera suficientes señales (menos de 20
+  operaciones en 2 años), reportarlo antes de continuar
+- Confirmar resultado al terminar cada módulo
+- Al finalizar mostrar la tabla comparativa completa y
+  declarar la estrategia ganadora

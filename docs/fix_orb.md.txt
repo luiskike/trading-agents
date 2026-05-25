@@ -1,0 +1,84 @@
+# Fix: Opening Range Breakout (ORB) con zonas horarias correctas
+
+## Problema
+La estrategia ORB solo generó 5 operaciones en 2 años porque
+los timestamps en SQLite están en UTC y la lógica busca la apertura
+de sesión en horario de Nueva York (9:30am ET) sin convertir
+correctamente las zonas horarias.
+
+## Fix requerido en agents/strategies/orb_strategy.py
+
+### Paso 1: Conversión de timestamps
+Al cargar el DataFrame, convertir el índice de UTC a Eastern Time:
+
+import pytz
+eastern = pytz.timezone('America/New_York')
+
+df = df.copy()
+if df.index.tzinfo is None:
+    df.index = df.index.tz_localize('UTC')
+df.index = df.index.tz_convert(eastern)
+
+### Paso 2: Identificar sesiones correctamente
+Una sesión del NQ arranca a las 9:30am ET (Regular Trading Hours).
+El rango de apertura son las primeras 2 velas horarias:
+- Vela 1: 9:00am - 10:00am ET (incluye el open de las 9:30)
+- Vela 2: 10:00am - 11:00am ET
+
+Ajustar la lógica para detectar el inicio de sesión así:
+session_start_hour = 9
+session_end_hour = 16
+
+Para identificar la primera vela de cada sesión:
+is_session_open = (
+    (df.index.hour == session_start_hour) &
+    (df.index.dayofweek < 5)  # lunes a viernes
+)
+
+### Paso 3: Calcular rango de apertura por día
+Para cada día de trading:
+- Tomar las velas de las 9am y 10am ET
+- ORB_High = máximo de esas 2 velas
+- ORB_Low = mínimo de esas 2 velas
+- ORB_Range = ORB_High - ORB_Low
+
+### Paso 4: Generar señales desde las 11am ET
+Solo buscar rupturas DESPUÉS de que el rango está formado:
+- Velas desde las 11am hasta las 3pm ET
+- BUY si close > ORB_High y no se ha operado hoy
+- SELL si close < ORB_Low y no se ha operado hoy
+- Stop loss: ORB_Low para BUY, ORB_High para SELL
+- Take profit: entrada + (1.5 x ORB_Range) para BUY
+              entrada - (1.5 x ORB_Range) para SELL
+- Máximo 1 operación por día
+
+### Paso 5: Filtro de rango mínimo
+No operar si ORB_Range es menor a 50 puntos del NQ.
+Un rango muy pequeño indica sesión sin dirección clara.
+
+## Actualizar training/strategy_backtester.py
+Después de corregir el ORB, volver a correr el backtesting
+SOLO de la estrategia ORB sobre los 11,352 velas horarias.
+Imprimir métricas completas.
+
+Criterio de éxito: al menos 200 operaciones generadas en 2 años.
+Si sigue por debajo de 100, reportar antes de continuar.
+
+## Actualizar storage/strategy_tournament.json
+Reemplazar los resultados del ORB con los nuevos resultados.
+Actualizar el peso del ORB en el SignalAgent según el nuevo
+profit factor.
+
+## Verificación final
+Correr tests/test_agentes.py y verificar que el SignalAgent
+muestra el nuevo peso del ORB en la tabla de votos.
+
+## Cierre
+Hacer commit con el mensaje: fix: ORB corregido con zonas
+horarias Eastern Time
+
+## Instrucciones generales
+- Activar venv: venv\Scripts\activate
+- Si algo falla, diagnosticar y corregir antes de continuar
+- Reportar el número de operaciones generadas antes de
+  declarar el fix completo

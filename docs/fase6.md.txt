@@ -1,0 +1,112 @@
+# Fase 6 — Operación en Demo y Aprendizaje Continuo
+
+## Contexto
+Proyecto trading-agents. Fases 0-4 completas.
+Dashboard Streamlit operativo en localhost:8501.
+Cuenta demo activa en Tradovate con acceso a MNQM6.
+Entorno virtual en venv. Base del proyecto en C:\trading-agents.
+
+## Módulo 1: training/retrain_scheduler.py
+Crear el pipeline de reentrenamiento automático.
+
+Función reentrenar_modelos():
+- Verificar que hay al menos 20 operaciones cerradas en SQLite
+  antes de reentrenar (si no hay suficientes, salir sin error)
+- Cargar datos de mercado horarios desde SQLite
+- Cargar operaciones cerradas con su PnL desde tabla trades
+- Generar dataset enriquecido: para cada operación cerrada,
+  recuperar el snapshot de agentes en el momento de apertura
+  y etiquetar como 1 (ganadora) o 0 (perdedora)
+- Reentrenar la LSTM con los nuevos datos
+- Evaluar accuracy en validación
+- Si el nuevo modelo es mejor que el anterior: guardar como
+  models/lstm_nq.h5 y registrar en model_versions con activo=1
+- Si es peor: guardar en models/archive/ con fecha y mantener
+  el anterior como activo
+- Imprimir resumen: versión anterior vs nueva, accuracy comparado
+
+Función programar_reentrenamiento():
+- Usar APScheduler para correr reentrenar_modelos() cada domingo
+  a las 2am automáticamente
+- Correr también si el usuario lo solicita manualmente
+
+## Módulo 2: ui/panels.py — Agregar botón de reentrenamiento
+Agregar en la pestaña de Métricas:
+- Botón "🔄 Reentrenar modelos ahora"
+- Al hacer clic: correr reentrenar_modelos() y mostrar resultado
+- Mostrar versión activa actual de cada modelo con su accuracy
+- Mostrar fecha del último reentrenamiento
+
+## Módulo 3: training/backtesting.py
+Crear script de backtesting básico con los datos históricos.
+
+Simular operaciones sobre el histórico usando las reglas del SignalAgent:
+- Para cada vela horaria del último año
+- Correr TechnicalAgent y PredictionAgent sobre la ventana anterior
+- Si SignalAgent habría dicho BUY o SELL: simular la operación
+  con el stop y take del RiskAgent
+- Registrar resultado: ganada o perdida, PnL simulado
+- Al final calcular e imprimir:
+  - Win rate total
+  - Profit factor
+  - Drawdown máximo
+  - Número de operaciones simuladas
+  - PnL total simulado
+
+Guardar resultados en storage/backtest_results.json
+
+## Módulo 4: docs/guia_operacion_diaria.md
+Crear una guía en markdown con el flujo diario de operación.
+Incluir estos pasos exactos:
+
+### Antes de operar (15 minutos antes)
+1. Activar venv y correr: streamlit run app.py
+2. Abrir Tradovate en otra ventana con MNQM6
+3. Verificar en el dashboard que los 4 agentes están activos
+4. Revisar métricas del día anterior en pestaña Métricas
+5. Confirmar capital y límites de riesgo en el sidebar
+
+### Durante la sesión
+1. Observar los 4 paneles del dashboard
+2. Solo considerar entrar cuando SignalAgent dice BUY o SELL
+   con confianza mayor a 60%
+3. Verificar que RiskAgent.operar sea True antes de entrar
+4. Antes de ejecutar en Tradovate: registrar la operación
+   en la pestaña Operaciones del dashboard
+5. Ejecutar en Tradovate con el mismo stop y take sugeridos
+6. Al cerrar en Tradovate: cerrar también en el dashboard
+
+### Reglas de disciplina (no negociables)
+- Nunca operar si RiskAgent.operar es False
+- Nunca mover el stop loss una vez puesto
+- Máximo 3 operaciones por día
+- Si pierdes 2 seguidas: parar por el día
+- Registrar TODAS las operaciones, incluso las perdedoras
+
+### Al cerrar la sesión
+1. Cerrar todas las operaciones abiertas en Tradovate
+2. Verificar que están cerradas también en el dashboard
+3. Revisar métricas del día: win rate, PnL
+4. Dar feedback en el chat si alguna señal fue muy mala
+
+## Verificación
+1. Correr training/backtesting.py y mostrar resultados completos
+2. Correr streamlit run app.py y verificar que el botón de
+   reentrenamiento aparece en la pestaña Métricas
+3. Simular el flujo completo:
+   - Abrir una operación de prueba en la pestaña Operaciones
+   - Cerrarla con PnL positivo ficticio
+   - Verificar que aparece en el historial
+   - Verificar que aparece en la equity curve de Métricas
+4. Correr manualmente reentrenar_modelos() y verificar que
+   detecta pocas operaciones y sale sin error
+
+## Cierre
+Hacer commit con el mensaje: feat: fase 6 completa - sistema listo para operacion en demo
+
+## Instrucciones generales
+- Activar venv antes de correr: venv\Scripts\activate
+- Si algo falla, diagnosticar y corregir antes de continuar
+- Confirmar resultado al terminar cada módulo
+- Al finalizar mostrar resumen de cómo arrancar el sistema
+  cada día para operar
