@@ -243,6 +243,7 @@ def _render_left_panel(stats: dict):
 
 # ── Render panel derecho ──────────────────────────────────────────────────────
 
+@st.fragment(run_every=10)
 def _render_right_panel(signal_out: dict):
     op = _operacion_activa_autonoma()
     precio_actual = _precio_actual()
