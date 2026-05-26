@@ -148,6 +148,7 @@ def _ultimo_output_agente(nombre: str) -> dict | None:
 
 # ── Render barra de estado ────────────────────────────────────────────────────
 
+@st.fragment(run_every=10)
 def _render_status_bar():
     precio = _precio_actual()
     ayer   = _precio_ayer()
