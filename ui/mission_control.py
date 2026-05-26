@@ -389,20 +389,20 @@ def _render_activity_feed():
     for ts_str, tipo, agente, mensaje in rows:
         try:
             ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-            ts_col = ts.astimezone(COLOMBIA).strftime("%H:%M:%S")
+            ts_col = ts.astimezone(COLOMBIA).strftime("%H:%M")
         except Exception:
-            ts_col = ts_str[:8]
+            ts_col = ts_str[:5]
         icon = iconos.get(tipo, "•")
 
         if tipo == "TRADE_CLOSE":
             color = "green" if "WIN" in mensaje else "red"
-            lines.append(f":{color}[{icon} [{ts_col}] {agente} | {mensaje}]")
+            lines.append(f":{color}[[{ts_col}] {icon} {tipo} | {mensaje}]")
         elif tipo == "TRADE_OPEN":
-            lines.append(f":blue[{icon} [{ts_col}] {agente} | {mensaje}]")
+            lines.append(f":blue[[{ts_col}] {icon} {tipo} | {mensaje}]")
         elif tipo in ("ERROR", "WARN"):
-            lines.append(f":orange[{icon} [{ts_col}] {agente} | {mensaje}]")
+            lines.append(f":orange[[{ts_col}] {icon} {tipo} | {mensaje}]")
         else:
-            lines.append(f"{icon} [{ts_col}] {agente} | {mensaje}")
+            lines.append(f"[{ts_col}] {icon} {tipo} | {mensaje}")
 
     with st.container(height=320, border=True):
         for line in lines:
