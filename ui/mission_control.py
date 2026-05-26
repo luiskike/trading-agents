@@ -319,6 +319,28 @@ def _render_right_panel(signal_out: dict):
         else:
             st.caption(f"Umbral mínimo para operar: {umbral:.0%} — actual: {confianza:.0%}")
 
+        # ── Desglose de confianza (5 factores) ───────────────────────────
+        desglose = signal_out.get("desglose_confianza", {})
+        if desglose:
+            f1 = desglose.get("f1_tecnico", 0)
+            f2 = desglose.get("f2_prediccion", 0)
+            f3 = desglose.get("f3_consenso", 0)
+            f4 = desglose.get("f4_regimen", 0)
+            f5 = desglose.get("f5_sesion", 0)
+            with st.container(border=True):
+                st.caption("**Desglose de confianza:**")
+                lineas = (
+                    f"Confianza total: **{confianza:.0%}** (umbral operar: {umbral:.0%})\n\n"
+                    f"├─ Técnico:      {f1:.0%} de 25% posible\n\n"
+                    f"├─ Predicción:   {f2:.0%} de 25% posible\n\n"
+                    f"├─ Consenso:     {f3:.0%} de 25% posible\n\n"
+                    f"├─ Régimen:      {f4:.0%} de 15% posible\n\n"
+                    f"└─ Sesión:       {f5:.0%} de 10% posible"
+                )
+                st.markdown(lineas)
+                st.progress(min(confianza / umbral, 1.0),
+                            text=f"{confianza:.0%} / {umbral:.0%} umbral")
+
         # ── Contexto de mercado (nuevos agentes) ─────────────────────────
         regimen  = signal_out.get("regimen_actual")
         momento  = signal_out.get("momento_sesion")

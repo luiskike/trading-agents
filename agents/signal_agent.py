@@ -169,37 +169,39 @@ class SignalAgent(AgentBase):
         momento = session_out.get("momento", "")
         if not macro_out.get("operar", True):
             output = {
-                "senal": "HOLD", "confianza": 1.0,
+                "senal": "HOLD", "confianza": 0.0,
                 "razon_tecnica": None, "razon_predictiva": None,
                 "riesgo_aprobado": False,
                 "explicacion": f"HOLD: MacroAgent bloqueó. {macro_out.get('razon', '')}",
                 "votos": {}, "estrategia_lider": None, "consenso": 0,
-                "regimen_actual":   regime_out.get("regimen"),
-                "momento_sesion":   momento,
-                "eventos_macro":    macro_out.get("proximo_semana"),
-                "pesos_usados":     {},
-                "razon_completa":   macro_out.get("explicacion", ""),
-                "ajuste_tamanio":   regime_out.get("ajuste_tamanio", 1.0),
+                "regimen_actual":      regime_out.get("regimen"),
+                "momento_sesion":      momento,
+                "eventos_macro":       macro_out.get("proximo_semana"),
+                "pesos_usados":        {},
+                "razon_completa":      macro_out.get("explicacion", ""),
+                "ajuste_tamanio":      regime_out.get("ajuste_tamanio", 1.0),
+                "desglose_confianza":  {},
             }
-            self.guardar_output(output, 1.0)
+            self.guardar_output(output, 0.0)
             return output
 
         if momento in ("ALMUERZO_NY", "CIERRE", "FIN_SEMANA"):
             adv = session_out.get("advertencia") or f"No operar en {momento}"
             output = {
-                "senal": "HOLD", "confianza": 1.0,
+                "senal": "HOLD", "confianza": 0.0,
                 "razon_tecnica": None, "razon_predictiva": None,
                 "riesgo_aprobado": False,
                 "explicacion": f"HOLD: SessionAgent bloqueó ({momento}). {adv}",
                 "votos": {}, "estrategia_lider": None, "consenso": 0,
-                "regimen_actual":   regime_out.get("regimen"),
-                "momento_sesion":   momento,
-                "eventos_macro":    macro_out.get("proximo_semana"),
-                "pesos_usados":     {},
-                "razon_completa":   session_out.get("explicacion", ""),
-                "ajuste_tamanio":   regime_out.get("ajuste_tamanio", 1.0),
+                "regimen_actual":      regime_out.get("regimen"),
+                "momento_sesion":      momento,
+                "eventos_macro":       macro_out.get("proximo_semana"),
+                "pesos_usados":        {},
+                "razon_completa":      session_out.get("explicacion", ""),
+                "ajuste_tamanio":      regime_out.get("ajuste_tamanio", 1.0),
+                "desglose_confianza":  {},
             }
-            self.guardar_output(output, 1.0)
+            self.guardar_output(output, 0.0)
             return output
 
         # ── Leer outputs de agentes clásicos ─────────────────────────────────
@@ -217,12 +219,13 @@ class SignalAgent(AgentBase):
                 "riesgo_aprobado": False,
                 "explicacion": f"HOLD: Faltan outputs de: {', '.join(faltantes)}.",
                 "votos": {}, "estrategia_lider": None, "consenso": 0,
-                "regimen_actual":   regime_out.get("regimen"),
-                "momento_sesion":   momento,
-                "eventos_macro":    macro_out.get("proximo_semana"),
-                "pesos_usados":     {},
-                "razon_completa":   "",
-                "ajuste_tamanio":   regime_out.get("ajuste_tamanio", 1.0),
+                "regimen_actual":      regime_out.get("regimen"),
+                "momento_sesion":      momento,
+                "eventos_macro":       macro_out.get("proximo_semana"),
+                "pesos_usados":        {},
+                "razon_completa":      "",
+                "ajuste_tamanio":      regime_out.get("ajuste_tamanio", 1.0),
+                "desglose_confianza":  {},
             }
             self.guardar_output(output, 0.0)
             return output
@@ -231,100 +234,142 @@ class SignalAgent(AgentBase):
         prob_subida   = float(pred_out.get("probabilidad_subida", 0.5))
         operar        = bool(risk_out.get("operar", False))
 
-        # ── Lógica clásica de agentes ─────────────────────────────────────────
+        # ── Veto de riesgo ────────────────────────────────────────────────────
         if not operar:
-            senal_base = "HOLD"
-            conf_base  = 1.0
-            expl_base  = (f"HOLD: RiskAgent bloqueó. "
-                          f"Drawdown: ${risk_out.get('drawdown_hoy', 0):.2f}.")
-        elif score_tecnico > 0.2 and prob_subida > 0.55:
-            senal_base = "BUY"
-            conf_base  = (abs(score_tecnico) + abs(prob_subida - 0.5) * 2) / 2
-            expl_base  = (f"Score técnico {score_tecnico:+.2f} + "
-                          f"prob subida {prob_subida:.2%}.")
-        elif score_tecnico < -0.2 and prob_subida < 0.45:
-            senal_base = "SELL"
-            conf_base  = (abs(score_tecnico) + abs(prob_subida - 0.5) * 2) / 2
-            expl_base  = (f"Score técnico {score_tecnico:+.2f} + "
-                          f"prob subida {prob_subida:.2%}.")
-        else:
-            senal_base = "HOLD"
-            conf_base  = (abs(score_tecnico) + abs(prob_subida - 0.5) * 2) / 2
-            expl_base  = (f"Señales mixtas. Score {score_tecnico:+.2f}, "
-                          f"prob {prob_subida:.2%}.")
+            output = {
+                "senal": "HOLD", "confianza": 0.0,
+                "razon_tecnica": score_tecnico, "razon_predictiva": prob_subida,
+                "riesgo_aprobado": False,
+                "explicacion": (f"HOLD: RiskAgent bloqueó. "
+                                f"Drawdown: ${risk_out.get('drawdown_hoy', 0):.2f}."),
+                "votos": {}, "estrategia_lider": None, "consenso": 0,
+                "regimen_actual":      regime_out.get("regimen"),
+                "momento_sesion":      momento,
+                "eventos_macro":       macro_out.get("proximo_semana"),
+                "pesos_usados":        {},
+                "razon_completa":      "",
+                "ajuste_tamanio":      regime_out.get("ajuste_tamanio", 1.0),
+                "desglose_confianza":  {},
+            }
+            self.guardar_output(output, 0.0)
+            return output
 
-        # ── PASO 1 y 2 — Pesos dinámicos + votación ───────────────────────────
-        votos          = {}
-        senal_est      = None
-        score_est      = 0.0
+        # ── Pesos dinámicos + votación de estrategias ─────────────────────────
+        votos            = {}
+        senal_est        = None
         estrategia_lider = None
-        consenso       = 0
-        dynamic_weights = {}
+        dynamic_weights  = {}
 
         if df is not None and len(df) >= 50:
             dynamic_weights = self._build_dynamic_weights(regime_out, session_out)
             try:
-                senal_est, score_est, votos = self._run_strategies(df, dynamic_weights)
-                consenso = sum(
-                    1 for v in votos.values() if v['signal'] == senal_est
-                )
+                senal_est, _score_est, votos = self._run_strategies(df, dynamic_weights)
                 if votos:
                     estrategia_lider = max(
                         votos.items(),
                         key=lambda kv: kv[1]['weight'] * kv[1]['confidence']
                     )[0]
             except Exception as exc:
-                votos = {'error': str(exc)}
+                votos = {}
 
-        # ── PASO 3 — Señal final ──────────────────────────────────────────────
-        if not operar:
-            senal_final = "HOLD"
-            confianza   = 1.0
-            explicacion = expl_base
-        elif senal_est and senal_est != "HOLD" and senal_est == senal_base:
-            senal_final = senal_base
-            confianza   = min(1.0, conf_base * 1.2 + score_est * 0.2)
-            explicacion = (f"{senal_base} confirmado por agentes Y estrategias. "
-                           f"{expl_base} Líder: {estrategia_lider}.")
-        elif senal_est and senal_est != "HOLD" and senal_base == "HOLD":
-            senal_final = senal_est
-            confianza   = score_est
-            explicacion = (f"{senal_est} por estrategias (score {score_est:.2f}). "
-                           f"Líder: {estrategia_lider}.")
+        # ── Dirección candidata ───────────────────────────────────────────────
+        # Tech y pred deben coincidir; estrategias como desempate
+        if score_tecnico > 0 and prob_subida >= 0.5:
+            candidato = "BUY"
+        elif score_tecnico < 0 and prob_subida <= 0.5:
+            candidato = "SELL"
+        elif senal_est and senal_est != "HOLD":
+            candidato = senal_est
         else:
-            senal_final = senal_base
-            confianza   = conf_base
-            explicacion = expl_base
+            candidato = "HOLD"
 
-        # Reducción de confianza por alta volatilidad
-        if regime_out.get("regimen") == "ALTA_VOLATILIDAD":
-            confianza = confianza * 0.7
+        # ── 5 factores de confianza ───────────────────────────────────────────
 
+        # F1 — TechnicalAgent (25%): score [-1,+1] → [0, 0.25]
+        f1 = (score_tecnico + 1.0) / 2.0 * 0.25
+
+        # F2 — PredictionAgent (25%): prob directamente → [0, 0.25]
+        f2 = prob_subida * 0.25
+
+        # F3 — Consenso de estrategias (25%)
+        votos_validos = [v for v in votos.values() if 'error' not in v]
+        if votos_validos and candidato != "HOLD":
+            votos_favor = sum(1 for v in votos_validos if v.get('signal') == candidato)
+            f3 = (votos_favor / len(votos_validos)) * 0.25
+        else:
+            f3 = 0.0
+
+        # F4 — Régimen favorable (15%)
+        regimen        = regime_out.get("regimen", "RANGO_LATERAL")
+        favorecidas    = regime_out.get("estrategias_favorecidas", [])
+        desfavorecidas = regime_out.get("estrategias_desfavorecidas", [])
+        if regimen == "ALTA_VOLATILIDAD":
+            f4 = 0.0
+        elif estrategia_lider and estrategia_lider in favorecidas:
+            f4 = 0.15
+        elif estrategia_lider and estrategia_lider in desfavorecidas:
+            f4 = 0.0
+        else:
+            f4 = 0.075  # neutral o RANGO_LATERAL
+
+        # F5 — Sesión favorable (10%)
+        if momento in ("MEDIA_MANANA", "TARDE"):
+            f5 = 0.10
+        elif momento == "APERTURA":
+            f5 = 0.05
+        else:
+            f5 = 0.0
+
+        confianza = min(1.0, f1 + f2 + f3 + f4 + f5)
+
+        # ── Señal final (umbral 0.55) ─────────────────────────────────────────
+        if confianza > 0.55 and candidato == "BUY":
+            senal_final = "BUY"
+        elif confianza > 0.55 and candidato == "SELL":
+            senal_final = "SELL"
+        else:
+            senal_final = "HOLD"
+
+        consenso = sum(1 for v in votos_validos if v.get('signal') == senal_final)
+
+        explicacion = (
+            f"{senal_final}: score técnico {score_tecnico:+.2f}, "
+            f"prob subida {prob_subida:.0%}, "
+            f"consenso {consenso}/{len(votos_validos)}, "
+            f"régimen {regimen}."
+        )
         razon_completa = (
-            f"Régimen: {regime_out.get('regimen', '—')} | "
-            f"Sesión: {momento} | "
+            f"Régimen: {regimen} | Sesión: {momento} | "
             f"Macro: {'OK' if macro_out.get('operar') else macro_out.get('razon', '?')} | "
             f"{explicacion}"
         )
 
-        output = {
-            "senal":             senal_final,
-            "confianza":         round(float(confianza), 4),
-            "razon_tecnica":     score_tecnico,
-            "razon_predictiva":  prob_subida,
-            "riesgo_aprobado":   operar,
-            "explicacion":       explicacion,
-            "votos":             votos,
-            "estrategia_lider":  estrategia_lider,
-            "consenso":          consenso,
-            # ── Nuevos campos ──
-            "regimen_actual":    regime_out.get("regimen"),
-            "momento_sesion":    momento,
-            "eventos_macro":     macro_out.get("proximo_semana"),
-            "pesos_usados":      {k: round(v, 3) for k, v in dynamic_weights.items()},
-            "razon_completa":    razon_completa,
-            "ajuste_tamanio":    regime_out.get("ajuste_tamanio", 1.0),
+        desglose = {
+            "f1_tecnico":    round(f1, 4),
+            "f2_prediccion": round(f2, 4),
+            "f3_consenso":   round(f3, 4),
+            "f4_regimen":    round(f4, 4),
+            "f5_sesion":     round(f5, 4),
         }
 
-        self.guardar_output(output, float(confianza))
+        output = {
+            "senal":              senal_final,
+            "confianza":          round(confianza, 4),
+            "razon_tecnica":      score_tecnico,
+            "razon_predictiva":   prob_subida,
+            "riesgo_aprobado":    operar,
+            "explicacion":        explicacion,
+            "votos":              votos,
+            "estrategia_lider":   estrategia_lider,
+            "consenso":           consenso,
+            "regimen_actual":     regimen,
+            "momento_sesion":     momento,
+            "eventos_macro":      macro_out.get("proximo_semana"),
+            "pesos_usados":       {k: round(v, 3) for k, v in dynamic_weights.items()},
+            "razon_completa":     razon_completa,
+            "ajuste_tamanio":     regime_out.get("ajuste_tamanio", 1.0),
+            "desglose_confianza": desglose,
+        }
+
+        self.guardar_output(output, confianza)
         return output
