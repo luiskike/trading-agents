@@ -119,20 +119,19 @@ class RegimeAgent(AgentBase):
             )
 
         else:
-            # Neutro / mixto: determinar tendencia débil
+            # Ninguna condición dominante — etiquetar siempre como lateral
             if precio > s20 and cambio_3h > 0:
-                regimen    = "TENDENCIA_ALCISTA_FUERTE"
-                confianza  = 0.4
+                bias = "sesgo alcista débil"
             elif precio < s20 and cambio_3h < 0:
-                regimen    = "TENDENCIA_BAJISTA_FUERTE"
-                confianza  = 0.4
+                bias = "sesgo bajista débil"
             else:
-                regimen    = "RANGO_LATERAL"
-                confianza  = 0.4
-            ajuste = 1.0
+                bias = "neutro"
+            regimen    = "RANGO_LATERAL"
+            confianza  = 0.3
+            ajuste     = 1.0
             explicacion = (
-                f"Régimen mixto. Precio {precio:,.0f}, SMA20 {s20:,.0f}, "
-                f"SMA50 {s50:,.0f}, RSI {rsi_val:.1f}."
+                f"Régimen mixto ({bias}). Precio {precio:,.0f}, SMA20 {s20:,.0f}, "
+                f"SMA50 {s50:,.0f}, RSI {rsi_val:.1f}. Sin condición dominante clara."
             )
 
         info     = REGIMENES[regimen]

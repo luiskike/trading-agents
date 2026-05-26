@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytz
 import streamlit as st
 
-from data.db import connect, obtener_ultima_actividad
+from data.db import connect, leer_heartbeat
 
 EASTERN = pytz.timezone("America/New_York")
 COLOMBIA = pytz.timezone("America/Bogota")
@@ -62,15 +62,13 @@ def _estado_sesion() -> str:
 
 def _motor_activo() -> tuple[bool, str]:
     try:
-        row = obtener_ultima_actividad()
-        if not row:
+        hb = leer_heartbeat()
+        if not hb:
             return False, "Sin actividad"
-        ts_str = row[0]
-        ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-        segundos = (datetime.now(timezone.utc) - ts).total_seconds()
-        if segundos < 150:
-            return True, f"hace {int(segundos)}s"
-        return False, f"hace {int(segundos // 60)} min"
+        segundos = int((datetime.now() - hb["ultimo_ciclo"]).total_seconds())
+        if segundos < 120:
+            return True, f"hace {segundos}s"
+        return False, f"hace {segundos // 60} min"
     except Exception:
         return False, "—"
 
