@@ -18,7 +18,7 @@ from data.db import (
     contar_trades_autonomos_hoy, drawdown_autonomo_hoy,
     actualizar_heartbeat,
 )
-from data.yfinance_loader import cargar_dataframe
+from data.yfinance_loader import cargar_dataframe, descargar_historico_intradiario
 from agents.technical_agent import TechnicalAgent
 from agents.prediction_agent import PredictionAgent
 from agents.risk_agent import RiskAgent
@@ -68,6 +68,21 @@ class BackgroundEngine:
         log_actividad("INIT", "ATLAS", "Agentes cargados correctamente.")
         return agentes
 
+    # ── Actualización de velas 1h ─────────────────────────────────────────────
+
+    def actualizar_velas_1h(self):
+        """Descarga las últimas velas 1h de yfinance e inserta las nuevas en DB."""
+        try:
+            nuevas = descargar_historico_intradiario(TICKER, interval="1h", years=0.02)
+            with connect() as conn:
+                ultima = conn.execute(
+                    "SELECT MAX(timestamp) FROM market_data WHERE interval='1h'"
+                ).fetchone()[0]
+            ts_log = datetime.now().strftime("%H:%M")
+            logger.info(f"[{ts_log}] Velas 1h actualizadas: última = {ultima} | nuevas={nuevas}")
+        except Exception as exc:
+            logger.error(f"actualizar_velas_1h error: {exc}")
+
     # ── Ciclo principal ───────────────────────────────────────────────────────
 
     def run_cycle(self):
@@ -94,8 +109,15 @@ class BackgroundEngine:
             else:
                 logger.debug(f"Vela ya vista: {ts}")
 
-            # Cargar historial y correr agentes
-            df = cargar_dataframe(N_VELAS, interval=INTERVAL_DATOS)
+            # Cargar historial y correr agentes — preferir 1h, caer a 1m si no hay datos de hoy
+            df = cargar_dataframe(N_VELAS, interval="1h")
+            hoy = datetime.now(timezone.utc).date()
+            ultima_1h = df.index[-1].date() if not df.empty else None
+            if df.empty or ultima_1h < hoy:
+                df_1m = cargar_dataframe(N_VELAS, interval="1m")
+                if len(df_1m) >= 60:
+                    df = df_1m
+                    logger.info("run_cycle: usando velas 1m (no hay 1h de hoy)")
             if len(df) < 60:
                 log_actividad("WARN", "ATLAS", f"Pocas velas en DB: {len(df)}")
                 return
@@ -287,6 +309,10 @@ class BackgroundEngine:
     # ── Arranque del scheduler ────────────────────────────────────────────────
 
     def start(self):
+        # Descarga inicial de velas 1h antes de arrancar el scheduler
+        logger.info("Descargando velas 1h iniciales (7 días)...")
+        self.actualizar_velas_1h()
+
         self._scheduler.add_job(
             self.run_cycle,
             trigger="interval",
@@ -300,7 +326,13 @@ class BackgroundEngine:
             seconds=60,
             id="check_trades",
         )
-        logger.info("Scheduler iniciado. Ciclo cada 60s.")
+        self._scheduler.add_job(
+            self.actualizar_velas_1h,
+            trigger="interval",
+            hours=1,
+            id="actualizar_1h",
+        )
+        logger.info("Scheduler iniciado. Ciclo cada 60s | Velas 1h cada hora.")
         self._scheduler.start()
 
     def stop(self):
