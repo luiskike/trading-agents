@@ -362,6 +362,7 @@ def _render_right_panel(signal_out: dict):
 
 # ── Feed de actividad ─────────────────────────────────────────────────────────
 
+@st.fragment(run_every=10)
 def _render_activity_feed():
     st.markdown("### 📡 Feed de actividad en vivo")
     rows = _activity_log(50)
