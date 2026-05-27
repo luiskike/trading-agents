@@ -161,8 +161,27 @@ class BackgroundEngine:
             except Exception as exc:
                 logger.warning(f"heartbeat error: {exc}")
 
-            # Decisión de trade autónomo
-            if senal in ("BUY", "SELL") and confianza >= CONFIANZA_MINIMA:
+            # Decisión de trade autónomo — log detallado de evaluación
+            ts_eval = datetime.now().strftime("%H:%M")
+            if senal not in ("BUY", "SELL"):
+                logger.info(
+                    f"[{ts_eval}] Evaluando entrada: Señal: {senal} | — | "
+                    f"Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
+                    f"Razón: señal neutral ({senal})"
+                )
+            elif confianza < CONFIANZA_MINIMA:
+                faltan = CONFIANZA_MINIMA - confianza
+                logger.info(
+                    f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
+                    f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
+                    f"Razón: confianza insuficiente (faltan {faltan:.0%})"
+                )
+            else:
+                logger.info(
+                    f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
+                    f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → ENTRANDO  "
+                    f"Abriendo operación..."
+                )
                 self.auto_trade(senal, confianza, estrategia, precio_actual,
                                 resultados.get("risk", {}), sig_out)
 
@@ -174,21 +193,36 @@ class BackgroundEngine:
 
     def auto_trade(self, senal: str, confianza: float, estrategia: str,
                    precio: float, risk_out: dict, signal_out: dict):
+        ts_eval = datetime.now().strftime("%H:%M")
+
         # Verificar operación abierta
         abiertos = obtener_trades_autonomos_abiertos()
         if abiertos:
-            logger.info("auto_trade: ya hay operación abierta, omitiendo.")
+            trade_id_abierto = abiertos[0][0]
+            logger.info(
+                f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
+                f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
+                f"Razón: ya hay operación abierta (#{trade_id_abierto})"
+            )
             return
 
         # Verificar límites del día
         ops_hoy = contar_trades_autonomos_hoy()
         if ops_hoy >= MAX_OPS_DIA:
-            logger.info(f"auto_trade: límite diario alcanzado ({ops_hoy} ops).")
+            logger.info(
+                f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
+                f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
+                f"Razón: límite diario alcanzado ({ops_hoy}/{MAX_OPS_DIA} ops)"
+            )
             return
 
         dd = drawdown_autonomo_hoy()
         if dd <= -MAX_DRAWDOWN_DIA:
-            logger.info(f"auto_trade: drawdown máximo alcanzado (${dd:.2f}).")
+            logger.info(
+                f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
+                f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
+                f"Razón: drawdown máximo alcanzado (${dd:.2f} / límite ${MAX_DRAWDOWN_DIA:.0f})"
+            )
             return
 
         # Calcular stop y take del RiskAgent
