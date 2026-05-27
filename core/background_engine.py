@@ -33,8 +33,7 @@ logger = logging.getLogger("ATLAS")
 
 MAX_OPS_DIA = 3
 MAX_DRAWDOWN_DIA = 300.0  # USD
-_cfg = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text())
-CONFIANZA_MINIMA = float(_cfg.get("sistema", {}).get("confianza_minima", 0.55))
+_CFG_PATH = Path(__file__).parent.parent / "config.yaml"
 TICKER = "NQ=F"
 INTERVAL_DATOS = "1h"
 N_VELAS = 400
@@ -42,6 +41,14 @@ N_VELAS = 400
 
 def _ahora() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _leer_confianza_minima() -> float:
+    try:
+        cfg = yaml.safe_load(_CFG_PATH.read_text())
+        return float(cfg.get("sistema", {}).get("confianza_minima", 0.55))
+    except Exception:
+        return 0.55
 
 
 def _flatten(df):
@@ -177,27 +184,13 @@ class BackgroundEngine:
             except Exception as exc:
                 logger.warning(f"heartbeat error: {exc}")
 
-            # Decisión de trade autónomo — log detallado de evaluación
-            ts_eval = datetime.now().strftime("%H:%M")
-            if senal not in ("BUY", "SELL"):
-                logger.info(
-                    f"[{ts_eval}] Evaluando entrada: Señal: {senal} | — | "
-                    f"Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
-                    f"Razón: señal neutral ({senal})"
-                )
-            elif confianza < CONFIANZA_MINIMA:
-                faltan = CONFIANZA_MINIMA - confianza
-                logger.info(
-                    f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
-                    f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
-                    f"Razón: confianza insuficiente (faltan {faltan:.0%})"
-                )
-            else:
-                logger.info(
-                    f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
-                    f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → ENTRANDO  "
-                    f"Abriendo operación..."
-                )
+            # Decisión de trade autónomo
+            umbral = _leer_confianza_minima()
+            logger.info(
+                f"Evaluando entrada: {senal} | {confianza:.0%} | Umbral: {umbral:.0%} "
+                f"-> {'ENTRANDO' if senal in ('BUY', 'SELL') and confianza >= umbral else 'NO ENTRA'}"
+            )
+            if senal in ("BUY", "SELL") and confianza >= umbral:
                 self.auto_trade(senal, confianza, estrategia, precio_actual,
                                 resultados.get("risk", {}), sig_out)
 
@@ -210,6 +203,7 @@ class BackgroundEngine:
     def auto_trade(self, senal: str, confianza: float, estrategia: str,
                    precio: float, risk_out: dict, signal_out: dict):
         ts_eval = datetime.now().strftime("%H:%M")
+        umbral = _leer_confianza_minima()
 
         # Verificar operación abierta
         abiertos = obtener_trades_autonomos_abiertos()
@@ -217,7 +211,7 @@ class BackgroundEngine:
             trade_id_abierto = abiertos[0][0]
             logger.info(
                 f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
-                f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
+                f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
                 f"Razón: ya hay operación abierta (#{trade_id_abierto})"
             )
             return
@@ -227,7 +221,7 @@ class BackgroundEngine:
         if ops_hoy >= MAX_OPS_DIA:
             logger.info(
                 f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
-                f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
+                f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
                 f"Razón: límite diario alcanzado ({ops_hoy}/{MAX_OPS_DIA} ops)"
             )
             return
@@ -236,7 +230,7 @@ class BackgroundEngine:
         if dd <= -MAX_DRAWDOWN_DIA:
             logger.info(
                 f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
-                f"Confianza: {confianza:.0%} | Umbral: {CONFIANZA_MINIMA:.0%} → NO ENTRA  "
+                f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
                 f"Razón: drawdown máximo alcanzado (${dd:.2f} / límite ${MAX_DRAWDOWN_DIA:.0f})"
             )
             return
