@@ -238,14 +238,16 @@ class BackgroundEngine:
             )
             return
 
-        # Calcular stop y take del RiskAgent
-        stop_loss   = float(risk_out.get("stop_loss",   precio * 0.995))
-        take_profit = float(risk_out.get("take_profit", precio * 1.005))
-        tamano      = float(risk_out.get("tamano_posicion", 1))
+        # Calcular stop y take desde el precio real de entrada + ATR por dirección
+        atr    = float(risk_out.get("atr", 14.0))
+        tamano = float(risk_out.get("tamano_posicion", 1))
 
-        if senal == "SELL":
-            stop_loss   = float(risk_out.get("take_profit", precio * 1.005))
-            take_profit = float(risk_out.get("stop_loss",   precio * 0.995))
+        if senal == "BUY":
+            stop_loss   = round(precio - 2 * atr, 2)
+            take_profit = round(precio + 3 * atr, 2)
+        else:  # SELL
+            stop_loss   = round(precio + 2 * atr, 2)
+            take_profit = round(precio - 3 * atr, 2)
 
         ts = _ahora()
         contexto = json.dumps({

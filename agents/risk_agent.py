@@ -47,8 +47,12 @@ class RiskAgent(AgentBase):
         tamano = riesgo_max / (stop_ticks * self.valor_por_tick)
         tamano = max(1, round(tamano))
 
-        stop_loss   = round(precio_actual - stop_puntos, 2)
-        take_profit = round(precio_actual + take_puntos, 2)
+        # BUY: stop debajo, take arriba
+        stop_loss_buy   = round(precio_actual - stop_puntos, 2)
+        take_profit_buy = round(precio_actual + take_puntos, 2)
+        # SELL: stop arriba, take debajo
+        stop_loss_sell   = round(precio_actual + stop_puntos, 2)
+        take_profit_sell = round(precio_actual - take_puntos, 2)
 
         drawdown = self._drawdown_hoy()
         limite_drawdown = self.capital * 0.03
@@ -66,13 +70,17 @@ class RiskAgent(AgentBase):
             )
 
         output = {
-            "tamano_posicion": tamano,
-            "stop_loss": stop_loss,
-            "take_profit": take_profit,
-            "atr": round(atr, 2),
-            "drawdown_hoy": round(drawdown, 2),
-            "operar": operar,
-            "explicacion": explicacion,
+            "tamano_posicion":  tamano,
+            "stop_loss":        stop_loss_buy,
+            "take_profit":      take_profit_buy,
+            "stop_loss_sell":   stop_loss_sell,
+            "take_profit_sell": take_profit_sell,
+            "atr":              round(atr, 2),
+            "stop_puntos":      round(stop_puntos, 2),
+            "take_puntos":      round(take_puntos, 2),
+            "drawdown_hoy":     round(drawdown, 2),
+            "operar":           operar,
+            "explicacion":      explicacion,
         }
 
         self.guardar_output(output, 1.0)
