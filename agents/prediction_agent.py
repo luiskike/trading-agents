@@ -27,6 +27,13 @@ class PredictionAgent(AgentBase):
         self.model = tf.keras.models.load_model(str(MODEL_PATH))
         print(f"[PredictionAgent] Modelo cargado desde {MODEL_PATH}")
 
+    def recargar_modelo(self):
+        """Hot-reload del modelo en memoria tras un reentrenamiento."""
+        self.model = None
+        self._cargar_modelo()
+        estado = "cargado" if self.model is not None else "no encontrado"
+        logger.info(f"[PredictionAgent] Hot-reload: modelo {estado}.")
+
     def analizar(self, df):
         if self.model is None:
             logger.warning(

@@ -2,6 +2,7 @@
 import sys
 import json
 import logging
+import threading
 import yaml
 from pathlib import Path
 from datetime import datetime, timezone
@@ -368,11 +369,44 @@ class BackgroundEngine:
                     " ops_usadas, mejoro) VALUES (?, ?, ?, ?, ?, ?)",
                     (ts, "BackgroundEngine", 0.0, 0.0, 1, mejoro)
                 )
+                n_cerrados = conn.execute(
+                    "SELECT COUNT(*) FROM trades "
+                    "WHERE fecha_cierre IS NOT NULL AND pnl IS NOT NULL"
+                ).fetchone()[0]
             log_actividad("MODEL", "ATLAS",
                           f"Resultado registrado: {resultado} | PnL: {pnl:+.2f}",
                           {"resultado": resultado, "pnl": pnl})
+
+            # Disparar reentrenamiento cada 20 operaciones cerradas
+            from training.retrain_scheduler import MIN_TRADES
+            if n_cerrados >= MIN_TRADES and n_cerrados % MIN_TRADES == 0:
+                logger.info(
+                    f"[APRENDIZAJE] {n_cerrados} operaciones cerradas — "
+                    f"iniciando reentrenamiento en background..."
+                )
+                t = threading.Thread(
+                    target=self._reentrenar_en_hilo, daemon=True
+                )
+                t.start()
         except Exception as exc:
             logger.error(f"update_models_incrementally error: {exc}")
+
+    def _reentrenar_en_hilo(self):
+        """Reentrena el LSTM en un hilo separado y recarga el modelo en caliente."""
+        try:
+            from training.retrain_scheduler import reentrenar_modelos
+            resumen = reentrenar_modelos()
+            logger.info(
+                f"[APRENDIZAJE] Reentrenamiento completado: "
+                f"{resumen.get('resultado','?')} | "
+                f"acc {resumen.get('acc_anterior', 0):.4f} → "
+                f"{resumen.get('acc_nueva', 0):.4f}"
+            )
+            # Hot-reload del modelo en PredictionAgent
+            self._agentes["pred"].recargar_modelo()
+            logger.info("[APRENDIZAJE] PredictionAgent recargó el modelo actualizado.")
+        except Exception as exc:
+            logger.error(f"_reentrenar_en_hilo error: {exc}", exc_info=True)
 
     # ── Arranque del scheduler ────────────────────────────────────────────────
 
