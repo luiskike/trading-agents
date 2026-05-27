@@ -79,14 +79,14 @@ def _motor_status():
         hb = leer_heartbeat()
         if hb is None:
             return "inactivo", None
-        ts_str = hb["ultimo_ciclo"]
-        ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-        ahora = datetime.now(timezone.utc)
-        segundos = int((ahora - ts).total_seconds())
+        ultimo = hb["ultimo_ciclo"]
+        ahora = datetime.now()
+        segundos = int((ahora - ultimo).total_seconds())
         if segundos < 120:
             return "activo", hb
         return "pausado", hb
-    except Exception:
+    except Exception as e:
+        print(f"Heartbeat error: {e}")
         return "inactivo", None
 
 
@@ -108,8 +108,8 @@ with st.sidebar:
     # Estado del motor ATLAS via heartbeat
     motor_estado, hb = _motor_status()
     if motor_estado == "activo" and hb:
-        ts = datetime.fromisoformat(hb["ultimo_ciclo"].replace("Z", "+00:00"))
-        segs = int((datetime.now(timezone.utc) - ts).total_seconds())
+        ts = hb["ultimo_ciclo"]
+        segs = int((datetime.now() - ts).total_seconds())
         precio = hb.get("ultimo_precio") or 0.0
         st.success(
             f"🟢 ATLAS activo | "
@@ -118,8 +118,8 @@ with st.sidebar:
         )
         st.caption(f"Ciclos: {hb.get('ciclos_completados', 0)}")
     elif motor_estado == "pausado" and hb:
-        ts = datetime.fromisoformat(hb["ultimo_ciclo"].replace("Z", "+00:00"))
-        mins = int((datetime.now(timezone.utc) - ts).total_seconds()) // 60
+        ts = hb["ultimo_ciclo"]
+        mins = int((datetime.now() - ts).total_seconds()) // 60
         st.warning(f"🟡 ATLAS pausado | Último ciclo: hace {mins}m")
         st.caption("`python core/atlas_runner.py`")
     else:
@@ -177,6 +177,20 @@ st.divider()
 # ── Cargar datos y ejecutar agentes ───────────────────────────────────────────
 with st.spinner("Ejecutando agentes..."):
     df = cargar_dataframe(400, interval="1h")
+    now_utc = datetime.now(timezone.utc)
+    usar_1m = False
+    antiguedad_min = None
+    if df.empty:
+        usar_1m = True
+    else:
+        ultima_1h_dt = df.index[-1].to_pydatetime()
+        antiguedad_min = (now_utc - ultima_1h_dt).total_seconds() / 60
+        if df.index[-1].date() < now_utc.date() or antiguedad_min > 50:
+            usar_1m = True
+    if usar_1m:
+        df_1m = cargar_dataframe(400, interval="1m")
+        if len(df_1m) >= 60:
+            df = df_1m
     results = run_agents(df)
     st.session_state.last_update = datetime.now().strftime("%H:%M:%S")
 
