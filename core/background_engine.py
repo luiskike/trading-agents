@@ -109,15 +109,28 @@ class BackgroundEngine:
             else:
                 logger.debug(f"Vela ya vista: {ts}")
 
-            # Cargar historial y correr agentes — preferir 1h, caer a 1m si no hay datos de hoy
+            # Cargar historial — 1h si es reciente (<50 min), si no usar 1m fresco
             df = cargar_dataframe(N_VELAS, interval="1h")
             hoy = datetime.now(timezone.utc).date()
-            ultima_1h = df.index[-1].date() if not df.empty else None
-            if df.empty or ultima_1h < hoy:
+            now_utc = datetime.now(timezone.utc)
+            usar_1m = False
+            antiguedad_min = None
+
+            if df.empty:
+                usar_1m = True
+            else:
+                ultima_1h_dt = df.index[-1].to_pydatetime()
+                antiguedad_min = (now_utc - ultima_1h_dt).total_seconds() / 60
+                if df.index[-1].date() < hoy or antiguedad_min > 50:
+                    usar_1m = True
+
+            if usar_1m:
                 df_1m = cargar_dataframe(N_VELAS, interval="1m")
                 if len(df_1m) >= 60:
                     df = df_1m
-                    logger.info("run_cycle: usando velas 1m (no hay 1h de hoy)")
+                    razon = f"{antiguedad_min:.0f} min de antigüedad" if antiguedad_min is not None else "sin datos 1h"
+                    logger.info(f"run_cycle: usando velas 1m ({razon})")
+
             if len(df) < 60:
                 log_actividad("WARN", "ATLAS", f"Pocas velas en DB: {len(df)}")
                 return
@@ -286,11 +299,13 @@ class BackgroundEngine:
             if not abiertos:
                 return
 
-            df_raw = yf.download(TICKER, period="1d", interval="1m", progress=False)
+            df_raw = yf.download(TICKER, period="2d", interval="1m", progress=False)
             if df_raw.empty:
+                logger.warning("check_open_trades: yfinance devolvió datos vacíos, omitiendo ciclo.")
                 return
             df_raw = _flatten(df_raw)
             precio_actual = float(df_raw["Close"].iloc[-1])
+            ts_check = datetime.now().strftime("%H:%M")
 
             for row in abiertos:
                 trade_id, direccion, precio_entrada, stop, take, estrategia = row
@@ -302,10 +317,22 @@ class BackgroundEngine:
                     pnl = (precio_actual - precio_entrada) * 2.0  # MNQ ~$2/punto
                     cerrar = precio_actual >= take or precio_actual <= stop
                     motivo = "WIN" if precio_actual >= take else "LOSS"
-                else:
+                    condicion = (f"precio {precio_actual:,.2f} >= take {take:,.2f} "
+                                 f"o <= stop {stop:,.2f}")
+                else:  # SELL
                     pnl = (precio_entrada - precio_actual) * 2.0
                     cerrar = precio_actual <= take or precio_actual >= stop
                     motivo = "WIN" if precio_actual <= take else "LOSS"
+                    condicion = (f"precio {precio_actual:,.2f} <= take {take:,.2f} "
+                                 f"o >= stop {stop:,.2f}")
+
+                logger.info(
+                    f"[{ts_check}] Trade #{trade_id} {direccion} | "
+                    f"Entrada: {precio_entrada:,.2f} | Stop: {stop:,.2f} | "
+                    f"Take: {take:,.2f} | Actual: {precio_actual:,.2f} | "
+                    f"PnL latente: {pnl:+.2f} | "
+                    f"{'→ CERRANDO' if cerrar else '→ sigue abierto'} ({condicion})"
+                )
 
                 if cerrar:
                     razon = f"Precio {precio_actual:,.2f} alcanzó {motivo}"
