@@ -1,7 +1,11 @@
 import sys
 import json
+import yaml
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+_cfg = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text())
+_CONFIANZA_MINIMA = float(_cfg.get("sistema", {}).get("confianza_minima", 0.55))
 
 from agents.base import AgentBase
 from data.db import connect
@@ -322,20 +326,21 @@ class SignalAgent(AgentBase):
 
         confianza = min(1.0, f1 + f2 + f3 + f4 + f5)
 
-        # ── Señal final (umbral 0.55) ─────────────────────────────────────────
-        if confianza > 0.55 and candidato == "BUY":
+        # ── Señal final (umbral desde config.yaml:sistema:confianza_minima) ────
+        if confianza > _CONFIANZA_MINIMA and candidato == "BUY":
             senal_final = "BUY"
-        elif confianza > 0.55 and candidato == "SELL":
+        elif confianza > _CONFIANZA_MINIMA and candidato == "SELL":
             senal_final = "SELL"
         else:
             senal_final = "HOLD"
 
-        consenso = sum(1 for v in votos_validos if v.get('signal') == senal_final)
+        consenso    = sum(1 for v in votos_validos if v.get('signal') == senal_final)
+        total_votos = len(votos_validos)
 
         explicacion = (
             f"{senal_final}: score técnico {score_tecnico:+.2f}, "
             f"prob subida {prob_subida:.0%}, "
-            f"consenso {consenso}/{len(votos_validos)}, "
+            f"consenso {consenso}/{total_votos}, "
             f"régimen {regimen}."
         )
         razon_completa = (

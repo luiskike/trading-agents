@@ -1,7 +1,7 @@
 import sys
 import yaml
 from pathlib import Path
-from datetime import date
+from datetime import datetime
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pandas_ta as ta
@@ -22,7 +22,7 @@ class RiskAgent(AgentBase):
         self.valor_por_tick = float(cfg["trading"]["valor_tick_mnq"])
 
     def _drawdown_hoy(self) -> float:
-        today = date.today().isoformat()
+        today = datetime.utcnow().strftime("%Y-%m-%d")
         with connect() as conn:
             row = conn.execute(
                 "SELECT COALESCE(SUM(pnl), 0.0) FROM trades WHERE fecha_cierre >= ?",

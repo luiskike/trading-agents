@@ -2,6 +2,7 @@
 import sys
 import json
 import logging
+import yaml
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -31,7 +32,8 @@ logger = logging.getLogger("ATLAS")
 
 MAX_OPS_DIA = 3
 MAX_DRAWDOWN_DIA = 300.0  # USD
-CONFIANZA_MINIMA = 0.55
+_cfg = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text())
+CONFIANZA_MINIMA = float(_cfg.get("sistema", {}).get("confianza_minima", 0.55))
 TICKER = "NQ=F"
 INTERVAL_DATOS = "1h"
 N_VELAS = 400
@@ -239,7 +241,10 @@ class BackgroundEngine:
             return
 
         # Calcular stop y take desde el precio real de entrada + ATR por dirección
-        atr    = float(risk_out.get("atr", 14.0))
+        if "atr" not in risk_out:
+            logger.error("auto_trade: RiskAgent no proporcionó ATR — abortando apertura.")
+            return
+        atr    = float(risk_out["atr"])
         tamano = float(risk_out.get("tamano_posicion", 1))
 
         if senal == "BUY":

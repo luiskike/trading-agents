@@ -1,7 +1,10 @@
 import sys
+import logging
 import numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+logger = logging.getLogger("ATLAS")
 
 import tensorflow as tf
 from agents.base import AgentBase
@@ -26,11 +29,16 @@ class PredictionAgent(AgentBase):
 
     def analizar(self, df):
         if self.model is None:
+            logger.warning(
+                "[PredictionAgent] Modelo LSTM no cargado — "
+                "prob_subida fija en 0.5, F2 no aporta señal real."
+            )
             output = {
                 "probabilidad_subida": 0.5,
-                "direccion_esperada": "lateral",
-                "confianza": 0.0,
-                "explicacion": "Modelo no cargado. Ejecuta training/train_lstm.py primero.",
+                "direccion_esperada":  "lateral",
+                "confianza":           0.0,
+                "modelo_activo":       False,
+                "explicacion":         "Modelo no cargado. Ejecuta training/train_lstm.py primero.",
             }
             self.guardar_output(output, 0.0)
             return output

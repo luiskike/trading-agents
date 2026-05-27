@@ -1,6 +1,9 @@
 proyecto:
   nombre: Trading Agents NQ
 
+sistema:
+  confianza_minima: 0.55
+
 datos:
   ticker: "NQ=F"
   intervalo_actualizacion_seg: 60
