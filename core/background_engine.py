@@ -185,6 +185,10 @@ class BackgroundEngine:
                 logger.warning(f"heartbeat error: {exc}")
 
             # Decisión de trade autónomo
+            logger.info(
+                f"Signal directo: senal={sig_out.get('senal')} "
+                f"confianza={sig_out.get('confianza')}"
+            )
             umbral = _leer_confianza_minima()
             logger.info(
                 f"Evaluando entrada: {senal} | {confianza:.0%} | Umbral: {umbral:.0%} "
