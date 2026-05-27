@@ -70,9 +70,13 @@ class TechnicalAgent(AgentBase):
             senales.append(f"RSI sobrecompra ({rsi_val:.1f})")
 
         # ── Bollinger Bands: estado + extremos ────────────────────────────────
-        bb_upper = float(bb_df["BBU_20_2.0"].iloc[-1])
-        bb_lower = float(bb_df["BBL_20_2.0"].iloc[-1])
-        bb_mid   = float(bb_df["BBM_20_2.0"].iloc[-1])
+        bb_cols  = bb_df.columns.tolist()
+        bbu_col  = [c for c in bb_cols if "BBU" in c][0]
+        bbm_col  = [c for c in bb_cols if "BBM" in c][0]
+        bbl_col  = [c for c in bb_cols if "BBL" in c][0]
+        bb_upper = float(bb_df[bbu_col].iloc[-1])
+        bb_mid   = float(bb_df[bbm_col].iloc[-1])
+        bb_lower = float(bb_df[bbl_col].iloc[-1])
 
         if precio > bb_mid:
             score += 0.10
