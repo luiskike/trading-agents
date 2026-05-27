@@ -1,10 +1,13 @@
 import sys
+import yaml
 from pathlib import Path
 from datetime import datetime, timezone
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytz
 from agents.base import AgentBase
+
+_cfg_path = Path(__file__).parent.parent / "config.yaml"
 
 EASTERN = pytz.timezone("America/New_York")
 
@@ -81,6 +84,20 @@ class SessionAgent(AgentBase):
 
     def analizar(self, df=None, _ahora_ny: datetime | None = None):
         """df es ignorado — el agente solo necesita la hora actual."""
+        _cfg = yaml.safe_load(_cfg_path.read_text())
+        if not _cfg.get("sistema", {}).get("session_agent_activo", True):
+            output = {
+                "momento":               "MEDIA_MANANA",
+                "hora_ny":               "N/A",
+                "operar":                True,
+                "estrategia_favorecida": "VWAP",
+                "multiplicador_peso":    1.5,
+                "advertencia":           None,
+                "explicacion":           "Modo aprendizaje activo — sin restricciones de horario",
+            }
+            self.guardar_output(output, 1.0)
+            return output
+
         ahora_ny = _ahora_ny or datetime.now(EASTERN)
         hora_decimal = _hora_ny_decimal(ahora_ny)
         hora_str     = ahora_ny.strftime("%I:%M %p")

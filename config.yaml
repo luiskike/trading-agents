@@ -3,6 +3,7 @@ proyecto:
 
 sistema:
   confianza_minima: 0.55
+  session_agent_activo: false
 
 datos:
   ticker: "NQ=F"
