@@ -110,13 +110,24 @@ def format_line(raw: str) -> str | None:
     if m_info:
         msg = m_info.group(1)
 
-        # Ciclo con precio y senal (linea que aniadimos a background_engine)
-        c = re.match(r"Ciclo: NQ ([\d,]+\.?\d*) \| (\w+) ([\d.]+%?)", msg)
+        # Ciclo con precio, confianza, umbral y decision de entrada
+        c = re.match(
+            r"Ciclo: NQ ([\d,]+\.?\d*) \| (\w+) (\d+%) / (\d+%) umbral(?: \| (ENTRANDO))?",
+            msg,
+        )
         if c:
-            precio, senal, conf = c.group(1), c.group(2), c.group(3)
-            if senal in ("BUY", "SELL"):
-                return f"{C}{B}  [{t}] ★ SENAL DETECTADA — {senal} con {conf}{Z}"
-            return f"{G}  [{t}] ✓ Analizando mercado... NQ: {precio}{Z}"
+            precio, senal, conf, umbral, entrando = (
+                c.group(1), c.group(2), c.group(3), c.group(4), c.group(5)
+            )
+            if senal in ("BUY", "SELL") and entrando:
+                return (
+                    f"{C}{B}  [{t}] ★ Analizando... NQ: {precio} | "
+                    f"Confianza: {conf} / {umbral} umbral | {senal} → {entrando}{Z}"
+                )
+            return (
+                f"{G}  [{t}] ✓ Analizando... NQ: {precio} | "
+                f"Confianza: {conf} / {umbral} umbral | {senal}{Z}"
+            )
 
         # Trade abierto: "Op #N abierta | BUY 74% | ..."
         if "abierta" in msg:

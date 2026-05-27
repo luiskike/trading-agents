@@ -169,12 +169,17 @@ class BackgroundEngine:
             confianza = float(sig_out.get("confianza", 0.0))
             estrategia = sig_out.get("estrategia_lider") or "SignalAgent"
 
+            umbral = _leer_confianza_minima()
+            entra = senal in ("BUY", "SELL") and confianza >= umbral
+            sufijo = " | ENTRANDO" if entra else ""
             log_actividad(
                 "CICLO", "ATLAS",
                 f"Vela {ts} | NQ: {precio_actual:,.2f} | Señal: {senal} {confianza:.0%}",
                 {"senal": senal, "confianza": confianza, "precio": precio_actual},
             )
-            logger.info(f"Ciclo: NQ {precio_actual:,.2f} | {senal} {confianza:.0%}")
+            logger.info(
+                f"Ciclo: NQ {precio_actual:,.2f} | {senal} {confianza:.0%} / {umbral:.0%} umbral{sufijo}"
+            )
 
             # Heartbeat — registrar que el motor está vivo
             try:
@@ -185,16 +190,7 @@ class BackgroundEngine:
                 logger.warning(f"heartbeat error: {exc}")
 
             # Decisión de trade autónomo
-            logger.info(
-                f"Signal directo: senal={sig_out.get('senal')} "
-                f"confianza={sig_out.get('confianza')}"
-            )
-            umbral = _leer_confianza_minima()
-            logger.info(
-                f"Evaluando entrada: {senal} | {confianza:.0%} | Umbral: {umbral:.0%} "
-                f"-> {'ENTRANDO' if senal in ('BUY', 'SELL') and confianza >= umbral else 'NO ENTRA'}"
-            )
-            if senal in ("BUY", "SELL") and confianza >= umbral:
+            if entra:
                 self.auto_trade(senal, confianza, estrategia, precio_actual,
                                 resultados.get("risk", {}), sig_out)
 
