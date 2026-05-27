@@ -1,6 +1,7 @@
 """Pestaña Mission Control — centro de control visual en tiempo real."""
 import sys
 import json
+import yaml
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -14,6 +15,16 @@ EASTERN = pytz.timezone("America/New_York")
 COLOMBIA = pytz.timezone("America/Bogota")
 TICK_SIZE  = 0.25
 TICK_VALUE = 0.50
+
+_cfg_path = Path(__file__).parent.parent / "config.yaml"
+
+
+def _leer_umbral() -> float:
+    try:
+        cfg = yaml.safe_load(_cfg_path.read_text())
+        return float(cfg.get("sistema", {}).get("confianza_minima", 0.55))
+    except Exception:
+        return 0.55
 
 
 # ── Helpers de datos ──────────────────────────────────────────────────────────
@@ -312,7 +323,7 @@ def _render_right_panel(signal_out: dict):
         if explicacion:
             st.caption(explicacion[:300])
 
-        umbral = 0.60
+        umbral = _leer_umbral()
         if confianza >= umbral and senal in ("BUY", "SELL"):
             st.info(f"ATLAS abrirá operación cuando se cumpla confianza ≥ {umbral:.0%}. "
                     f"Confianza actual: {confianza:.0%} ✅")
