@@ -81,10 +81,30 @@ class BackgroundEngine:
     # ── Actualización de velas 1h ─────────────────────────────────────────────
 
     def actualizar_velas_1h(self):
-        """Descarga las últimas velas 1h de yfinance e inserta las nuevas en DB."""
+        """Descarga las últimas velas 1h usando period='5d' para capturar el día en curso."""
         try:
-            nuevas = descargar_historico_intradiario(TICKER, interval="1h", years=0.02)
+            df = yf.download(TICKER, period="5d", interval="1h", progress=False)
+            if df.empty:
+                logger.warning("actualizar_velas_1h: yfinance devolvió datos vacíos.")
+                return
+            df = _flatten(df)
+            nuevas = 0
             with connect() as conn:
+                for ts, row in df.iterrows():
+                    ts_str = str(ts)
+                    existe = conn.execute(
+                        "SELECT 1 FROM market_data WHERE timestamp=? AND interval='1h'",
+                        (ts_str,)
+                    ).fetchone()
+                    if not existe:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO market_data "
+                            "(timestamp, open, high, low, close, volume, interval) "
+                            "VALUES (?, ?, ?, ?, ?, ?, '1h')",
+                            (ts_str, float(row["Open"]), float(row["High"]),
+                             float(row["Low"]), float(row["Close"]), float(row["Volume"]))
+                        )
+                        nuevas += 1
                 ultima = conn.execute(
                     "SELECT MAX(timestamp) FROM market_data WHERE interval='1h'"
                 ).fetchone()[0]
