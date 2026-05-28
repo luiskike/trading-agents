@@ -1,11 +1,14 @@
 import sys
 import json
+import logging
 import yaml
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from agents.base import AgentBase
 from data.db import connect
+
+logger = logging.getLogger("ATLAS")
 
 _CFG_PATH      = Path(__file__).parent.parent / "config.yaml"
 TOURNAMENT_PATH = Path(__file__).parent.parent / "storage" / "strategy_tournament.json"
@@ -301,9 +304,10 @@ class SignalAgent(AgentBase):
         # F2 — PredictionAgent (25%): prob directamente → [0, 0.25]
         f2 = prob_subida * 0.25
 
-        # F3 — Consenso de estrategias (25%)
+        # F3 — Consenso de estrategias (25%): solo cuenta votos BUY o SELL.
+        # HOLD consensus no aporta confianza direccional.
         votos_validos = [v for v in votos.values() if 'error' not in v]
-        if votos_validos:
+        if votos_validos and candidato in ("BUY", "SELL"):
             votos_favor = sum(1 for v in votos_validos if v.get('signal') == candidato)
             f3 = (votos_favor / len(votos_validos)) * 0.25
         else:
@@ -331,6 +335,13 @@ class SignalAgent(AgentBase):
             f5 = 0.0
 
         confianza = min(1.0, f1 + f2 + f3 + f4 + f5)
+
+        votos_debug = [(v.get('signal'), round(v.get('confidence', 0), 2)) for v in votos_validos]
+        logger.info(
+            f"DEBUG candidato={candidato} score={score_tecnico:+.3f} prob={prob_subida:.3f} "
+            f"senal_est={senal_est} votos={votos_debug} "
+            f"F1={f1:.3f} F2={f2:.3f} F3={f3:.3f} F4={f4:.3f} F5={f5:.3f} total={confianza:.3f}"
+        )
 
         # ── Señal final (umbral desde config.yaml:sistema:confianza_minima) ────
         umbral_minimo = _leer_umbral()
