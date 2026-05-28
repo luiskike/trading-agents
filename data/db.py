@@ -7,7 +7,7 @@ DB_PATH = Path(__file__).parent.parent / "storage" / "trading.db"
 
 
 def connect():
-    return sqlite3.connect(DB_PATH)
+    return sqlite3.connect(DB_PATH, timeout=30)
 
 
 def crear_tablas():
@@ -357,7 +357,7 @@ def obtener_trader_profile() -> dict | None:
 
 
 def actualizar_heartbeat(precio: float, timestamp_vela: str, estado: str = "OK"):
-    ts = datetime.utcnow().isoformat()
+    ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     with connect() as conn:
         existing = conn.execute(
             "SELECT ciclos_completados FROM atlas_heartbeat WHERE id=1"
@@ -385,8 +385,12 @@ def leer_heartbeat() -> dict | None:
         ).fetchone()
     if not row:
         return None
+    try:
+        ultimo = datetime.strptime(row[0], '%Y-%m-%d %H:%M:%S')
+    except Exception:
+        return None
     return {
-        "ultimo_ciclo":       row[0],
+        "ultimo_ciclo":       ultimo,
         "ultimo_precio":      row[1],
         "ultima_vela":        row[2],
         "ciclos_completados": row[3],
