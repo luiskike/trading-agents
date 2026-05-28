@@ -139,9 +139,8 @@ class BackgroundEngine:
             else:
                 logger.debug(f"Vela ya vista: {ts}")
 
-            # Cargar historial — 1h si es reciente (<50 min), si no usar 1m fresco
+            # Cargar historial — preferir 1h si tiene menos de 90 min de antigüedad
             df = cargar_dataframe(N_VELAS, interval="1h")
-            hoy = datetime.now(timezone.utc).date()
             now_utc = datetime.now(timezone.utc)
             usar_1m = False
             antiguedad_min = None
@@ -151,7 +150,7 @@ class BackgroundEngine:
             else:
                 ultima_1h_dt = df.index[-1].to_pydatetime()
                 antiguedad_min = (now_utc - ultima_1h_dt).total_seconds() / 60
-                if df.index[-1].date() < hoy or antiguedad_min > 50:
+                if antiguedad_min > 90:
                     usar_1m = True
 
             if usar_1m:
