@@ -298,11 +298,11 @@ class SignalAgent(AgentBase):
 
         # ── 5 factores de confianza ───────────────────────────────────────────
 
-        # F1 — TechnicalAgent (25%): score [-1,+1] → [0, 0.25]
-        f1 = (score_tecnico + 1.0) / 2.0 * 0.25
+        # F1 — TechnicalAgent (40%): peso aumentado mientras LSTM se reentrena
+        f1 = (score_tecnico + 1.0) / 2.0 * 0.40
 
-        # F2 — PredictionAgent (25%): prob directamente → [0, 0.25]
-        f2 = prob_subida * 0.25
+        # F2 — PredictionAgent (10%): reducido temporalmente — modelo LSTM desactualizado
+        f2 = prob_subida * 0.10
 
         # F3 — Consenso de estrategias (25%): solo cuenta votos BUY o SELL.
         # HOLD consensus no aporta confianza direccional.
