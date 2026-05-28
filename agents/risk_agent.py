@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pandas_ta as ta
 from agents.base import AgentBase
 from data.db import connect
+from data.yfinance_loader import cargar_dataframe
 
 # NQ/MNQ tick size en puntos
 TICK_SIZE = 0.25
@@ -34,10 +35,20 @@ class RiskAgent(AgentBase):
         if len(df) < 20:
             raise ValueError("Se necesitan al menos 20 velas para calcular ATR.")
 
-        df = df.copy()
-        atr_series = ta.atr(df["high"], df["low"], df["close"], length=14)
-        atr = float(atr_series.iloc[-1])
+        # Precio actual del df más fresco (1m o 1h según lo que pase el motor)
         precio_actual = float(df["close"].iloc[-1])
+
+        # ATR siempre en velas 1h para dimensionar stops correctamente.
+        # Con 1m: ATR~6 pts → stop 12 pts (se dispara con cualquier tick).
+        # Con 1d: ATR~490 pts → stop 980 pts (absurdo para intraday).
+        df_1h = cargar_dataframe(50, interval="1h")
+        if len(df_1h) >= 20:
+            atr_df = df_1h
+        else:
+            atr_df = df.copy()
+
+        atr_series = ta.atr(atr_df["high"], atr_df["low"], atr_df["close"], length=14)
+        atr = float(atr_series.iloc[-1])
 
         riesgo_max  = self.capital * 0.01       # 1 % del capital
         stop_puntos = 2 * atr
