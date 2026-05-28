@@ -181,6 +181,18 @@ class BackgroundEngine:
                 f"Ciclo: NQ {precio_actual:,.2f} | {senal} {confianza:.0%} / {umbral:.0%} umbral{sufijo}"
             )
 
+            if not entra:
+                ts_eval = datetime.now().strftime("%H:%M")
+                if senal not in ("BUY", "SELL"):
+                    razon = f"señal es {senal} — sin dirección candidata definida"
+                else:
+                    razon = f"confianza {confianza:.0%} < umbral {umbral:.0%}"
+                logger.info(
+                    f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
+                    f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
+                    f"Razón: {razon}"
+                )
+
             # Heartbeat — registrar que el motor está vivo
             try:
                 actualizar_heartbeat(precio=precio_actual, timestamp_vela=ts)

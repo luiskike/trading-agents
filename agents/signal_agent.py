@@ -4,13 +4,19 @@ import yaml
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-_cfg = yaml.safe_load((Path(__file__).parent.parent / "config.yaml").read_text())
-_CONFIANZA_MINIMA = float(_cfg.get("sistema", {}).get("confianza_minima", 0.55))
-
 from agents.base import AgentBase
 from data.db import connect
 
+_CFG_PATH      = Path(__file__).parent.parent / "config.yaml"
 TOURNAMENT_PATH = Path(__file__).parent.parent / "storage" / "strategy_tournament.json"
+
+
+def _leer_umbral() -> float:
+    try:
+        cfg = yaml.safe_load(_CFG_PATH.read_text())
+        return float(cfg.get("sistema", {}).get("confianza_minima", 0.55))
+    except Exception:
+        return 0.55
 
 
 def _load_strategies():
@@ -327,9 +333,10 @@ class SignalAgent(AgentBase):
         confianza = min(1.0, f1 + f2 + f3 + f4 + f5)
 
         # ── Señal final (umbral desde config.yaml:sistema:confianza_minima) ────
-        if confianza > _CONFIANZA_MINIMA and candidato == "BUY":
+        umbral_minimo = _leer_umbral()
+        if confianza > umbral_minimo and candidato == "BUY":
             senal_final = "BUY"
-        elif confianza > _CONFIANZA_MINIMA and candidato == "SELL":
+        elif confianza > umbral_minimo and candidato == "SELL":
             senal_final = "SELL"
         else:
             senal_final = "HOLD"
