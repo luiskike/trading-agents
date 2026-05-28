@@ -97,7 +97,7 @@ class BackgroundEngine:
 
     def run_cycle(self):
         try:
-            df_raw = yf.download(TICKER, period="2d", interval="1m", progress=False)
+            df_raw = yf.download(TICKER, period="1d", interval="1m", progress=False)
             if df_raw.empty:
                 logger.warning("run_cycle: sin datos de yfinance.")
                 log_actividad("WARN", "ATLAS", "Sin datos de yfinance en este ciclo.")
@@ -301,7 +301,7 @@ class BackgroundEngine:
             if not abiertos:
                 return
 
-            df_raw = yf.download(TICKER, period="2d", interval="1m", progress=False)
+            df_raw = yf.download(TICKER, period="1d", interval="1m", progress=False)
             if df_raw.empty:
                 logger.warning("check_open_trades: yfinance devolvió datos vacíos, omitiendo ciclo.")
                 return
@@ -415,18 +415,24 @@ class BackgroundEngine:
             seconds=60,
             id="run_cycle",
             next_run_time=datetime.now(timezone.utc),
+            coalesce=True,
+            misfire_grace_time=30,
         )
         self._scheduler.add_job(
             self.check_open_trades,
             trigger="interval",
             seconds=60,
             id="check_trades",
+            coalesce=True,
+            misfire_grace_time=30,
         )
         self._scheduler.add_job(
             self.actualizar_velas_1h,
             trigger="interval",
             hours=1,
             id="actualizar_1h",
+            coalesce=True,
+            misfire_grace_time=120,
         )
         logger.info("Scheduler iniciado. Ciclo cada 60s | Velas 1h cada hora.")
         self._scheduler.start()
