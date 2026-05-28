@@ -297,7 +297,7 @@ class SignalAgent(AgentBase):
 
         # F3 — Consenso de estrategias (25%)
         votos_validos = [v for v in votos.values() if 'error' not in v]
-        if votos_validos and candidato != "HOLD":
+        if votos_validos:
             votos_favor = sum(1 for v in votos_validos if v.get('signal') == candidato)
             f3 = (votos_favor / len(votos_validos)) * 0.25
         else:
