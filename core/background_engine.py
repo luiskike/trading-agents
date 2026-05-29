@@ -190,6 +190,25 @@ class BackgroundEngine:
 
             umbral = _leer_confianza_minima()
             entra = senal in ("BUY", "SELL") and confianza >= umbral
+            razon_bloqueo = None
+
+            # Verificar operación abierta ANTES de loguear "ENTRANDO"
+            if entra:
+                abiertos_previos = obtener_trades_autonomos_abiertos()
+                if abiertos_previos:
+                    tid_abierto  = abiertos_previos[0][0]
+                    dir_abierta  = abiertos_previos[0][1]
+                    if dir_abierta != senal:
+                        razon_bloqueo = (
+                            f"operación {dir_abierta} activa (#{tid_abierto}), "
+                            f"no abrir {senal}"
+                        )
+                    else:
+                        razon_bloqueo = (
+                            f"ya hay operación {dir_abierta} activa (#{tid_abierto})"
+                        )
+                    entra = False
+
             sufijo = " | ENTRANDO" if entra else ""
             log_actividad(
                 "CICLO", "ATLAS",
@@ -202,13 +221,15 @@ class BackgroundEngine:
 
             if not entra:
                 ts_eval = datetime.now().strftime("%H:%M")
-                if senal not in ("BUY", "SELL"):
+                if razon_bloqueo:
+                    razon = razon_bloqueo
+                elif senal not in ("BUY", "SELL"):
                     razon = f"señal es {senal} — sin dirección candidata definida"
                 else:
                     razon = f"confianza {confianza:.0%} < umbral {umbral:.0%}"
                 logger.info(
                     f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
-                    f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
+                    f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → HOLD  "
                     f"Razón: {razon}"
                 )
 
