@@ -266,15 +266,24 @@ class SignalAgent(AgentBase):
                 votos = {}
 
         # ── Dirección candidata ───────────────────────────────────────────────
-        # Tech y pred deben coincidir; estrategias como desempate
+        # Prioridad 1: tech y pred coinciden.
+        # Prioridad 2: al menos una estrategia rentable (peso > 1.0) vota BUY/SELL.
+        #   Peso > 1.0 ≡ profit_factor > 1 en backtesting → señal históricamente válida.
+        #   Si varias estrategias rentables votan en distinta dirección, gana la de mayor peso.
         if score_tecnico > 0 and prob_subida >= 0.5:
             candidato = "BUY"
         elif score_tecnico < 0 and prob_subida <= 0.5:
             candidato = "SELL"
-        elif senal_est and senal_est != "HOLD":
-            candidato = senal_est
         else:
-            candidato = "HOLD"
+            votos_rentables = [
+                (v['signal'], v.get('weight', 0))
+                for v in votos.values()
+                if v.get('weight', 0) > 1.0 and v.get('signal') in ('BUY', 'SELL')
+            ]
+            if votos_rentables:
+                candidato = max(votos_rentables, key=lambda x: x[1])[0]
+            else:
+                candidato = "HOLD"
 
         # ── 5 factores de confianza ───────────────────────────────────────────
 
