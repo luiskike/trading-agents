@@ -85,32 +85,12 @@ class SignalAgent(AgentBase):
     # ── Construir pesos dinámicos ─────────────────────────────────────────────
 
     def _build_dynamic_weights(self, regime_out: dict, session_out: dict) -> dict:
-        """Ajusta pesos base con multiplicadores de régimen y sesión."""
-        weights = dict(self._base_weights)
+        """Retorna pesos del backtesting (profit factors) sin multiplicadores dinámicos.
 
-        # La estrategia ganadora tiene doble peso base
-        if self._winner and self._winner in weights:
-            weights[self._winner] = weights[self._winner] * 2.0
-
-        # Régimen: estrategias favorecidas x1.5, desfavorecidas x0.5
-        for est in regime_out.get("estrategias_favorecidas", []):
-            if est in weights:
-                weights[est] = weights[est] * 1.5
-        for est in regime_out.get("estrategias_desfavorecidas", []):
-            if est in weights:
-                weights[est] = weights[est] * 0.5
-
-        # Sesión: estrategia favorecida recibe el multiplicador de sesión
-        est_sesion = session_out.get("estrategia_favorecida")
-        mult_sesion = float(session_out.get("multiplicador_peso", 1.0))
-        if est_sesion and est_sesion in weights:
-            weights[est_sesion] = weights[est_sesion] * mult_sesion
-
-        # Alta volatilidad: todos los pesos reducidos 30%
-        if regime_out.get("regimen") == "ALTA_VOLATILIDAD":
-            weights = {k: v * 0.7 for k, v in weights.items()}
-
-        return weights
+        Los multiplicadores acumulativos (winner×régimen×sesión) distorsionaban los pesos:
+        VWAP llegaba a 11.43 cuando el correcto según backtesting es 2.54.
+        """
+        return dict(self._base_weights)
 
     # ── Votación de estrategias ───────────────────────────────────────────────
 
