@@ -15,7 +15,7 @@ from data.db import connect
 MODEL_PATH    = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
 ARCHIVE_DIR   = Path(__file__).parent.parent / "models" / "archive"
 FUTURE_WIN    = 1
-THRESHOLD     = 0.001
+THRESHOLD     = 0.0   # dirección pura: cualquier subida = 1
 MIN_TRADES    = 20
 
 

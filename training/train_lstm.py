@@ -16,7 +16,7 @@ from data.db import connect
 
 MODEL_PATH  = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
 FUTURE_WIN  = 1       # períodos adelante para la etiqueta (1h = próxima vela)
-THRESHOLD   = 0.001   # 0.1 % de retorno para clasificar como "sube"
+THRESHOLD   = 0.0     # dirección pura: 1=sube cualquier cantidad, 0=baja/plano
 
 
 # ── Preparación de datos ─────────────────────────────────────────────────────
