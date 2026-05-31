@@ -1,0 +1,444 @@
+"""ATLASProfesor — genera notas Obsidian con feedback después de cada operación."""
+import json
+import logging
+import yaml
+from pathlib import Path
+from datetime import datetime, timezone
+
+logger = logging.getLogger("ATLAS")
+
+_CFG_PATH = Path(__file__).parent.parent / "config.yaml"
+
+
+def _leer_cfg() -> dict:
+    try:
+        return yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+class ATLASProfesor:
+    def __init__(self):
+        cfg = _leer_cfg()
+        obs = cfg.get("obsidian", {})
+        self._activo = bool(obs.get("activo", False))
+        ruta = obs.get("vault_path", r"C:\ATLAS-Knowledge")
+        self._vault = Path(ruta)
+
+    # ── helpers internos ──────────────────────────────────────────────────────
+
+    def _db(self):
+        from data.db import connect
+        return connect()
+
+    def _leer_trade(self, trade_id: int) -> dict | None:
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT id, direccion, precio_entrada, precio_salida, "
+                "stop, take, pnl, fecha_apertura, fecha_cierre, motivo_cierre, "
+                "estrategia_principal, contexto_mercado "
+                "FROM trades WHERE id=?",
+                (trade_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "id": row[0], "direccion": row[1],
+            "precio_entrada": row[2], "precio_salida": row[3],
+            "stop": row[4], "take": row[5], "pnl": row[6],
+            "fecha_apertura": row[7], "fecha_cierre": row[8],
+            "motivo_cierre": row[9], "estrategia_principal": row[10],
+            "contexto_mercado": row[11],
+        }
+
+    def _leer_outputs_agentes(self, fecha_apertura: str) -> dict:
+        """Devuelve los últimos outputs de cada agente en torno a la apertura."""
+        agentes = ["TechnicalAgent", "PredictionAgent", "SignalAgent",
+                   "RegimeAgent", "SessionAgent"]
+        resultado = {}
+        with self._db() as conn:
+            for nombre in agentes:
+                row = conn.execute(
+                    "SELECT output_json FROM agent_outputs "
+                    "WHERE agent_name=? AND timestamp <= ? "
+                    "ORDER BY timestamp DESC LIMIT 1",
+                    (nombre, fecha_apertura),
+                ).fetchone()
+                if row:
+                    try:
+                        resultado[nombre] = json.loads(row[0])
+                    except Exception:
+                        resultado[nombre] = {}
+        return resultado
+
+    def _leer_precios_durante(self, fecha_apertura: str,
+                               fecha_cierre: str) -> tuple[float, float]:
+        """Retorna (max_precio, min_precio) de velas 1m entre apertura y cierre."""
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT MAX(high), MIN(low) FROM market_data "
+                "WHERE interval='1m' AND timestamp >= ? AND timestamp <= ?",
+                (fecha_apertura, fecha_cierre),
+            ).fetchone()
+        hi = float(row[0]) if row and row[0] else 0.0
+        lo = float(row[1]) if row and row[1] else 0.0
+        return hi, lo
+
+    def _calcular_duracion(self, apertura: str, cierre: str) -> float:
+        try:
+            fmt = "%Y-%m-%dT%H:%M:%S.%f" if "." in apertura else "%Y-%m-%dT%H:%M:%S"
+            t0 = datetime.strptime(apertura[:19], "%Y-%m-%dT%H:%M:%S")
+            t1 = datetime.strptime(cierre[:19], "%Y-%m-%dT%H:%M:%S")
+            return round((t1 - t0).total_seconds() / 3600, 2)
+        except Exception:
+            return 0.0
+
+    # ── lección automática ────────────────────────────────────────────────────
+
+    def _generar_leccion(self, trade: dict, outputs: dict) -> str:
+        pnl       = float(trade.get("pnl") or 0.0)
+        direccion = trade.get("direccion", "")
+
+        tech  = outputs.get("TechnicalAgent", {})
+        pred  = outputs.get("PredictionAgent", {})
+        sig   = outputs.get("SignalAgent", {})
+        reg   = outputs.get("RegimeAgent", {})
+
+        score_tec  = float(tech.get("score", 0.0))
+        prob_subida = float(pred.get("probabilidad_subida", 0.5))
+        regimen    = reg.get("regimen", "DESCONOCIDO")
+        estrategia = trade.get("estrategia_principal", "?")
+
+        if pnl > 0:
+            return (
+                f"La señal fue correcta. Condiciones ganadoras: "
+                f"régimen={regimen}, score_técnico={score_tec:+.2f}, "
+                f"prob_subida={prob_subida:.0%}, estrategia={estrategia}."
+            )
+
+        # Operación perdedora — detectar contradicciones
+        contradicciones = []
+
+        if direccion == "SELL" and score_tec > 0.3:
+            contradicciones.append(
+                f"Score técnico (+{score_tec:.2f}) contradecía la señal SELL"
+            )
+        if direccion == "BUY" and prob_subida < 0.45:
+            contradicciones.append(
+                f"LSTM predecía bajada ({prob_subida:.0%} prob subida) contra señal BUY"
+            )
+        if "TENDENCIA" in regimen:
+            # Detectar si la dirección va contra la tendencia implícita
+            if "ALCI" in regimen and direccion == "SELL":
+                contradicciones.append(
+                    f"Régimen {regimen} indica tendencia alcista — señal SELL contraria"
+                )
+            elif "BAJI" in regimen and direccion == "BUY":
+                contradicciones.append(
+                    f"Régimen {regimen} indica tendencia bajista — señal BUY contraria"
+                )
+        if not contradicciones:
+            contradicciones.append(
+                "No se detectaron contradicciones evidentes en los indicadores. "
+                "El mercado se movió en contra sin señales previas claras."
+            )
+
+        return "Contradicciones detectadas: " + "; ".join(contradicciones) + "."
+
+    # ── tabla de votos ────────────────────────────────────────────────────────
+
+    def _tabla_votos(self, outputs: dict) -> str:
+        sig = outputs.get("SignalAgent", {})
+        votos = sig.get("votos", {})
+        if not votos:
+            return "_Sin datos de votos disponibles._"
+        lineas = ["| Estrategia | Señal | Confianza | Peso |",
+                  "|------------|-------|-----------|------|"]
+        for nombre, v in votos.items():
+            lineas.append(
+                f"| {nombre} | {v.get('signal','?')} "
+                f"| {float(v.get('confidence', 0)):.0%} "
+                f"| {float(v.get('weight', 0)):.2f} |"
+            )
+        return "\n".join(lineas)
+
+    # ── método principal ──────────────────────────────────────────────────────
+
+    def registrar_operacion(self, trade_id: int):
+        if not self._activo:
+            return
+        try:
+            self._registrar(trade_id)
+        except Exception as exc:
+            logger.error(f"ATLASProfesor.registrar_operacion error: {exc}", exc_info=True)
+
+    def _registrar(self, trade_id: int):
+        trade = self._leer_trade(trade_id)
+        if not trade:
+            logger.warning(f"ATLASProfesor: trade {trade_id} no encontrado.")
+            return
+
+        apertura = trade["fecha_apertura"] or ""
+        cierre   = trade["fecha_cierre"]   or ""
+        outputs  = self._leer_outputs_agentes(apertura)
+
+        # Métricas durante la operación
+        hi, lo      = self._leer_precios_durante(apertura, cierre)
+        precio_ent  = float(trade["precio_entrada"] or 0)
+        precio_sal  = float(trade["precio_salida"]  or 0)
+        stop        = float(trade["stop"]           or 0)
+        take        = float(trade["take"]           or 0)
+        pnl         = float(trade["pnl"]            or 0)
+        direccion   = trade["direccion"]
+        motivo      = trade["motivo_cierre"] or "?"
+
+        if direccion == "BUY":
+            mfe = round(hi - precio_ent, 2) if hi else 0.0
+            mae = round(precio_ent - lo,  2) if lo else 0.0
+        else:
+            mfe = round(precio_ent - lo,  2) if lo else 0.0
+            mae = round(hi - precio_ent,  2) if hi else 0.0
+
+        duracion        = self._calcular_duracion(apertura, cierre)
+        dist_stop       = round(abs(precio_ent - stop), 2)
+        dist_take       = round(abs(precio_ent - take), 2)
+        resultado       = "WIN" if pnl > 0 else "LOSS"
+
+        # Datos de agentes
+        tech  = outputs.get("TechnicalAgent", {})
+        pred  = outputs.get("PredictionAgent", {})
+        sig   = outputs.get("SignalAgent", {})
+        reg   = outputs.get("RegimeAgent", {})
+        sess  = outputs.get("SessionAgent", {})
+
+        score_tec   = float(tech.get("score", 0.0))
+        prob_subida = float(pred.get("probabilidad_subida", 0.5))
+        confianza   = float(sig.get("confianza", 0.0))
+        regimen     = reg.get("regimen", "?")
+        momento     = sess.get("momento", "?")
+        estrategia  = trade.get("estrategia_principal") or sig.get("estrategia_lider") or "?"
+        tabla_votos = self._tabla_votos(outputs)
+        leccion     = self._generar_leccion(trade, outputs)
+
+        # Formatear fechas
+        try:
+            fecha_str  = apertura[:10]
+            hora_ap    = apertura[11:16]
+            hora_ci    = cierre[11:16]
+        except Exception:
+            fecha_str = hora_ap = hora_ci = "?"
+
+        # ── Generar markdown ──────────────────────────────────────────────────
+        contenido = f"""# Operación #{trade["id"]:03d} — {direccion} — {fecha_str}
+
+## Resumen
+| Campo | Valor |
+|-------|-------|
+| Dirección | {direccion} |
+| Entrada | {precio_ent:,.2f} a las {hora_ap} |
+| Salida | {precio_sal:,.2f} a las {hora_ci} |
+| Duración | {duracion} horas |
+| PnL | ${pnl:+.2f} USD |
+| Resultado | **{resultado}** |
+| Motivo cierre | {motivo} |
+
+## Por qué entró ATLAS
+- Confianza: {confianza:.0%} (umbral: 45%)
+- Score técnico: {score_tec:+.3f}
+- Predicción LSTM: {prob_subida:.0%} probabilidad subida
+- Estrategia candidata: {estrategia}
+- Régimen: {regimen}
+- Sesión: {momento}
+
+## Votos de estrategias
+{tabla_votos}
+
+## Durante la operación
+- Precio máximo favorable: {mfe:+.2f} pts a favor
+- Precio máximo adverso: {mae:.2f} pts en contra
+- Stop Loss: {stop:,.2f} ({dist_stop:.2f} pts de distancia)
+- Take Profit: {take:,.2f} ({dist_take:.2f} pts de distancia)
+
+## Lección aprendida
+{leccion}
+
+## Tags
+#{direccion} #{resultado} #{regimen} #{motivo}
+
+## Conexiones
+[[Sesiones/{fecha_str}]]
+[[Patrones/{regimen}]]
+"""
+
+        # ── Guardar nota de operación ─────────────────────────────────────────
+        ops_dir = self._vault / "Operaciones"
+        ops_dir.mkdir(parents=True, exist_ok=True)
+        nombre = f"{fecha_str}-OP{trade['id']:03d}-{direccion}.md"
+        (ops_dir / nombre).write_text(contenido, encoding="utf-8")
+        logger.info(f"ATLASProfesor: nota guardada → Operaciones/{nombre}")
+
+        # ── Actualizar sesión del día ─────────────────────────────────────────
+        self._actualizar_sesion(fecha_str, trade, resultado, pnl)
+
+        # ── Actualizar wiki de estrategias ────────────────────────────────────
+        self._actualizar_wiki_estrategia(estrategia, resultado, pnl)
+
+    # ── sesión diaria ─────────────────────────────────────────────────────────
+
+    def _actualizar_sesion(self, fecha: str, trade: dict,
+                            resultado: str, pnl: float):
+        ses_dir = self._vault / "Sesiones"
+        ses_dir.mkdir(parents=True, exist_ok=True)
+        ruta = ses_dir / f"{fecha}.md"
+
+        fila = (f"| [[Operaciones/{fecha}-OP{trade['id']:03d}-{trade['direccion']}.md"
+                f"|OP{trade['id']:03d}]] "
+                f"| {trade['direccion']} | {float(trade['precio_entrada'] or 0):,.2f} "
+                f"| {float(trade['precio_salida'] or 0):,.2f} "
+                f"| **{resultado}** | ${pnl:+.2f} |")
+
+        if ruta.exists():
+            texto = ruta.read_text(encoding="utf-8")
+            texto += f"\n{fila}"
+            ruta.write_text(texto, encoding="utf-8")
+        else:
+            # Calcular rango NQ del día desde la DB
+            rango_str = self._rango_dia(fecha)
+            texto = f"""# Sesión {fecha}
+
+## Rango NQ del día
+{rango_str}
+
+## Operaciones del día
+| Ref | Dir | Entrada | Salida | Resultado | PnL |
+|-----|-----|---------|--------|-----------|-----|
+{fila}
+"""
+            ruta.write_text(texto, encoding="utf-8")
+
+    def _rango_dia(self, fecha: str) -> str:
+        try:
+            with self._db() as conn:
+                row = conn.execute(
+                    "SELECT MAX(high), MIN(low) FROM market_data "
+                    "WHERE interval='1m' AND timestamp LIKE ?",
+                    (fecha + "%",),
+                ).fetchone()
+            if row and row[0]:
+                return f"Máximo: {float(row[0]):,.2f} | Mínimo: {float(row[1]):,.2f}"
+        except Exception:
+            pass
+        return "_Sin datos de mercado para este día._"
+
+    # ── wiki estrategias ──────────────────────────────────────────────────────
+
+    def _actualizar_wiki_estrategia(self, estrategia: str,
+                                     resultado: str, pnl: float):
+        wiki_dir = self._vault / "Wiki"
+        wiki_dir.mkdir(parents=True, exist_ok=True)
+        ruta = wiki_dir / "estrategias.md"
+
+        if not ruta.exists():
+            ruta.write_text(
+                "# Estrategias activas — Rendimiento\n\n"
+                "| Estrategia | PF Backtesting | Estado | Wins | Losses | PnL total |\n"
+                "|------------|---------------|--------|------|--------|----------|\n",
+                encoding="utf-8",
+            )
+
+        texto = ruta.read_text(encoding="utf-8")
+        fecha = datetime.now().strftime("%Y-%m-%d %H:%M")
+        linea = f"| {estrategia} | — | — | {resultado} | ${pnl:+.2f} | {fecha} |"
+        texto += f"\n{linea}"
+        ruta.write_text(texto, encoding="utf-8")
+
+    # ── resumen semanal ───────────────────────────────────────────────────────
+
+    def generar_resumen_semanal(self):
+        if not self._activo:
+            return
+        try:
+            self._resumen_semanal()
+        except Exception as exc:
+            logger.error(f"ATLASProfesor.generar_resumen_semanal error: {exc}",
+                         exc_info=True)
+
+    def _resumen_semanal(self):
+        from datetime import timedelta
+        hoy   = datetime.now(timezone.utc)
+        lunes = (hoy - timedelta(days=hoy.weekday())).strftime("%Y-%m-%d")
+        hoy_s = hoy.strftime("%Y-%m-%d")
+
+        with self._db() as conn:
+            trades = conn.execute(
+                "SELECT id, direccion, precio_entrada, precio_salida, pnl, "
+                "motivo_cierre, estrategia_principal, fecha_apertura "
+                "FROM trades "
+                "WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
+                "AND fecha_apertura >= ? AND fecha_apertura <= ?",
+                (lunes, hoy_s + "T23:59:59"),
+            ).fetchall()
+
+        if not trades:
+            logger.info("ATLASProfesor: sin operaciones esta semana para resumir.")
+            return
+
+        total  = len(trades)
+        wins   = [t for t in trades if (t[4] or 0) > 0]
+        losses = [t for t in trades if (t[4] or 0) <= 0]
+        pnl_total = sum(float(t[4] or 0) for t in trades)
+
+        mejor = max(trades, key=lambda t: float(t[4] or 0))
+        peor  = min(trades, key=lambda t: float(t[4] or 0))
+
+        # Estrategia más rentable
+        from collections import defaultdict
+        pnl_x_est: dict = defaultdict(float)
+        for t in trades:
+            pnl_x_est[t[6] or "?"] += float(t[4] or 0)
+        est_rentable = max(pnl_x_est, key=lambda k: pnl_x_est[k])
+
+        # Patrón más frecuente en pérdidas
+        motivos: dict = defaultdict(int)
+        for t in losses:
+            motivos[t[5] or "?"] += 1
+        patron_perdidas = max(motivos, key=lambda k: motivos[k]) if motivos else "—"
+
+        lección = (
+            f"Esta semana predominó el patrón '{patron_perdidas}' en las pérdidas. "
+            f"La estrategia más rentable fue {est_rentable} "
+            f"(PnL: ${pnl_x_est[est_rentable]:+.2f})."
+        )
+
+        contenido = f"""# Resumen semana {lunes} → {hoy_s}
+
+## Estadísticas
+| Métrica | Valor |
+|---------|-------|
+| Total operaciones | {total} |
+| Ganadoras | {len(wins)} |
+| Perdedoras | {len(losses)} |
+| Win rate | {len(wins)/total:.0%} |
+| PnL total | ${pnl_total:+.2f} |
+
+## Mejor operación
+[[Operaciones/{mejor[7][:10]}-OP{mejor[0]:03d}-{mejor[1]}.md]] — PnL: ${float(mejor[4] or 0):+.2f}
+
+## Peor operación
+[[Operaciones/{peor[7][:10]}-OP{peor[0]:03d}-{peor[1]}.md]] — PnL: ${float(peor[4] or 0):+.2f}
+
+## Estrategia más rentable
+**{est_rentable}** — PnL: ${pnl_x_est[est_rentable]:+.2f}
+
+## Patrón más frecuente en pérdidas
+`{patron_perdidas}` — {motivos.get(patron_perdidas, 0)} veces
+
+## Lección principal de la semana
+{lección}
+"""
+
+        ses_dir = self._vault / "Sesiones"
+        ses_dir.mkdir(parents=True, exist_ok=True)
+        ruta = ses_dir / f"resumen-semana-{hoy_s}.md"
+        ruta.write_text(contenido, encoding="utf-8")
+        logger.info(f"ATLASProfesor: resumen semanal guardado → {ruta}")
