@@ -1,18 +1,17 @@
+datos:
+  intervalo_actualizacion_seg: 60
+  ticker: NQ=F
+  ventana_velas: 200
+modelo:
+  ventana_lstm: 60
+obsidian:
+  activo: true
+  vault_path: C:\\ATLAS-Knowledge
 proyecto:
   nombre: Trading Agents NQ
-
 sistema:
   confianza_minima: 0.45
   session_agent_activo: false
-
-datos:
-  ticker: "NQ=F"
-  intervalo_actualizacion_seg: 60
-  ventana_velas: 200
-
-modelo:
-  ventana_lstm: 60
-
 trading:
   capital_inicial: 10000
-  valor_tick_mnq: 0.50
+  valor_tick_mnq: 0.5
