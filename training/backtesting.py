@@ -10,7 +10,8 @@ from data.yfinance_loader import cargar_dataframe
 from data.features import calcular_features, WINDOW_LSTM, FEATURE_COLS
 
 RESULTS_PATH  = Path(__file__).parent.parent / "storage" / "backtest_results.json"
-MODEL_PATH    = Path(__file__).parent.parent / "models" / "lstm_nq.h5"
+MODEL_PATH    = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
+FUTURE_WIN    = 1  # debe coincidir con train_lstm.py
 
 TICK_SIZE     = 0.25
 TICK_VALUE    = 0.50
@@ -102,11 +103,12 @@ def run_backtest():
     print("\nSimulando operaciones...")
 
     trades_sim = []
-    en_posicion = False
+    rows_list = list(df_pred.iterrows())  # construir una sola vez (O(n) no O(n²))
+    last_trade_end_i = -1  # índice donde cerró el último trade
 
-    for i, (ts, row) in enumerate(df_pred.iterrows()):
-        if en_posicion:
-            continue  # solo 1 posición al mismo tiempo
+    for i, (ts, row) in enumerate(rows_list):
+        if i <= last_trade_end_i:
+            continue  # todavía dentro del trade anterior
 
         # Ventana para score técnico
         loc = df_clean.index.get_loc(ts)
@@ -146,7 +148,6 @@ def run_backtest():
         pnl_pts   = 0.0
         resultado = "sin_cierre"
         j = i + 1
-        rows_list = list(df_pred.iterrows())
 
         while j < len(rows_list) and j < i + 24:
             _, futura = rows_list[j]
@@ -177,6 +178,8 @@ def run_backtest():
 
         if resultado == "sin_cierre":
             continue
+
+        last_trade_end_i = j  # no abrir nuevo trade hasta después de este índice
 
         pnl_usd = round((pnl_pts / TICK_SIZE) * TICK_VALUE * N_CONTRATOS, 2)
         trades_sim.append({

@@ -14,8 +14,8 @@ from data.yfinance_loader import cargar_dataframe
 from data.features import calcular_features, WINDOW_LSTM, FEATURE_COLS
 from data.db import connect
 
-MODEL_PATH  = Path(__file__).parent.parent / "models" / "lstm_nq.h5"
-FUTURE_WIN  = 5       # períodos adelante para la etiqueta
+MODEL_PATH  = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
+FUTURE_WIN  = 1       # períodos adelante para la etiqueta (1h = próxima vela)
 THRESHOLD   = 0.001   # 0.1 % de retorno para clasificar como "sube"
 
 
@@ -43,6 +43,12 @@ def preparar_datos():
     y_raw = y_raw[valid]
 
     print(f"  Muestras válidas: {len(feats)}")
+    if len(feats) < WINDOW_LSTM + 50:
+        print(f"\nERROR: Datos insuficientes ({len(feats)} filas). "
+              f"Ejecuta primero:\n"
+              f"  python -c \"from data.yfinance_loader import "
+              f"descargar_historico_intradiario; descargar_historico_intradiario()\"")
+        sys.exit(1)
     counts = y_raw.value_counts().to_dict()
     total  = len(y_raw)
     print(f"  Clases  baja/plano: {counts.get(0,0)} ({counts.get(0,0)/total:.1%})  "

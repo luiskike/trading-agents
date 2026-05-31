@@ -12,9 +12,9 @@ from data.yfinance_loader import cargar_dataframe
 from data.features import calcular_features, WINDOW_LSTM
 from data.db import connect
 
-MODEL_PATH    = Path(__file__).parent.parent / "models" / "lstm_nq.h5"
+MODEL_PATH    = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
 ARCHIVE_DIR   = Path(__file__).parent.parent / "models" / "archive"
-FUTURE_WIN    = 5
+FUTURE_WIN    = 1
 THRESHOLD     = 0.001
 MIN_TRADES    = 20
 
@@ -158,7 +158,7 @@ def reentrenar_modelos():
     else:
         ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
         fecha_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-        ruta_arch = ARCHIVE_DIR / f"lstm_nq_{fecha_str}.h5"
+        ruta_arch = ARCHIVE_DIR / f"lstm_nq_{fecha_str}.keras"
         model.save(str(ruta_arch))
         _guardar_version(str(ruta_arch), acc_nueva, activo=0)
         print(f"⚠️  Modelo archivado (peor que el anterior: {acc_nueva - acc_anterior:+.4f})")
