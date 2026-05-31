@@ -23,17 +23,14 @@ def _leer_umbral() -> float:
 
 
 def _load_strategies():
-    from agents.strategies.orb_strategy            import ORBStrategy
-    from agents.strategies.vwap_strategy           import VWAPStrategy
-    from agents.strategies.ema_trend_strategy      import EMATrendStrategy
-    from agents.strategies.supply_demand_strategy  import SupplyDemandStrategy
-    from agents.strategies.first_pullback_strategy import FirstPullbackStrategy
+    # EMA (PF=0.92) y FirstPullback (PF=0.80) desactivados — profit factor < 1.0
+    from agents.strategies.orb_strategy           import ORBStrategy
+    from agents.strategies.vwap_strategy          import VWAPStrategy
+    from agents.strategies.supply_demand_strategy import SupplyDemandStrategy
     return [
         ORBStrategy(),
         VWAPStrategy(),
-        EMATrendStrategy(),
         SupplyDemandStrategy(),
-        FirstPullbackStrategy(),
     ]
 
 
