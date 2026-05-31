@@ -398,6 +398,11 @@ class BackgroundEngine:
                                   {"trade_id": trade_id, "pnl": pnl, "motivo": motivo})
                     notify_trade_closed(pnl, motivo, trade_id, estrategia or "")
                     self.update_models_incrementally(motivo, pnl)
+                    try:
+                        from core.atlas_profesor import ATLASProfesor
+                        ATLASProfesor().registrar_operacion(trade_id)
+                    except Exception as exc_obs:
+                        logger.warning(f"ATLASProfesor error: {exc_obs}")
 
         except Exception as exc:
             logger.error(f"check_open_trades error: {exc}", exc_info=True)

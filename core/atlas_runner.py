@@ -49,7 +49,8 @@ def _check_internet() -> bool:
     import socket
     try:
         socket.setdefaulttimeout(5)
-        socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect(("8.8.8.8", 53))
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.connect(("8.8.8.8", 53))
         return True
     except OSError:
         return False
@@ -133,11 +134,9 @@ def _add_weekly_report_job(engine):
     def _generar_reporte_semanal():
         try:
             from core.report_generator import ReportGenerator
-            from core.notifier import notify_signal
             gen = ReportGenerator()
             ruta = gen.generate_weekly_report()
             log.info(f"Reporte semanal generado: {ruta}")
-            # Notificación desktop
             try:
                 from plyer import notification
                 notification.notify(
@@ -149,6 +148,11 @@ def _add_weekly_report_job(engine):
                 pass
         except Exception as exc:
             log.error(f"Error generando reporte semanal: {exc}")
+        try:
+            from core.atlas_profesor import ATLASProfesor
+            ATLASProfesor().generar_resumen_semanal()
+        except Exception as exc:
+            log.error(f"ATLASProfesor resumen semanal error: {exc}")
 
     try:
         engine._scheduler.add_job(
