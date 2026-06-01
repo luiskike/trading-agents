@@ -27,6 +27,8 @@ DM = "\033[2m"    # dim
 B  = "\033[1m"    # negrita
 Z  = "\033[0m"    # reset
 
+_state: dict = {"op": None}  # cache de la operacion abierta actual
+
 # ── Operaciones abiertas ──────────────────────────────────────────────────────
 def _check_open_trades() -> list:
     db = ROOT / "storage" / "trading.db"
@@ -133,6 +135,17 @@ def _enable_ansi():
             pass
 
 
+def _pnl_flotante(precio: float, op: dict) -> str:
+    entrada = op.get("entrada")
+    if not entrada:
+        return ""
+    pnl = (entrada - precio) * 2 if op["dir"] == "SELL" else (precio - entrada) * 2
+    sign = "+" if pnl >= 0 else ""
+    stop_dist = f"{abs(precio - op['stop']):.0f}pts" if op.get("stop") else "N/A"
+    take_dist = f"{abs(precio - op['take']):.0f}pts" if op.get("take") else "N/A"
+    return f"📊 OP#{op['id']} {op['dir']} | PnL: {sign}${pnl:.2f} | Stop: {stop_dist} | Take: {take_dist}"
+
+
 def format_line(raw: str) -> str | None:
     """Convierte una linea raw de atlas_runner en un mensaje limpio con color."""
     line = raw.rstrip()
@@ -169,14 +182,21 @@ def format_line(raw: str) -> str | None:
             precio, senal, conf, umbral, entrando = (
                 c.group(1), c.group(2), c.group(3), c.group(4), c.group(5)
             )
+            op_suffix = ""
+            op = _state["op"]
+            if op:
+                try:
+                    op_suffix = "  " + _pnl_flotante(float(precio.replace(",", "")), op)
+                except Exception:
+                    pass
             if senal in ("BUY", "SELL") and entrando:
                 return (
                     f"{C}{B}  [{t}] ★ Analizando... NQ: {precio} | "
-                    f"Confianza: {conf} / {umbral} umbral | {senal} → {entrando}{Z}"
+                    f"Confianza: {conf} / {umbral} umbral | {senal} → {entrando}{op_suffix}{Z}"
                 )
             return (
                 f"{G}  [{t}] ✓ Analizando... NQ: {precio} | "
-                f"Confianza: {conf} / {umbral} umbral | {senal}{Z}"
+                f"Confianza: {conf} / {umbral} umbral | {senal}{op_suffix}{Z}"
             )
 
         # Trade abierto: "Op #N abierta | BUY 74% | ..."
@@ -264,12 +284,15 @@ def main():
     _ops_inicio = _check_open_trades()
     if _ops_inicio:
         _show_open_trades(_ops_inicio)
+    _state["op"] = _ops_inicio[0] if _ops_inicio else None
 
     attempt = 0
     while True:
         attempt += 1
         if attempt > 1:
             print(f"\n{Y}  Intento #{attempt}{Z}\n", flush=True)
+            _ops_restart = _check_open_trades()
+            _state["op"] = _ops_restart[0] if _ops_restart else None
 
         proc = None
         try:
@@ -293,6 +316,7 @@ def main():
                 if _hora != _last_hour_check:
                     _last_hour_check = _hora
                     _ops_hora = _check_open_trades()
+                    _state["op"] = _ops_hora[0] if _ops_hora else None
                     if _ops_hora:
                         _show_open_trades(_ops_hora)
 
@@ -311,6 +335,12 @@ def main():
                 formatted = format_line(raw)
                 if formatted:
                     print(formatted, flush=True)
+                # Actualizar cache al abrir/cerrar operacion
+                if "Op #" in raw and "abierta" in raw:
+                    ops = _check_open_trades()
+                    _state["op"] = ops[0] if ops else None
+                elif "Op #" in raw and "cerrada" in raw:
+                    _state["op"] = None
 
             proc.wait()
 
