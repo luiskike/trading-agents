@@ -186,7 +186,7 @@ def format_line(raw: str) -> str | None:
             op = _state["op"]
             if op:
                 try:
-                    op_suffix = "  " + _pnl_flotante(float(precio.replace(",", "")), op)
+                    op_suffix = f"{Z}{C}  " + _pnl_flotante(float(precio.replace(",", "")), op)
                 except Exception:
                     pass
             if senal in ("BUY", "SELL") and entrando:
