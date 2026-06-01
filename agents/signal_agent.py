@@ -282,6 +282,17 @@ class SignalAgent(AgentBase):
             else:
                 candidato = "HOLD"
 
+        # ── Filtro de dirección: score técnico contradice la señal ────────────
+        razon_filtro_dir = None
+        if candidato == "SELL" and score_tecnico > 0.3:
+            candidato = "HOLD"
+            razon_filtro_dir = "Score técnico alcista contradice SELL"
+        elif candidato == "BUY" and score_tecnico < -0.3:
+            candidato = "HOLD"
+            razon_filtro_dir = "Score técnico bajista contradice BUY"
+        if razon_filtro_dir:
+            logger.info(f"Filtro dirección: {razon_filtro_dir} (score={score_tecnico:+.3f})")
+
         # ── 5 factores de confianza ───────────────────────────────────────────
 
         # F1 — TechnicalAgent (40%): peso aumentado mientras LSTM se reentrena

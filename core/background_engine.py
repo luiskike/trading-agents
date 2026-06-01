@@ -64,6 +64,7 @@ class BackgroundEngine:
         self._scheduler = BlockingScheduler(timezone="UTC")
         self._agentes = self._cargar_agentes()
         self._ultima_vela_ts: str | None = None
+        self._contra_ciclos: dict = {}  # trade_id → ciclos consecutivos con señal contraria
         logger.info("BackgroundEngine iniciado.")
 
     # ── Carga de agentes ──────────────────────────────────────────────────────
@@ -345,13 +346,36 @@ class BackgroundEngine:
                 (snap_id, trade_id)
             )
 
+    # ── Señal actual del SignalAgent ──────────────────────────────────────────
+
+    def _leer_ultima_senal(self) -> tuple[str, float]:
+        try:
+            with connect() as conn:
+                row = conn.execute(
+                    "SELECT output_json FROM agent_outputs "
+                    "WHERE agent_name='SignalAgent' ORDER BY timestamp DESC LIMIT 1"
+                ).fetchone()
+            if row:
+                out = json.loads(row[0])
+                return out.get("senal", "HOLD"), float(out.get("confianza", 0.0))
+        except Exception:
+            pass
+        return "HOLD", 0.0
+
     # ── Verificar trades abiertos ─────────────────────────────────────────────
 
     def check_open_trades(self):
         try:
             abiertos = obtener_trades_autonomos_abiertos()
             if not abiertos:
+                self._contra_ciclos.clear()
                 return
+
+            # Limpiar IDs que ya no están abiertos y leer señal actual
+            abiertos_ids = {row[0] for row in abiertos}
+            self._contra_ciclos = {k: v for k, v in self._contra_ciclos.items()
+                                   if k in abiertos_ids}
+            senal_actual, conf_actual = self._leer_ultima_senal()
 
             df_raw = yf.download(TICKER, period="1d", interval="1m", progress=False)
             if df_raw.empty:
@@ -380,6 +404,38 @@ class BackgroundEngine:
                     condicion = (f"precio {precio_actual:,.2f} <= take {take:,.2f} "
                                  f"o >= stop {stop:,.2f}")
 
+                razon_cierre = f"Precio {precio_actual:,.2f} alcanzó {motivo}"
+
+                # Cierre por señal contraria (solo si stop/take no se activó)
+                if not cerrar:
+                    es_contraria = (
+                        (direccion == "SELL" and senal_actual == "BUY"  and conf_actual > 0.5) or
+                        (direccion == "BUY"  and senal_actual == "SELL" and conf_actual > 0.5)
+                    )
+                    if es_contraria:
+                        self._contra_ciclos[trade_id] = self._contra_ciclos.get(trade_id, 0) + 1
+                        n = self._contra_ciclos[trade_id]
+                        logger.info(
+                            f"[{ts_check}] Trade #{trade_id} {direccion}: "
+                            f"señal contraria {senal_actual} {conf_actual:.0%} "
+                            f"({n}/3 ciclos consecutivos)"
+                        )
+                        if n >= 3:
+                            cerrar = True
+                            motivo = "Auto-SenalContraria"
+                            razon_cierre = (
+                                f"Señal contraria {senal_actual} {conf_actual:.0%} "
+                                f"por {n} ciclos consecutivos"
+                            )
+                            self._contra_ciclos.pop(trade_id, None)
+                    else:
+                        if trade_id in self._contra_ciclos:
+                            logger.info(
+                                f"[{ts_check}] Trade #{trade_id}: "
+                                f"contador señal contraria reseteado"
+                            )
+                        self._contra_ciclos.pop(trade_id, None)
+
                 logger.info(
                     f"[{ts_check}] Trade #{trade_id} {direccion} | "
                     f"Entrada: {precio_entrada:,.2f} | Stop: {stop:,.2f} | "
@@ -389,8 +445,7 @@ class BackgroundEngine:
                 )
 
                 if cerrar:
-                    razon = f"Precio {precio_actual:,.2f} alcanzó {motivo}"
-                    cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon)
+                    cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon_cierre)
                     msg = (f"Op #{trade_id} cerrada | {motivo} | "
                            f"PnL: {pnl:+.2f} | {estrategia}")
                     logger.info(msg)
