@@ -3,6 +3,7 @@ import sys
 import os
 import re
 import time
+import sqlite3
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +26,52 @@ W  = "\033[97m"   # blanco brillante
 DM = "\033[2m"    # dim
 B  = "\033[1m"    # negrita
 Z  = "\033[0m"    # reset
+
+# ── Operaciones abiertas ──────────────────────────────────────────────────────
+def _check_open_trades() -> list:
+    db = ROOT / "storage" / "trading.db"
+    if not db.exists():
+        return []
+    try:
+        conn = sqlite3.connect(str(db), timeout=5)
+        rows = conn.execute(
+            "SELECT id, direccion, precio_entrada, stop, take, fecha_apertura "
+            "FROM trades WHERE fecha_cierre IS NULL ORDER BY id"
+        ).fetchall()
+        conn.close()
+        return [{"id": r[0], "dir": r[1], "entrada": r[2],
+                 "stop": r[3], "take": r[4], "apertura": r[5]} for r in rows]
+    except Exception:
+        return []
+
+
+def _elapsed(apertura: str) -> str:
+    try:
+        dt = datetime.fromisoformat(apertura)
+        mins = int((datetime.utcnow() - dt).total_seconds() // 60)
+        h, m = divmod(abs(mins), 60)
+        return f"{h}h {m:02d}min" if h else f"{m}min"
+    except Exception:
+        return "?"
+
+
+def _show_open_trades(trades: list):
+    for t in trades:
+        entrada = f"{t['entrada']:,.2f}" if t['entrada'] else "?"
+        stop_s  = f"{int(t['stop']):,}" if t['stop'] else "N/A"
+        take_s  = f"{int(t['take']):,}" if t['take'] else "N/A"
+        elapsed = _elapsed(t['apertura']) if t['apertura'] else "?"
+        dir_s   = t['dir'] or "?"
+        ln2 = f"#{t['id']} | {dir_s} | Entrada: {entrada}"
+        ln3 = f"Stop: {stop_s} | Take: {take_s}"
+        ln4 = f"Abierta hace: {elapsed}"
+        print(f"{Y}{B}╔══════════════════════════════════════╗")
+        print(f"║  ⚠ OPERACION ABIERTA DETECTADA      ║")
+        print(f"║  {ln2:<36}║")
+        print(f"║  {ln3:<36}║")
+        print(f"║  {ln4:<36}║")
+        print(f"╚══════════════════════════════════════╝{Z}", flush=True)
+
 
 HEADER = f"""
 {G}{B}╔═══════════════════════════════════════╗
@@ -210,6 +257,11 @@ def main():
     os.system("cls" if sys.platform == "win32" else "clear")
     print(HEADER, flush=True)
 
+    # Aviso de operaciones abiertas al arrancar
+    _ops_inicio = _check_open_trades()
+    if _ops_inicio:
+        _show_open_trades(_ops_inicio)
+
     attempt = 0
     while True:
         attempt += 1
@@ -230,8 +282,17 @@ def main():
                 env=env,
             )
 
+            _last_hour_check = -1
             in_traceback = False
             for raw in proc.stdout:
+                # Aviso horario de operacion abierta (1x por hora)
+                _hora = datetime.now().hour
+                if _hora != _last_hour_check:
+                    _last_hour_check = _hora
+                    _ops_hora = _check_open_trades()
+                    if _ops_hora:
+                        _show_open_trades(_ops_hora)
+
                 # Suprimir lineas de Traceback
                 if "Traceback (most recent call last)" in raw:
                     in_traceback = True
