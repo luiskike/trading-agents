@@ -1,3 +1,9 @@
+# LECCIONES OPERACIONALES — Semana 1
+# 1. No entrar SELL con score_tecnico > 0.3 (implementado)
+# 2. Cerrar si señal contraria 3 ciclos (implementado)
+# 3. Trailing stop desde ganancia 100pts (implementado)
+# 4. Revisar ATR despues de 20 operaciones (pendiente)
+
 import sys
 import json
 import logging
