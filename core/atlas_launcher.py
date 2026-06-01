@@ -5,7 +5,7 @@ import re
 import time
 import sqlite3
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Forzar UTF-8 en stdout antes de cualquier print (fix para Windows cp1252)
@@ -47,9 +47,12 @@ def _check_open_trades() -> list:
 
 def _elapsed(apertura: str) -> str:
     try:
-        dt = datetime.fromisoformat(apertura)
-        mins = int((datetime.utcnow() - dt).total_seconds() // 60)
-        h, m = divmod(abs(mins), 60)
+        fecha = datetime.fromisoformat(apertura)
+        if fecha.tzinfo is None:
+            fecha = fecha.replace(tzinfo=timezone.utc)
+        delta = datetime.now(timezone.utc) - fecha
+        h = int(delta.total_seconds() // 3600)
+        m = int((delta.total_seconds() % 3600) // 60)
         return f"{h}h {m:02d}min" if h else f"{m}min"
     except Exception:
         return "?"
@@ -282,7 +285,7 @@ def main():
                 env=env,
             )
 
-            _last_hour_check = -1
+            _last_hour_check = datetime.now().hour
             in_traceback = False
             for raw in proc.stdout:
                 # Aviso horario de operacion abierta (1x por hora)
