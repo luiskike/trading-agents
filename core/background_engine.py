@@ -406,6 +406,41 @@ class BackgroundEngine:
 
                 razon_cierre = f"Precio {precio_actual:,.2f} alcanzó {motivo}"
 
+                # Trailing stop (activa cuando ganancia >= 100 pts)
+                if not cerrar:
+                    if direccion == "BUY":
+                        ganancia_pts = precio_actual - precio_entrada
+                        if ganancia_pts >= 100:
+                            nuevo_stop = round(precio_entrada + ganancia_pts * 0.5, 2)
+                            if nuevo_stop > stop:
+                                with connect() as conn:
+                                    conn.execute(
+                                        "UPDATE trades SET stop=? WHERE id=?",
+                                        (nuevo_stop, trade_id)
+                                    )
+                                stop = nuevo_stop
+                                logger.info(
+                                    f"[{ts_check}] Trade #{trade_id} BUY: "
+                                    f"trailing stop movido a {nuevo_stop:,.2f} "
+                                    f"(ganancia {ganancia_pts:.0f} pts)"
+                                )
+                    else:  # SELL
+                        ganancia_pts = precio_entrada - precio_actual
+                        if ganancia_pts >= 100:
+                            nuevo_stop = round(precio_entrada - ganancia_pts * 0.5, 2)
+                            if nuevo_stop < stop:
+                                with connect() as conn:
+                                    conn.execute(
+                                        "UPDATE trades SET stop=? WHERE id=?",
+                                        (nuevo_stop, trade_id)
+                                    )
+                                stop = nuevo_stop
+                                logger.info(
+                                    f"[{ts_check}] Trade #{trade_id} SELL: "
+                                    f"trailing stop movido a {nuevo_stop:,.2f} "
+                                    f"(ganancia {ganancia_pts:.0f} pts)"
+                                )
+
                 # Cierre por señal contraria (solo si stop/take no se activó)
                 if not cerrar:
                     es_contraria = (
