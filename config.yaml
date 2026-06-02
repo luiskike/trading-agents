@@ -11,7 +11,7 @@ proyecto:
   nombre: Trading Agents NQ
 sistema:
   confianza_minima: 0.45
-  max_drawdown_dia: 0.10
+  max_drawdown_dia: 0.10  # TEMPORAL fase recoleccion datos — CAMBIAR A 0.03 antes cuenta real
   session_agent_activo: false
 trading:
   capital_inicial: 10000
