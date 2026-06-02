@@ -22,6 +22,7 @@ class RiskAgent(AgentBase):
         self.capital = float(cfg["trading"]["capital_inicial"])
         self.valor_por_tick = float(cfg["trading"]["valor_tick_mnq"])
         self.max_drawdown_pct = float(cfg.get("sistema", {}).get("max_drawdown_dia", 0.03))
+        self.modo_aprendizaje = bool(cfg.get("sistema", {}).get("modo_aprendizaje", False))
 
     def _drawdown_hoy(self) -> float:
         today = datetime.utcnow().strftime("%Y-%m-%d")
@@ -67,19 +68,27 @@ class RiskAgent(AgentBase):
         take_profit_sell = round(precio_actual - take_puntos, 2)
 
         drawdown = self._drawdown_hoy()
-        limite_drawdown = self.capital * self.max_drawdown_pct
-        operar = drawdown > -limite_drawdown
 
-        if operar:
+        if self.modo_aprendizaje:
+            operar     = True
             explicacion = (
-                f"Riesgo OK. Tamaño: {tamano} contrato(s). "
+                f"[Aprendizaje] Riesgo OK sin restricciones. "
+                f"Tamaño: {tamano} contrato(s). "
                 f"Stop: {stop_puntos:.1f} pts | Target: {take_puntos:.1f} pts | ATR: {atr:.1f}."
             )
         else:
-            explicacion = (
-                f"Operación BLOQUEADA. Drawdown del día: ${drawdown:.2f} "
-                f"supera límite de ${-limite_drawdown:.2f}."
-            )
+            limite_drawdown = self.capital * self.max_drawdown_pct
+            operar = drawdown > -limite_drawdown
+            if operar:
+                explicacion = (
+                    f"Riesgo OK. Tamaño: {tamano} contrato(s). "
+                    f"Stop: {stop_puntos:.1f} pts | Target: {take_puntos:.1f} pts | ATR: {atr:.1f}."
+                )
+            else:
+                explicacion = (
+                    f"Operación BLOQUEADA. Drawdown del día: ${drawdown:.2f} "
+                    f"supera límite de ${-limite_drawdown:.2f}."
+                )
 
         output = {
             "tamano_posicion":  tamano,

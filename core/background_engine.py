@@ -55,6 +55,13 @@ def _leer_max_drawdown() -> float:
     except Exception:
         return 300.0
 
+def _es_modo_aprendizaje() -> bool:
+    try:
+        cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+        return bool(cfg.get("sistema", {}).get("modo_aprendizaje", False))
+    except Exception:
+        return False
+
 MAX_DRAWDOWN_DIA = _leer_max_drawdown()
 TICKER = "NQ=F"
 INTERVAL_DATOS = "1h"
@@ -293,24 +300,31 @@ class BackgroundEngine:
             )
             return
 
-        # Verificar límites del día
-        ops_hoy = contar_trades_autonomos_hoy()
-        if ops_hoy >= MAX_OPS_DIA:
-            logger.info(
-                f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
-                f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
-                f"Razón: límite diario alcanzado ({ops_hoy}/{MAX_OPS_DIA} ops)"
+        # Verificar límites del día (saltados en modo aprendizaje)
+        if _es_modo_aprendizaje():
+            logger.debug("[Aprendizaje] Sin restricciones de ops/drawdown activas")
+        else:
+            ops_hoy = contar_trades_autonomos_hoy()
+            max_ops = int(
+                yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+                    .get("sistema", {}).get("max_ops_dia", MAX_OPS_DIA)
             )
-            return
+            if ops_hoy >= max_ops:
+                logger.info(
+                    f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
+                    f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
+                    f"Razón: límite diario alcanzado ({ops_hoy}/{max_ops} ops)"
+                )
+                return
 
-        dd = drawdown_autonomo_hoy()
-        if dd <= -MAX_DRAWDOWN_DIA:
-            logger.info(
-                f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
-                f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
-                f"Razón: drawdown máximo alcanzado (${dd:.2f} / límite ${MAX_DRAWDOWN_DIA:.0f})"
-            )
-            return
+            dd = drawdown_autonomo_hoy()
+            if dd <= -MAX_DRAWDOWN_DIA:
+                logger.info(
+                    f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
+                    f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
+                    f"Razón: drawdown máximo alcanzado (${dd:.2f} / límite ${MAX_DRAWDOWN_DIA:.0f})"
+                )
+                return
 
         # Calcular stop y take desde el precio real de entrada + ATR por dirección
         if "atr" not in risk_out:
