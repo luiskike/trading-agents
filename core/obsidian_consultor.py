@@ -1,11 +1,14 @@
 """Consulta el vault de Obsidian para enriquecer las decisiones de los agentes."""
 import re
+import time
 import logging
 import yaml
 from pathlib import Path
 
 logger = logging.getLogger("ATLAS")
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
+
+_CACHE_TTL = 300  # segundos — alineado con el TTL del prompt cache de Claude
 
 
 def _vault_path() -> Path | None:
@@ -19,9 +22,23 @@ def _vault_path() -> Path | None:
 
 
 class ObsidianConsultor:
+    # Cache a nivel de clase: todas las instancias comparten las mismas entradas.
+    # Necesario porque signal_agent y background_engine crean una instancia nueva
+    # en cada ciclo de 60s — un cache de instancia sería inútil.
+    _cache: dict[str, dict] = {}  # key → {"result": ..., "ts": float}
 
     def __init__(self):
         self._vault = _vault_path()
+
+    def _cached(self, key: str, fn):
+        """Devuelve resultado cacheado si existe y no expiró; si no, ejecuta fn()."""
+        entry = ObsidianConsultor._cache.get(key)
+        if entry and (time.monotonic() - entry["ts"]) < _CACHE_TTL:
+            return entry["result"]
+        result = fn()
+        ObsidianConsultor._cache[key] = {"result": result, "ts": time.monotonic()}
+        logger.debug("ObsidianConsultor: cache miss → %s", key)
+        return result
 
     @property
     def disponible(self) -> bool:
@@ -32,6 +49,11 @@ class ObsidianConsultor:
     def patron_similar(self, direccion: str, regimen: str,
                        hora: int | None = None) -> dict:
         """Win rate histórico de ops con misma dirección y régimen."""
+        return self._cached(
+            f"patron:{direccion}:{regimen}",
+            lambda: self._patron_similar_impl(direccion, regimen))
+
+    def _patron_similar_impl(self, direccion: str, regimen: str) -> dict:
         resultado = {"total_ops": 0, "wins": 0, "losses": 0,
                      "win_rate": 0.0, "leccion": ""}
         if not self.disponible:
@@ -90,6 +112,11 @@ class ObsidianConsultor:
 
     def contexto_regimen(self, regimen: str) -> dict:
         """Estrategias que funcionan y fallan para el régimen actual."""
+        return self._cached(
+            f"regimen:{regimen}",
+            lambda: self._contexto_regimen_impl(regimen))
+
+    def _contexto_regimen_impl(self, regimen: str) -> dict:
         out = {"funcionan": [], "fallan": [], "descripcion": ""}
         if not self.disponible:
             return out
@@ -139,6 +166,9 @@ class ObsidianConsultor:
 
     def alerta_activa(self) -> list[str]:
         """Lista de alertas desde Lecciones/alertas-importantes.md."""
+        return self._cached("alertas", self._alerta_activa_impl)
+
+    def _alerta_activa_impl(self) -> list[str]:
         alertas = []
         if not self.disponible:
             return alertas
@@ -165,6 +195,11 @@ class ObsidianConsultor:
 
     def leccion_estrategia(self, estrategia: str) -> dict:
         """Profit factor y condiciones de operación de una estrategia."""
+        return self._cached(
+            f"estrategia:{estrategia}",
+            lambda: self._leccion_estrategia_impl(estrategia))
+
+    def _leccion_estrategia_impl(self, estrategia: str) -> dict:
         out = {"profit_factor": None, "cuando_funciona": "",
                "cuando_falla": ""}
         if not self.disponible:
