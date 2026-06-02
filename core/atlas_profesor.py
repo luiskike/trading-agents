@@ -289,6 +289,9 @@ class ATLASProfesor:
 ## Lección aprendida
 {leccion}
 
+## Momentos críticos
+{self._momentos_criticos(apertura, cierre, precio_ent, direccion)}
+
 ## Experimento Trailing Stop
 {self._seccion_trailing(trade["id"], pnl, direccion, precio_ent)}
 
@@ -385,6 +388,90 @@ class ATLASProfesor:
         linea = f"| {estrategia} | — | — | {resultado} | ${pnl:+.2f} | {fecha} |"
         texto += f"\n{linea}"
         ruta.write_text(texto, encoding="utf-8")
+
+    # ── momentos críticos ─────────────────────────────────────────────────────
+
+    def _momentos_criticos(self, fecha_apertura: str, fecha_cierre: str,
+                            precio_entrada: float, direccion: str) -> str:
+        """Top 5 movimientos de 1 minuto durante la operación."""
+        try:
+            ap = self._ts_utc_a_et(fecha_apertura)
+            ci = self._ts_utc_a_et(fecha_cierre)
+            with self._db() as conn:
+                rows = conn.execute(
+                    "SELECT timestamp, open, close FROM market_data "
+                    "WHERE interval='1m' AND timestamp >= ? AND timestamp <= ? "
+                    "ORDER BY timestamp ASC",
+                    (ap, ci)
+                ).fetchall()
+        except Exception as exc:
+            logger.debug("_momentos_criticos query error: %s", exc)
+            return "_Sin datos de market_data para este período._"
+
+        if not rows:
+            return "_Sin velas 1m disponibles para este período._"
+
+        # Calcular movimiento por vela: close - open (con signo)
+        candles = []
+        for ts_str, open_p, close_p in rows:
+            try:
+                mov = float(close_p) - float(open_p)
+                candles.append((ts_str, float(open_p), float(close_p), mov))
+            except Exception:
+                pass
+
+        if not candles:
+            return "_Sin datos válidos de velas._"
+
+        # Top 5 por magnitud absoluta
+        top5 = sorted(candles, key=lambda x: abs(x[3]), reverse=True)[:5]
+        # Ordenar cronológicamente para leer mejor
+        top5.sort(key=lambda x: x[0])
+
+        def _contexto(ts_str: str, mov: float) -> str:
+            # Hora ET desde el timestamp (formato "YYYY-MM-DD HH:MM:SS-04:00")
+            try:
+                hora_et = int(ts_str[11:13])
+                min_et  = int(ts_str[14:16])
+                hora_f  = hora_et + min_et / 60
+            except Exception:
+                hora_f = 12.0
+
+            # Momento de sesión
+            if 9.5 <= hora_f < 10.0:
+                sesion = "Apertura NY"
+            elif 10.0 <= hora_f < 12.0:
+                sesion = "Media mañana"
+            elif 12.0 <= hora_f < 13.5:
+                sesion = "Almuerzo NY"
+            elif 13.5 <= hora_f < 15.0:
+                sesion = "Tarde NY"
+            elif 15.0 <= hora_f < 16.0:
+                sesion = "Cierre NY"
+            else:
+                sesion = "Fuera horario"
+
+            # Impacto respecto a la dirección de la operación
+            if direccion == "BUY":
+                impacto = "favorable" if mov > 0 else "adverso"
+            else:
+                impacto = "favorable" if mov < 0 else "adverso"
+
+            tipo = "Spike" if mov > 0 else "Drop"
+            return f"{tipo} {sesion} — {impacto}"
+
+        lineas = [
+            "| Hora ET | Precio | Movimiento | Contexto |",
+            "|---------|--------|------------|---------|",
+        ]
+        for ts_str, open_p, close_p, mov in top5:
+            hora_et = ts_str[11:16] if len(ts_str) >= 16 else "?"
+            signo   = "+" if mov >= 0 else ""
+            lineas.append(
+                f"| {hora_et} | {close_p:,.2f} | {signo}{mov:.0f} pts | {_contexto(ts_str, mov)} |"
+            )
+
+        return "\n".join(lineas)
 
     # ── sección trailing stop experimental ───────────────────────────────────
 
