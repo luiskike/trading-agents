@@ -3,7 +3,7 @@ import json
 import logging
 import yaml
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 logger = logging.getLogger("ATLAS")
 
@@ -79,14 +79,33 @@ class ATLASProfesor:
                         resultado[nombre] = {}
         return resultado
 
+    @staticmethod
+    def _ts_utc_a_et(ts: str) -> str:
+        """Convierte timestamp UTC de trades al formato de market_data (ET -04:00).
+
+        market_data almacena '2026-06-02 10:06:00-04:00' (hora Eastern).
+        trades almacena    '2026-06-02T13:19:20.701841+00:00' (UTC).
+        SQLite compara lexicográficamente, por eso hay que normalizar.
+        """
+        try:
+            dt = datetime.fromisoformat(ts.replace("T", " "))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            et = timezone(timedelta(hours=-4))
+            return dt.astimezone(et).strftime("%Y-%m-%d %H:%M:%S-04:00")
+        except Exception:
+            return ts
+
     def _leer_precios_durante(self, fecha_apertura: str,
                                fecha_cierre: str) -> tuple[float, float]:
-        """Retorna (max_precio, min_precio) de velas 1m entre apertura y cierre."""
+        """Retorna (max_high, min_low) de velas 1m entre apertura y cierre."""
+        ap = self._ts_utc_a_et(fecha_apertura)
+        ci = self._ts_utc_a_et(fecha_cierre)
         with self._db() as conn:
             row = conn.execute(
                 "SELECT MAX(high), MIN(low) FROM market_data "
                 "WHERE interval='1m' AND timestamp >= ? AND timestamp <= ?",
-                (fecha_apertura, fecha_cierre),
+                (ap, ci),
             ).fetchone()
         hi = float(row[0]) if row and row[0] else 0.0
         lo = float(row[1]) if row and row[1] else 0.0
@@ -386,12 +405,14 @@ class ATLASProfesor:
                         "SELECT fecha_apertura, fecha_cierre FROM trades WHERE id=?",
                         (trade_id,)).fetchone()
                     if row and row[0] and row[1]:
+                        ap_et = self._ts_utc_a_et(row[0])
+                        ci_et = self._ts_utc_a_et(row[1])
                         col = "high" if direccion == "BUY" else "low"
                         extreme = conn.execute(
                             f"SELECT {'MAX' if direccion == 'BUY' else 'MIN'}({col}) "
                             "FROM market_data WHERE interval='1m' "
                             "AND timestamp >= ? AND timestamp <= ?",
-                            (row[0], row[1])).fetchone()
+                            (ap_et, ci_et)).fetchone()
                         if extreme and extreme[0]:
                             max_ganancia = abs(float(extreme[0]) - precio_entrada)
             except Exception:
