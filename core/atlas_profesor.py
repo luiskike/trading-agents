@@ -25,6 +25,14 @@ class ATLASProfesor:
         ruta = obs.get("vault_path", r"C:\ATLAS-Knowledge")
         self._vault = Path(ruta)
 
+    @property
+    def activo(self) -> bool:
+        return self._activo
+
+    @property
+    def vault_path(self) -> Path:
+        return self._vault
+
     # ── helpers internos ──────────────────────────────────────────────────────
 
     def _db(self):
@@ -283,6 +291,10 @@ class ATLASProfesor:
         # ── Actualizar wiki de estrategias ────────────────────────────────────
         self._actualizar_wiki_estrategia(estrategia, resultado, pnl)
 
+        # ── Actualizar tabla de patrones en historial-operaciones.md ─────────
+        self._actualizar_historial_patrones(
+            trade, regimen, resultado, pnl, fecha_str, hora_ap)
+
     # ── sesión diaria ─────────────────────────────────────────────────────────
 
     def _actualizar_sesion(self, fecha: str, trade: dict,
@@ -351,6 +363,50 @@ class ATLASProfesor:
         linea = f"| {estrategia} | — | — | {resultado} | ${pnl:+.2f} | {fecha} |"
         texto += f"\n{linea}"
         ruta.write_text(texto, encoding="utf-8")
+
+    # ── tabla de patrones ────────────────────────────────────────────────────
+
+    def _actualizar_historial_patrones(self, trade: dict, regimen: str,
+                                        resultado: str, pnl: float,
+                                        fecha_str: str, hora_ap: str):
+        """Agrega fila a Wiki/historial-operaciones.md tabla de patrones."""
+        historial = self._vault / "Wiki" / "historial-operaciones.md"
+        if not historial.exists():
+            return
+        try:
+            direccion  = trade.get("direccion", "?")
+            estrategia = trade.get("estrategia_principal", "?")
+            hora_utc   = hora_ap[:5] if hora_ap else "?"
+            icono      = "WIN" if pnl > 0 else "LOSS"
+            leccion    = f"{icono} {estrategia} en {regimen}"
+
+            nueva_fila = (
+                f"| {fecha_str} | {direccion} | {regimen} | {hora_utc} UTC "
+                f"| {icono} ${pnl:+.2f} | {leccion} |"
+            )
+
+            MARKER = "## Patrones por dirección y régimen"
+            texto  = historial.read_text(encoding="utf-8")
+
+            if MARKER in texto:
+                lines = texto.split("\n")
+                last  = next((i for i in range(len(lines) - 1, -1, -1)
+                               if lines[i].startswith("|")), None)
+                if last is not None:
+                    lines.insert(last + 1, nueva_fila)
+                    historial.write_text("\n".join(lines), encoding="utf-8")
+            else:
+                tabla = (
+                    f"\n\n{MARKER}\n\n"
+                    "| Fecha | Dir | Régimen | Hora | Resultado | Lección |\n"
+                    "|-------|-----|---------|------|-----------|--------|\n"
+                    f"{nueva_fila}\n"
+                )
+                historial.write_text(texto + tabla, encoding="utf-8")
+
+            logger.info("ATLASProfesor: patron registrado en historial-operaciones.md")
+        except Exception as exc:
+            logger.error("ATLASProfesor._actualizar_historial_patrones: %s", exc)
 
     # ── resumen semanal ───────────────────────────────────────────────────────
 

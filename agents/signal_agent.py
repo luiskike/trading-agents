@@ -8,6 +8,7 @@ import sys
 import json
 import logging
 import yaml
+from datetime import datetime
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -352,6 +353,32 @@ class SignalAgent(AgentBase):
 
         # ── Señal final (umbral desde config.yaml:sistema:confianza_minima) ────
         umbral_minimo = _leer_umbral()
+
+        # Ajuste Obsidian: histórico del patrón dirección/régimen
+        if candidato in ("BUY", "SELL"):
+            try:
+                from core.obsidian_consultor import ObsidianConsultor
+                patron = ObsidianConsultor().patron_similar(
+                    candidato, regimen, datetime.now().hour)
+                if patron["total_ops"] >= 3:
+                    if patron["win_rate"] < 0.30:
+                        umbral_minimo = min(0.95, umbral_minimo * 1.2)
+                        logger.info(
+                            "Obsidian: patron %s/%s win_rate %.0f%% en %d ops "
+                            "→ umbral +20%% (%.2f)",
+                            candidato, regimen,
+                            patron["win_rate"] * 100, patron["total_ops"],
+                            umbral_minimo)
+                    elif patron["win_rate"] > 0.60:
+                        umbral_minimo = max(0.10, umbral_minimo * 0.9)
+                        logger.info(
+                            "Obsidian: patron favorable %s/%s %.0f%% "
+                            "→ umbral -10%% (%.2f)",
+                            candidato, regimen,
+                            patron["win_rate"] * 100, umbral_minimo)
+            except Exception as exc:
+                logger.debug("ObsidianConsultor signal_agent: %s", exc)
+
         if confianza > umbral_minimo and candidato == "BUY":
             senal_final = "BUY"
         elif confianza > umbral_minimo and candidato == "SELL":

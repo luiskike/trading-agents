@@ -384,6 +384,19 @@ class BackgroundEngine:
             pass
         return "HOLD", 0.0
 
+    def _leer_regimen_actual(self) -> str | None:
+        try:
+            with connect() as conn:
+                row = conn.execute(
+                    "SELECT output_json FROM agent_outputs "
+                    "WHERE agent_name='RegimeAgent' ORDER BY timestamp DESC LIMIT 1"
+                ).fetchone()
+            if row:
+                return json.loads(row[0]).get("regimen")
+        except Exception:
+            pass
+        return None
+
     # ── Verificar trades abiertos ─────────────────────────────────────────────
 
     def check_open_trades(self):
@@ -462,6 +475,30 @@ class BackgroundEngine:
                                     f"trailing stop movido a {nuevo_stop:,.2f} "
                                     f"(ganancia {ganancia_pts:.0f} pts)"
                                 )
+
+                # Cierre inteligente por contexto Obsidian (ganancia > 30 pts)
+                if not cerrar and ganancia_pts > 30:
+                    try:
+                        from core.obsidian_consultor import ObsidianConsultor
+                        regimen_db = self._leer_regimen_actual()
+                        if regimen_db:
+                            ctx = ObsidianConsultor().contexto_regimen(regimen_db)
+                            est_up = (estrategia or "").upper()
+                            if any(est_up in f or f in est_up
+                                   for f in [s.upper() for s in ctx["fallan"]]):
+                                cerrar = True
+                                motivo = "Auto-ObsidianContexto"
+                                razon_cierre = (
+                                    f"Obsidian: régimen {regimen_db} "
+                                    f"históricamente adverso para {estrategia}")
+                                logger.info(
+                                    "[%s] Trade #%s %s: Obsidian recomienda cerrar"
+                                    " — régimen %s adverso para %s "
+                                    "(ganancia %.0f pts)",
+                                    ts_check, trade_id, direccion,
+                                    regimen_db, estrategia, ganancia_pts)
+                    except Exception as exc:
+                        logger.debug("ObsidianConsultor check_open_trades: %s", exc)
 
                 # Cierre por señal contraria (solo si stop/take no se activó)
                 if not cerrar:

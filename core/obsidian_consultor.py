@@ -1,0 +1,205 @@
+"""Consulta el vault de Obsidian para enriquecer las decisiones de los agentes."""
+import re
+import logging
+import yaml
+from pathlib import Path
+
+logger = logging.getLogger("ATLAS")
+_CFG_PATH = Path(__file__).parent.parent / "config.yaml"
+
+
+def _vault_path() -> Path | None:
+    try:
+        cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+        if cfg.get("obsidian", {}).get("activo"):
+            return Path(cfg["obsidian"]["vault_path"])
+    except Exception:
+        pass
+    return None
+
+
+class ObsidianConsultor:
+
+    def __init__(self):
+        self._vault = _vault_path()
+
+    @property
+    def disponible(self) -> bool:
+        return self._vault is not None and self._vault.exists()
+
+    # ── patron_similar ────────────────────────────────────────────────────────
+
+    def patron_similar(self, direccion: str, regimen: str,
+                       hora: int | None = None) -> dict:
+        """Win rate histórico de ops con misma dirección y régimen."""
+        resultado = {"total_ops": 0, "wins": 0, "losses": 0,
+                     "win_rate": 0.0, "leccion": ""}
+        if not self.disponible:
+            return resultado
+
+        ops_dir = self._vault / "Operaciones"
+        if not ops_dir.exists():
+            return resultado
+
+        ultima_leccion = ""
+        for md in sorted(ops_dir.glob("*.md")):
+            try:
+                texto = md.read_text(encoding="utf-8")
+
+                # Filtrar por dirección
+                dir_match = re.search(
+                    r'\|\s*Direcci[oó]n\s*\|\s*(\w+)\s*\|', texto)
+                if not dir_match:
+                    tags = re.search(r'## Tags\s*\n(.*)', texto)
+                    if not tags or f"#{direccion}" not in tags.group(1):
+                        continue
+                elif dir_match.group(1).upper() != direccion.upper():
+                    continue
+
+                # Filtrar por régimen
+                if regimen not in texto:
+                    continue
+
+                resultado["total_ops"] += 1
+
+                # Resultado WIN/LOSS
+                res_match = re.search(
+                    r'\|\s*Resultado\s*\|\s*\*\*(WIN|LOSS)\*\*\s*\|', texto)
+                if res_match:
+                    if res_match.group(1) == "WIN":
+                        resultado["wins"] += 1
+                    else:
+                        resultado["losses"] += 1
+
+                # Última lección
+                lec = re.search(
+                    r"## Lecci[oó]n aprendida\s*\n(.*?)(?=\n##|\Z)",
+                    texto, re.DOTALL)
+                if lec:
+                    ultima_leccion = lec.group(1).strip()[:200]
+
+            except Exception:
+                pass
+
+        if resultado["total_ops"] > 0:
+            resultado["win_rate"] = resultado["wins"] / resultado["total_ops"]
+        resultado["leccion"] = ultima_leccion
+        return resultado
+
+    # ── contexto_regimen ──────────────────────────────────────────────────────
+
+    def contexto_regimen(self, regimen: str) -> dict:
+        """Estrategias que funcionan y fallan para el régimen actual."""
+        out = {"funcionan": [], "fallan": [], "descripcion": ""}
+        if not self.disponible:
+            return out
+
+        ruta = self._vault / "Wiki" / "regimenes-de-mercado.md"
+        if not ruta.exists():
+            return out
+
+        try:
+            texto = ruta.read_text(encoding="utf-8")
+            sec = re.search(
+                rf"## {re.escape(regimen)}\s*\n(.*?)(?=\n## |\Z)",
+                texto, re.DOTALL)
+            if not sec:
+                return out
+            section = sec.group(1)
+
+            def _parse_list(header: str) -> list[str]:
+                m = re.search(
+                    rf"### {re.escape(header)}\s*\n(.*?)(?=\n###|\n##|\Z)",
+                    section, re.DOTALL)
+                if not m:
+                    return []
+                names = []
+                for line in m.group(1).split("\n"):
+                    name = line.strip().lstrip("- ").strip()
+                    name = re.sub(r"\*\*|←.*|—.*|\(.*", "", name).strip().upper()
+                    if name and not name.startswith("#"):
+                        names.append(name)
+                return names
+
+            out["funcionan"]   = _parse_list("Estrategias que funcionan")
+            out["fallan"]      = _parse_list("Estrategias que fallan")
+
+            que = re.search(
+                r"### Qu[eé] hacer.*?\n(.*?)(?=\n###|\n##|\Z)",
+                section, re.DOTALL)
+            if que:
+                out["descripcion"] = que.group(1).strip()[:300]
+
+        except Exception as exc:
+            logger.debug("ObsidianConsultor.contexto_regimen: %s", exc)
+
+        return out
+
+    # ── alerta_activa ─────────────────────────────────────────────────────────
+
+    def alerta_activa(self) -> list[str]:
+        """Lista de alertas desde Lecciones/alertas-importantes.md."""
+        alertas = []
+        if not self.disponible:
+            return alertas
+
+        ruta = self._vault / "Lecciones" / "alertas-importantes.md"
+        if not ruta.exists():
+            return alertas
+
+        try:
+            texto = ruta.read_text(encoding="utf-8")
+            for m in re.finditer(
+                    r"## (ALERTA \d+ \w+)\s*\n(.*?)(?=\n## |\Z)",
+                    texto, re.DOTALL):
+                titulo = m.group(1).strip()
+                estado = re.search(r"Estado actual: (.+)", m.group(2))
+                alertas.append(
+                    f"{titulo}: {estado.group(1).strip()}" if estado else titulo)
+        except Exception as exc:
+            logger.debug("ObsidianConsultor.alerta_activa: %s", exc)
+
+        return alertas
+
+    # ── leccion_estrategia ────────────────────────────────────────────────────
+
+    def leccion_estrategia(self, estrategia: str) -> dict:
+        """Profit factor y condiciones de operación de una estrategia."""
+        out = {"profit_factor": None, "cuando_funciona": "",
+               "cuando_falla": ""}
+        if not self.disponible:
+            return out
+
+        ruta = self._vault / "Wiki" / "estrategias-atlas.md"
+        if not ruta.exists():
+            return out
+
+        try:
+            texto = ruta.read_text(encoding="utf-8")
+            sec = re.search(
+                rf"## {re.escape(estrategia)}.*?\n(.*?)(?=\n## |\Z)",
+                texto, re.DOTALL | re.IGNORECASE)
+            if not sec:
+                return out
+            section = sec.group(1)
+
+            pf = re.search(r"Profit Factor.*?\*\*([\d.]+)\*\*", section)
+            if pf:
+                out["profit_factor"] = float(pf.group(1))
+
+            fun = re.search(
+                r"### Cu[aá]ndo funciona mejor\s*\n(.*?)(?=\n###|\Z)",
+                section, re.DOTALL)
+            if fun:
+                out["cuando_funciona"] = fun.group(1).strip()[:200]
+
+            fal = re.search(
+                r"### Cu[aá]ndo falla\s*\n(.*?)(?=\n###|\Z)",
+                section, re.DOTALL)
+            if fal:
+                out["cuando_falla"] = fal.group(1).strip()[:200]
+
+        except Exception as exc:
+            logger.debug("ObsidianConsultor.leccion_estrategia: %s", exc)
+
+        return out
