@@ -5,7 +5,7 @@ import logging
 import threading
 import yaml
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -33,6 +33,18 @@ logger = logging.getLogger("ATLAS")
 
 MAX_OPS_DIA = 3
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
+
+
+def _next_sunday_13utc() -> datetime:
+    """Próximo domingo a las 13:00 UTC. Si hoy es domingo y aún estamos
+    dentro de la ventana de gracia (< 14:00 UTC), devuelve hoy mismo
+    para que el job se dispare en el arranque."""
+    now = datetime.now(timezone.utc)
+    days_until_sun = (6 - now.weekday()) % 7
+    if days_until_sun == 0 and now.hour >= 14:
+        days_until_sun = 7
+    target = now + timedelta(days=days_until_sun)
+    return target.replace(hour=13, minute=0, second=0, microsecond=0)
 
 def _leer_max_drawdown() -> float:
     try:
@@ -591,8 +603,44 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=120,
         )
+        next_sun = _next_sunday_13utc()
+        self._scheduler.add_job(
+            self._generar_reporte_semanal,
+            trigger="cron",
+            day_of_week="sun",
+            hour=13,
+            minute=0,
+            id="reporte_semanal",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+            next_run_time=next_sun,
+        )
         logger.info("Scheduler iniciado. Ciclo cada 60s | Velas 1h cada hora.")
+        logger.info("Job reporte semanal: domingos 13:00 UTC | proximo: %s", next_sun.strftime("%Y-%m-%d %H:%M UTC"))
         self._scheduler.start()
+
+    def _generar_reporte_semanal(self):
+        try:
+            from core.report_generator import ReportGenerator
+            ruta = ReportGenerator().generate_weekly_report()
+            logger.info("Reporte semanal generado: %s", ruta)
+            try:
+                from plyer import notification
+                notification.notify(
+                    title="ATLAS — Reporte semanal",
+                    message=f"Reporte guardado en {ruta}",
+                    timeout=10,
+                )
+            except Exception:
+                pass
+        except Exception as exc:
+            logger.error("Error generando reporte semanal: %s", exc)
+        try:
+            from core.atlas_profesor import ATLASProfesor
+            ATLASProfesor().generar_resumen_semanal()
+        except Exception as exc:
+            logger.error("ATLASProfesor resumen semanal error: %s", exc)
 
     def stop(self):
         if self._scheduler.running:
