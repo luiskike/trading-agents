@@ -101,6 +101,16 @@ def _intervalo_config() -> int:
         return 60
 
 
+def _leer_modo_aprendizaje() -> bool:
+    try:
+        import yaml
+        with open(Path(__file__).parent / "config.yaml") as f:
+            cfg = yaml.safe_load(f)
+        return bool(cfg.get("sistema", {}).get("modo_aprendizaje", False))
+    except Exception:
+        return False
+
+
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.title("🎯 ATLAS")
@@ -146,7 +156,7 @@ with st.sidebar:
 
     learning_mode = st.toggle(
         "🎓 Modo Aprendizaje",
-        value=False,
+        value=_leer_modo_aprendizaje(),
         help="Las operaciones se simulan y no afectan las métricas reales.",
     )
     if learning_mode:

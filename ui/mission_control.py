@@ -85,27 +85,29 @@ def _motor_activo() -> tuple[bool, str]:
 
 
 def _stats_autonomos_hoy() -> dict:
+    # Filtra por fecha_cierre (no apertura) para contar trades cerrados hoy.
     hoy = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     with connect() as conn:
         rows = conn.execute(
-            "SELECT pnl, motivo_cierre FROM trades "
-            "WHERE autonoma=1 AND fecha_apertura LIKE ? AND fecha_cierre IS NOT NULL",
+            "SELECT pnl FROM trades "
+            "WHERE autonoma=1 AND fecha_cierre LIKE ? AND fecha_cierre IS NOT NULL "
+            "AND pnl IS NOT NULL ORDER BY fecha_cierre ASC",
             (hoy + "%",)
         ).fetchall()
     if not rows:
         return {"total": 0, "wins": 0, "losses": 0, "pnl": 0.0, "racha": 0, "racha_tipo": ""}
-    pnls    = [float(r[0] or 0) for r in rows]
-    motivos = [r[1] or "" for r in rows]
-    wins    = sum(1 for m in motivos if m == "WIN")
-    losses  = sum(1 for m in motivos if m == "LOSS")
-    # racha actual
+    pnls   = [float(r[0]) for r in rows]
+    # Usar pnl > 0 / < 0 en vez de motivo_cierre para soportar todos los motivos
+    wins   = sum(1 for p in pnls if p > 0)
+    losses = sum(1 for p in pnls if p < 0)
+    # Racha actual por signo de pnl
     racha = 0
     racha_tipo = ""
-    for m in reversed(motivos):
+    for p in reversed(pnls):
         if racha == 0:
-            racha_tipo = "W" if m == "WIN" else "L"
+            racha_tipo = "W" if p > 0 else "L"
             racha = 1
-        elif (racha_tipo == "W" and m == "WIN") or (racha_tipo == "L" and m == "LOSS"):
+        elif (racha_tipo == "W" and p > 0) or (racha_tipo == "L" and p <= 0):
             racha += 1
         else:
             break
