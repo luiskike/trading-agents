@@ -86,7 +86,9 @@ class BackgroundEngine:
         self._scheduler = BlockingScheduler(timezone="UTC")
         self._agentes = self._cargar_agentes()
         self._ultima_vela_ts: str | None = None
-        self._contra_ciclos: dict = {}  # trade_id → ciclos consecutivos con señal contraria
+        self._contra_ciclos: dict = {}   # trade_id → ciclos consecutivos con señal contraria
+        self._trailing_nivel: dict = {}  # trade_id → nivel pts usado al abrir
+        self._trailing_max: dict = {}    # trade_id → max ganancia en pts alcanzada
         logger.info("BackgroundEngine iniciado.")
 
     # ── Carga de agentes ──────────────────────────────────────────────────────
@@ -344,6 +346,17 @@ class BackgroundEngine:
             )
             trade_id = cur.lastrowid
 
+        # Registrar nivel de trailing experimental para esta op
+        try:
+            from core.trailing_experimentador import TrailingExperimentador
+            nivel_exp = TrailingExperimentador().get_nivel_actual()
+            self._trailing_nivel[trade_id] = nivel_exp
+            self._trailing_max[trade_id]   = 0.0
+            logger.info("Trailing experimental: usando %d pts (op #%d)",
+                        nivel_exp, trade_id)
+        except Exception as exc:
+            logger.debug("TrailingExperimentador al abrir: %s", exc)
+
         msg = (f"Op #{trade_id} abierta | {senal} {confianza:.0%} | "
                f"{estrategia} | Precio: {precio:,.2f}")
         logger.info(msg)
@@ -441,11 +454,16 @@ class BackgroundEngine:
 
                 razon_cierre = f"Precio {precio_actual:,.2f} alcanzó {motivo}"
 
-                # Trailing stop (activa cuando ganancia >= 100 pts)
+                # Trailing stop — umbral desde experimentador
+                umbral_trailing = self._trailing_nivel.get(trade_id, 100)
                 if not cerrar:
                     if direccion == "BUY":
                         ganancia_pts = precio_actual - precio_entrada
-                        if ganancia_pts >= 100:
+                        # Actualizar max ganancia para el experimentador
+                        if ganancia_pts > 0:
+                            self._trailing_max[trade_id] = max(
+                                self._trailing_max.get(trade_id, 0.0), ganancia_pts)
+                        if ganancia_pts >= umbral_trailing:
                             nuevo_stop = round(precio_entrada + ganancia_pts * 0.5, 2)
                             if nuevo_stop > stop:
                                 with connect() as conn:
@@ -461,7 +479,10 @@ class BackgroundEngine:
                                 )
                     else:  # SELL
                         ganancia_pts = precio_entrada - precio_actual
-                        if ganancia_pts >= 100:
+                        if ganancia_pts > 0:
+                            self._trailing_max[trade_id] = max(
+                                self._trailing_max.get(trade_id, 0.0), ganancia_pts)
+                        if ganancia_pts >= umbral_trailing:
                             nuevo_stop = round(precio_entrada - ganancia_pts * 0.5, 2)
                             if nuevo_stop < stop:
                                 with connect() as conn:
@@ -547,6 +568,25 @@ class BackgroundEngine:
                                   {"trade_id": trade_id, "pnl": pnl, "motivo": motivo})
                     notify_trade_closed(pnl, motivo, trade_id, estrategia or "")
                     self.update_models_incrementally(motivo, pnl)
+
+                    # Registrar resultado en el experimentador
+                    try:
+                        from core.trailing_experimentador import TrailingExperimentador
+                        exp = TrailingExperimentador()
+                        nivel_usado  = self._trailing_nivel.pop(trade_id, 100)
+                        max_ganancia = self._trailing_max.pop(trade_id, 0.0)
+                        exp.registrar_resultado(trade_id, nivel_usado, pnl, max_ganancia)
+                        exp.siguiente_nivel()
+                        if exp.experimento_completo():
+                            conclusion = exp.generar_conclusion()
+                            if conclusion:
+                                exp.guardar_en_obsidian(conclusion)
+                                logger.info(
+                                    "Experimento completo. Mejor nivel: %d pts — %s",
+                                    conclusion["ganador"], conclusion["justificacion"])
+                    except Exception as exc_exp:
+                        logger.debug("TrailingExperimentador al cerrar: %s", exc_exp)
+
                     try:
                         from core.atlas_profesor import ATLASProfesor
                         ATLASProfesor().registrar_operacion(trade_id)

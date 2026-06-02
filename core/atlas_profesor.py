@@ -270,6 +270,9 @@ class ATLASProfesor:
 ## Lección aprendida
 {leccion}
 
+## Experimento Trailing Stop
+{self._seccion_trailing(trade["id"], pnl, direccion, precio_ent)}
+
 ## Tags
 #{direccion} #{resultado} #{regimen} #{motivo}
 
@@ -363,6 +366,57 @@ class ATLASProfesor:
         linea = f"| {estrategia} | — | — | {resultado} | ${pnl:+.2f} | {fecha} |"
         texto += f"\n{linea}"
         ruta.write_text(texto, encoding="utf-8")
+
+    # ── sección trailing stop experimental ───────────────────────────────────
+
+    def _seccion_trailing(self, trade_id: int, pnl: float,
+                           direccion: str, precio_entrada: float) -> str:
+        try:
+            from core.trailing_experimentador import TrailingExperimentador
+            cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+            ts  = cfg.get("trailing_stop", {})
+            nivel = int(ts.get("nivel_actual", 100))
+            res   = ts.get("resultados", {}).get(f"nivel_{nivel}", {})
+
+            # Buscar max ganancia desde market_data durante la op
+            max_ganancia = 0.0
+            try:
+                with self._db() as conn:
+                    row = conn.execute(
+                        "SELECT fecha_apertura, fecha_cierre FROM trades WHERE id=?",
+                        (trade_id,)).fetchone()
+                    if row and row[0] and row[1]:
+                        col = "high" if direccion == "BUY" else "low"
+                        extreme = conn.execute(
+                            f"SELECT {'MAX' if direccion == 'BUY' else 'MIN'}({col}) "
+                            "FROM market_data WHERE interval='1m' "
+                            "AND timestamp >= ? AND timestamp <= ?",
+                            (row[0], row[1])).fetchone()
+                        if extreme and extreme[0]:
+                            max_ganancia = abs(float(extreme[0]) - precio_entrada)
+            except Exception:
+                pass
+
+            pnl_pts = pnl / 2.0
+            pct_cap = round(pnl_pts / max_ganancia * 100, 1) if max_ganancia > 0 else 0.0
+            ops_niv = res.get("ops", 0)
+            ops_req = int(ts.get("ops_por_nivel", 3))
+
+            conclusion_parcial = (
+                f"Nivel {nivel} pts: {ops_niv}/{ops_req} ops completadas, "
+                f"PnL promedio ${res.get('pnl_promedio', 0):+.2f}"
+                if ops_niv > 0 else f"Primera op con nivel {nivel} pts"
+            )
+
+            return (
+                f"- Nivel usado: {nivel} pts\n"
+                f"- Ganancia máxima alcanzada: +${max_ganancia:.2f} ({max_ganancia:.0f} pts)\n"
+                f"- Ganancia capturada: {pct_cap}%\n"
+                f"- Conclusión parcial: {conclusion_parcial}"
+            )
+        except Exception as exc:
+            logger.debug("_seccion_trailing error: %s", exc)
+            return "- Datos no disponibles"
 
     # ── tabla de patrones ────────────────────────────────────────────────────
 
