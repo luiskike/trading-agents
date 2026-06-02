@@ -32,8 +32,18 @@ from core.notifier import (
 logger = logging.getLogger("ATLAS")
 
 MAX_OPS_DIA = 3
-MAX_DRAWDOWN_DIA = 300.0  # USD
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
+
+def _leer_max_drawdown() -> float:
+    try:
+        cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+        capital = float(cfg.get("trading", {}).get("capital_inicial", 10000))
+        pct = float(cfg.get("sistema", {}).get("max_drawdown_dia", 0.03))
+        return capital * pct
+    except Exception:
+        return 300.0
+
+MAX_DRAWDOWN_DIA = _leer_max_drawdown()
 TICKER = "NQ=F"
 INTERVAL_DATOS = "1h"
 N_VELAS = 400
