@@ -1,6 +1,8 @@
 """Generador de reportes de estado del proyecto ATLAS."""
 import sys
 import json
+import logging
+import yaml
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
@@ -8,7 +10,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from data.db import connect
 
+logger = logging.getLogger("ATLAS")
+
 REPORTS_DIR = Path(__file__).parent.parent / "storage" / "reports"
+_CFG_PATH   = Path(__file__).parent.parent / "config.yaml"
 PROJECT_START = datetime(2025, 1, 1, tzinfo=timezone.utc)  # ajustar si se sabe fecha real
 
 SEP  = "=" * 55
@@ -668,9 +673,84 @@ class ReportGenerator:
         return ruta
 
     def generar_reporte_semanal(self) -> str:
-        """Alias español — genera el reporte y devuelve el contenido como string."""
+        """Genera el reporte, lo copia a Obsidian y devuelve el contenido."""
         ruta = self.generate_weekly_report()
-        return ruta.read_text(encoding="utf-8")
+        contenido = ruta.read_text(encoding="utf-8")
+        self._exportar_a_obsidian(contenido)
+        return contenido
+
+    def _exportar_a_obsidian(self, contenido: str) -> None:
+        """Copia el reporte a Sesiones/ y actualiza Wiki/historial-operaciones.md."""
+        try:
+            cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not cfg.get("obsidian", {}).get("activo", False):
+            return
+
+        vault = Path(cfg["obsidian"]["vault_path"])
+        ahora    = _now()
+        fecha_str = ahora.strftime("%Y-%m-%d")
+        semana_n  = _semana_desde_inicio()
+
+        t7    = _trades_periodo(7,    autonomas=True)
+        t_all = _trades_periodo(None, autonomas=True)
+        m7    = _metricas(t7)
+        m_all = _metricas(t_all)
+        model = _model_info()
+        acc   = f"{model['accuracy'] * 100:.1f}" if model.get("accuracy") else "N/A"
+        pf7   = f"{m7['pf']:.2f}" if m7["pf"] != float("inf") else "inf"
+
+        # ── 1. Sesiones/reporte-semana-{fecha}.md ────────────────────────────
+        sesiones_dir = vault / "Sesiones"
+        sesiones_dir.mkdir(exist_ok=True)
+
+        frontmatter = (
+            f"---\n"
+            f"tipo: reporte-semanal\n"
+            f"fecha: {fecha_str}\n"
+            f"semana: {semana_n}\n"
+            f"operaciones: {m7['total']}\n"
+            f"win_rate: {m7['win_rate']:.1f}\n"
+            f"pnl_total: {m7['pnl']:.2f}\n"
+            f"lstm_accuracy: {acc}\n"
+            f"---\n\n"
+        )
+        ruta_obs = sesiones_dir / f"reporte-semana-{fecha_str}.md"
+        ruta_obs.write_text(frontmatter + contenido, encoding="utf-8")
+        logger.info("[ReportGenerator] Obsidian Sesiones: %s", ruta_obs.name)
+
+        # ── 2. Wiki/historial-operaciones.md — fila semanal ──────────────────
+        historial = vault / "Wiki" / "historial-operaciones.md"
+        if not historial.exists():
+            return
+
+        nueva_fila = (
+            f"| {fecha_str} | Semana #{semana_n} | {m7['total']} | "
+            f"{m7['win_rate']:.1f}% | {pf7} | ${m7['pnl']:+.2f} | "
+            f"{m_all['total']} ops / ${m_all['pnl']:+.2f} |"
+        )
+        texto = historial.read_text(encoding="utf-8")
+        MARKER = "## Resumen semanal"
+
+        if MARKER in texto:
+            lines = texto.split("\n")
+            last_row = next(
+                (i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith("|")),
+                None
+            )
+            if last_row is not None:
+                lines.insert(last_row + 1, nueva_fila)
+                historial.write_text("\n".join(lines), encoding="utf-8")
+        else:
+            tabla = (
+                "\n\n## Resumen semanal\n\n"
+                "| Fecha | Semana | Ops 7d | WR 7d | PF 7d | PnL 7d | Acumulado |\n"
+                "|-------|--------|--------|-------|-------|--------|-----------|\n"
+                f"{nueva_fila}\n"
+            )
+            historial.write_text(texto + tabla, encoding="utf-8")
+        logger.info("[ReportGenerator] Obsidian historial-operaciones.md actualizado.")
 
     # ── Reporte mensual ───────────────────────────────────────────────────────
 
