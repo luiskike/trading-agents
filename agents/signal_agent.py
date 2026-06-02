@@ -166,6 +166,7 @@ class SignalAgent(AgentBase):
         if not macro_out.get("operar", True):
             output = {
                 "senal": "HOLD", "confianza": 0.0,
+                "f1": None, "f2": None, "f3": None,
                 "razon_tecnica": None, "razon_predictiva": None,
                 "riesgo_aprobado": False,
                 "explicacion": f"HOLD: MacroAgent bloqueó. {macro_out.get('razon', '')}",
@@ -185,6 +186,7 @@ class SignalAgent(AgentBase):
             adv = session_out.get("advertencia") or f"No operar en {momento}"
             output = {
                 "senal": "HOLD", "confianza": 0.0,
+                "f1": None, "f2": None, "f3": None,
                 "razon_tecnica": None, "razon_predictiva": None,
                 "riesgo_aprobado": False,
                 "explicacion": f"HOLD: SessionAgent bloqueó ({momento}). {adv}",
@@ -211,6 +213,7 @@ class SignalAgent(AgentBase):
                                          ("RiskAgent", risk_out)] if not o]
             output = {
                 "senal": "HOLD", "confianza": 0.0,
+                "f1": None, "f2": None, "f3": None,
                 "razon_tecnica": None, "razon_predictiva": None,
                 "riesgo_aprobado": False,
                 "explicacion": f"HOLD: Faltan outputs de: {', '.join(faltantes)}.",
@@ -234,6 +237,7 @@ class SignalAgent(AgentBase):
         if not operar:
             output = {
                 "senal": "HOLD", "confianza": 0.0,
+                "f1": None, "f2": None, "f3": None,
                 "razon_tecnica": score_tecnico, "razon_predictiva": prob_subida,
                 "riesgo_aprobado": False,
                 "explicacion": (f"HOLD: RiskAgent bloqueó. "
@@ -381,6 +385,9 @@ class SignalAgent(AgentBase):
         output = {
             "senal":              senal_final,
             "confianza":          round(confianza, 4),
+            "f1":                 round(f1, 4),
+            "f2":                 round(f2, 4),
+            "f3":                 round(f3, 4),
             "razon_tecnica":      score_tecnico,
             "razon_predictiva":   prob_subida,
             "riesgo_aprobado":    operar,

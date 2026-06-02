@@ -10,7 +10,9 @@ import tensorflow as tf
 from agents.base import AgentBase
 from data.features import calcular_features, WINDOW_LSTM
 
-MODEL_PATH = Path(__file__).parent.parent / "models" / "lstm_nq.h5"
+_MODEL_KERAS = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
+_MODEL_H5    = Path(__file__).parent.parent / "models" / "lstm_nq.h5"
+MODEL_PATH   = _MODEL_KERAS if _MODEL_KERAS.exists() else _MODEL_H5
 
 
 class PredictionAgent(AgentBase):
@@ -20,12 +22,14 @@ class PredictionAgent(AgentBase):
         self._cargar_modelo()
 
     def _cargar_modelo(self):
-        if not MODEL_PATH.exists():
-            print(f"[PredictionAgent] Modelo no encontrado en {MODEL_PATH}. "
-                  "Ejecuta training/train_lstm.py primero.")
+        # Prioriza .keras (nativo Keras 3); cae a .h5 legacy si no existe
+        ruta = _MODEL_KERAS if _MODEL_KERAS.exists() else _MODEL_H5
+        if not ruta.exists():
+            logger.warning("[PredictionAgent] Modelo no encontrado en %s. "
+                           "Ejecuta training/train_lstm.py primero.", ruta)
             return
-        self.model = tf.keras.models.load_model(str(MODEL_PATH))
-        print(f"[PredictionAgent] Modelo cargado desde {MODEL_PATH}")
+        self.model = tf.keras.models.load_model(str(ruta))
+        logger.info("[PredictionAgent] Modelo cargado desde %s", ruta)
 
     def recargar_modelo(self):
         """Hot-reload del modelo en memoria tras un reentrenamiento."""
@@ -81,6 +85,7 @@ class PredictionAgent(AgentBase):
             "probabilidad_subida": round(prob, 4),
             "direccion_esperada": direccion,
             "confianza": round(confianza, 4),
+            "modelo_activo": True,
             "explicacion": (
                 f"LSTM predice direccion {direccion}. "
                 f"Prob subida: {prob:.2%}. Confianza: {confianza:.2%}."
