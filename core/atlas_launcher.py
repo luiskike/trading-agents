@@ -143,7 +143,26 @@ def _pnl_flotante(precio: float, op: dict) -> str:
     sign = "+" if pnl >= 0 else ""
     stop_dist = f"{abs(precio - op['stop']):.0f}pts" if op.get("stop") else "N/A"
     take_dist = f"{abs(precio - op['take']):.0f}pts" if op.get("take") else "N/A"
-    return f"📊 OP#{op['id']} {op['dir']} | PnL: {sign}${pnl:.2f} | Stop: {stop_dist} | Take: {take_dist}"
+
+    # Trailing stop info (umbral 100 pts, igual que background_engine.py)
+    ganancia_pts = (precio - entrada) if op["dir"] == "BUY" else (entrada - precio)
+    stop_val = op.get("stop")
+    trailing_movido = (
+        stop_val is not None and (
+            (op["dir"] == "BUY"  and stop_val > entrada) or
+            (op["dir"] == "SELL" and stop_val < entrada)
+        )
+    )
+    if trailing_movido:
+        trailing_s = f"Trailing: {stop_val:,.0f}"
+    elif ganancia_pts >= 100:
+        trailing_s = "Trailing ACTIVO"
+    else:
+        faltan = max(0.0, 100.0 - ganancia_pts)
+        trailing_s = f"Trailing en: {faltan:.0f}pts"
+
+    return (f"📊 OP#{op['id']} {op['dir']} | PnL: {sign}${pnl:.2f} | "
+            f"Stop: {stop_dist} | Take: {take_dist} | {trailing_s}")
 
 
 def format_line(raw: str) -> str | None:
