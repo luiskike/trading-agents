@@ -1,10 +1,12 @@
 import sys
 import json
+import argparse
 from pathlib import Path
 from datetime import datetime
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
+import pandas as pd
 import tensorflow as tf
 from tensorflow.keras.models import Sequential
 from tensorflow.keras.layers import LSTM, Dense, Dropout
@@ -19,12 +21,49 @@ FUTURE_WIN  = 1       # períodos adelante para la etiqueta (1h = próxima vela)
 THRESHOLD   = 0.0     # dirección pura: 1=sube cualquier cantidad, 0=baja/plano
 
 
+# ── Fuente de datos ───────────────────────────────────────────────────────────
+
+def _cargar_desde_csv(csv_path: str) -> pd.DataFrame:
+    """Carga CSV de Databento (1m) y resamplea a 1h para mantener
+    la misma arquitectura LSTM (FUTURE_WIN=1 = predicción siguiente hora)."""
+    ruta = Path(csv_path)
+    if not ruta.exists():
+        print(f"ERROR: no se encontró {csv_path}")
+        sys.exit(1)
+
+    print(f"Cargando CSV Databento: {ruta.name}")
+    df = pd.read_csv(ruta)
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    df = df.set_index("timestamp").sort_index()
+    print(f"  Velas 1m cargadas:   {len(df):,}")
+    print(f"  Rango:               {df.index[0]} -> {df.index[-1]}")
+
+    # Resample 1m → 1h (OHLCV)
+    df_1h = df.resample("1h").agg({
+        "open":   "first",
+        "high":   "max",
+        "low":    "min",
+        "close":  "last",
+        "volume": "sum",
+    }).dropna()
+
+    # Eliminar horas con volumen 0 (cierre de mercado overnight vacío)
+    df_1h = df_1h[df_1h["volume"] > 0]
+    print(f"  Velas 1h tras resample: {len(df_1h):,}")
+    return df_1h
+
+
+def _cargar_desde_sqlite() -> pd.DataFrame:
+    print("Cargando velas horarias desde SQLite (1h)...")
+    df = cargar_dataframe(12000, interval="1h")
+    print(f"  Filas cargadas: {len(df)}")
+    return df
+
+
 # ── Preparación de datos ─────────────────────────────────────────────────────
 
-def preparar_datos():
-    print("Cargando velas horarias (1h)...")
-    raw = cargar_dataframe(12000, interval="1h")   # carga todas las disponibles
-    print(f"  Filas cargadas: {len(raw)}")
+def preparar_datos(csv_path: str | None = None):
+    raw = _cargar_desde_csv(csv_path) if csv_path else _cargar_desde_sqlite()
 
     feats = calcular_features(raw)
 
@@ -42,17 +81,15 @@ def preparar_datos():
     feats = feats[valid]
     y_raw = y_raw[valid]
 
-    print(f"  Muestras válidas: {len(feats)}")
+    print(f"  Muestras válidas: {len(feats):,}")
     if len(feats) < WINDOW_LSTM + 50:
-        print(f"\nERROR: Datos insuficientes ({len(feats)} filas). "
-              f"Ejecuta primero:\n"
-              f"  python -c \"from data.yfinance_loader import "
-              f"descargar_historico_intradiario; descargar_historico_intradiario()\"")
+        print(f"ERROR: Datos insuficientes ({len(feats)} filas).")
         sys.exit(1)
+
     counts = y_raw.value_counts().to_dict()
     total  = len(y_raw)
-    print(f"  Clases  baja/plano: {counts.get(0,0)} ({counts.get(0,0)/total:.1%})  "
-          f"sube: {counts.get(1,0)} ({counts.get(1,0)/total:.1%})")
+    print(f"  Clase baja/plano: {counts.get(0,0):,} ({counts.get(0,0)/total:.1%})  "
+          f"sube: {counts.get(1,0):,} ({counts.get(1,0)/total:.1%})")
 
     # Ventanas deslizantes
     vals   = feats.values
@@ -75,7 +112,7 @@ def preparar_datos():
     X_val,   y_val   = X[n_train:n_train+n_val], y[n_train:n_train+n_val]
     X_test,  y_test  = X[n_train+n_val:],        y[n_train+n_val:]
 
-    print(f"  Train: {len(X_train)} | Val: {len(X_val)} | Test: {len(X_test)}")
+    print(f"  Train: {len(X_train):,} | Val: {len(X_val):,} | Test: {len(X_test):,}")
     return X_train, y_train, X_val, y_val, X_test, y_test
 
 
@@ -100,11 +137,12 @@ def construir_modelo(n_features):
 
 # ── Métricas en SQLite ───────────────────────────────────────────────────────
 
-def guardar_metricas(acc_test, acc_dir):
+def guardar_metricas(acc_test, acc_dir, fuente: str):
     metricas = {
         "accuracy_test":        round(float(acc_test), 4),
         "accuracy_direccional": round(float(acc_dir),  4),
         "fecha_entrenamiento":  datetime.utcnow().isoformat(),
+        "fuente_datos":         fuente,
     }
     with connect() as conn:
         conn.execute(
@@ -117,17 +155,29 @@ def guardar_metricas(acc_test, acc_dir):
             ("PredictionAgent", str(MODEL_PATH),
              datetime.utcnow().isoformat(), json.dumps(metricas)),
         )
-    print(f"Métricas guardadas en model_versions.")
+    print("Metricas guardadas en model_versions.")
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 def main():
+    parser = argparse.ArgumentParser(description="Entrena LSTM para predicción NQ")
+    parser.add_argument(
+        "--csv",
+        type=str,
+        default=None,
+        help="Ruta a CSV de Databento (ohlcv-1m). Si no se pasa, usa SQLite."
+    )
+    args = parser.parse_args()
+
+    fuente = f"databento:{Path(args.csv).name}" if args.csv else "sqlite:market_data"
+
     print("=" * 55)
-    print("ENTRENAMIENTO LSTM — NQ Futures (datos horarios)")
+    print("ENTRENAMIENTO LSTM — NQ Futures")
+    print(f"Fuente: {fuente}")
     print("=" * 55)
 
-    X_train, y_train, X_val, y_val, X_test, y_test = preparar_datos()
+    X_train, y_train, X_val, y_val, X_test, y_test = preparar_datos(args.csv)
 
     print("\nConstruyendo modelo...")
     model = construir_modelo(X_train.shape[2])
@@ -145,7 +195,7 @@ def main():
         X_train, y_train,
         validation_data=(X_val, y_val),
         epochs=100,
-        batch_size=32,
+        batch_size=64,
         callbacks=[early_stop],
         verbose=1,
     )
@@ -155,17 +205,28 @@ def main():
     y_pred      = (model.predict(X_test, verbose=0) > 0.5).astype(int).flatten()
     acc_dir     = float(np.mean(y_pred == y_test.astype(int)))
 
+    ACC_ANTERIOR = 0.5237
+    delta = acc_test - ACC_ANTERIOR
+    signo = "+" if delta >= 0 else ""
+
     print(f"\n{'='*55}")
     print(f"  Accuracy en test      : {acc_test:.4f}  ({acc_test:.1%})")
     print(f"  Accuracy direccional  : {acc_dir:.4f}  ({acc_dir:.1%})")
+    print(f"  Modelo anterior       : {ACC_ANTERIOR:.4f}  ({ACC_ANTERIOR:.1%})")
+    print(f"  Diferencia            : {signo}{delta:.4f}  ({signo}{delta:.1%})")
+    print(f"  Fuente datos          : {fuente}")
     print(f"{'='*55}")
 
-    # Guardar modelo
+    if acc_test > ACC_ANTERIOR:
+        print("  MEJORA: nuevo modelo es mejor. Guardando...")
+    else:
+        print("  RESULTADO: similar o inferior al anterior. Guardando igual.")
+
     MODEL_PATH.parent.mkdir(exist_ok=True)
     model.save(str(MODEL_PATH))
     print(f"Modelo guardado en: {MODEL_PATH}")
 
-    guardar_metricas(acc_test, acc_dir)
+    guardar_metricas(acc_test, acc_dir, fuente)
 
 
 if __name__ == "__main__":
