@@ -1,0 +1,70 @@
+# Fix: Cálculo de confianza del SignalAgent
+
+## Problema
+La confianza máxima posible es 30-40% cuando el
+umbral para operar es 60%. ATLAS nunca genera señales.
+
+## Causa raíz
+TechnicalAgent daba score=0 casi siempre y la
+fórmula solo promediaba dos factores en lugar de
+usar toda la información disponible.
+
+## Nuevo cálculo de confianza (5 factores)
+
+### Factor 1 — TechnicalAgent (peso 25%)
+score normalizado a 0-1:
+score=-1.0 → contribuye 0%
+score= 0.0 → contribuye 12.5%
+score=+1.0 → contribuye 25%
+formula: contribucion = (score + 1) / 2 * 0.25
+
+### Factor 2 — PredictionAgent (peso 25%)
+usar probabilidad directamente:
+prob=0.30 → contribuye 7.5%
+prob=0.50 → contribuye 12.5%
+prob=0.70 → contribuye 17.5%
+formula: contribucion = prob * 0.25
+
+### Factor 3 — Consenso de estrategias (peso 25%)
+porcentaje de estrategias que votan la misma
+dirección que la señal final:
+1 de 5 → contribuye 5%
+3 de 5 → contribuye 15%
+5 de 5 → contribuye 25%
+formula: contribucion = (votos_favor/total) * 0.25
+
+### Factor 4 — Régimen favorable (peso 15%)
+si RegimeAgent favorece la estrategia activa: 15%
+si régimen es neutral (RANGO_LATERAL): 7.5%
+si régimen contradice la estrategia: 0%
+
+### Factor 5 — Sesión favorable (peso 10%)
+MEDIA_MANANA o TARDE: 10%
+APERTURA: 5%
+ALMUERZO_NY o CIERRE o PRE_MARKET: 0%
+
+### Fórmula final
+confianza = F1 + F2 + F3 + F4 + F5
+senal = BUY si confianza > 0.55 Y direccion alcista
+senal = SELL si confianza > 0.55 Y direccion bajista
+senal = HOLD en cualquier otro caso
+
+## Actualizar panel SignalAgent en dashboard
+Mostrar desglose de los 5 factores:
+
+Confianza total: 67%
+├─ Técnico:      18% de 25% posible
+├─ Predicción:   20% de 25% posible
+├─ Consenso:     15% de 25% posible
+├─ Régimen:      10% de 15% posible
+└─ Sesión:        4% de 10% posible
+
+## Verificación
+1. Reiniciar el motor atlas_runner.py
+2. Verificar que el dashboard muestra el desglose
+3. Verificar que la confianza sube cuando el
+   mercado tiene dirección clara
+4. En condiciones favorables debe llegar a 55-70%
+
+## Cierre
+commit: feat: confianza SignalAgent 5 factores

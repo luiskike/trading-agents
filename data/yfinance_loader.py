@@ -150,7 +150,6 @@ def cargar_dataframe(n_velas=200, interval=None):
     Carga las últimas n_velas de market_data.
     Si se especifica interval (ej: '1h', '1d'), filtra por ese intervalo.
     """
-    crear_tablas()
     rows = obtener_ultimas_velas(n_velas, interval=interval)
     if not rows:
         return pd.DataFrame()

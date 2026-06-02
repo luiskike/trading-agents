@@ -165,7 +165,7 @@ def check_db() -> bool:
 # ─── 3. Archivos criticos ────────────────────────────────────
 
 ARCHIVOS_CRITICOS = [
-    ("models/lstm_nq.h5",      "Modelo LSTM (NQ Futures)"),
+    ("models/lstm_nq.keras",   "Modelo LSTM (NQ Futures)"),
     ("storage/trading.db",     "Base de datos SQLite"),
     ("config.yaml",            "Configuracion principal"),
     ("core/atlas_runner.py",   "Motor ATLAS runner"),

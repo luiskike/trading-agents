@@ -1,0 +1,184 @@
+# Fase Obsidian — ATLAS Knowledge Base
+
+## Objetivo
+Integrar Obsidian como base de conocimiento de ATLAS.
+Dos componentes: estructura del vault y ATLASProfesor
+que genera feedback automático después de cada operación.
+
+## Paso 1 — Script de setup
+
+Crear `tools/setup_obsidian.py` que:
+
+1. Lee la ruta del vault desde config.yaml
+2. Crea esta estructura de carpetas:
+   C:\ATLAS-Knowledge\
+   ├── Operaciones\
+   ├── Sesiones\
+   ├── Patrones\
+   ├── Lecciones\
+   ├── RAW\
+   │   ├── articulos\
+   │   ├── videos\
+   │   └── notas-personales\
+   └── Wiki\
+
+3. Crea C:\ATLAS-Knowledge\indice-general.md con:
+   - Título: ATLAS Knowledge Base
+   - Fecha de creación
+   - Descripción de cada carpeta
+   - Links a las secciones principales
+
+4. Agregar a config.yaml bajo una nueva sección:
+   obsidian:
+     vault_path: "C:\\ATLAS-Knowledge"
+     activo: true
+
+5. Ejecutar el script al final para crear todo.
+
+Commit: feat: setup Obsidian vault ATLAS-Knowledge
+
+## Paso 2 — ATLASProfesor
+
+Crear `core/atlas_profesor.py` con clase ATLASProfesor.
+
+### Constructor
+Leer vault_path y activo desde config.yaml.
+Si activo es false, todos los métodos retornan sin hacer nada.
+
+### Método principal: registrar_operacion(trade_id)
+
+Llamar este método desde check_open_trades() en
+background_engine.py justo después de cerrar una operación.
+
+El método debe:
+
+1. Leer de SQLite la operación cerrada:
+   - direccion, precio_entrada, precio_salida
+   - stop, take, pnl, fecha_apertura, fecha_cierre
+   - motivo_cierre
+
+2. Leer de agent_outputs los últimos outputs de cada
+   agente en el momento cercano a la apertura:
+   - TechnicalAgent: score
+   - PredictionAgent: prob_subida
+   - SignalAgent: senal, confianza, votos_estrategias
+   - RegimeAgent: regimen
+   - SessionAgent: momento
+
+3. Calcular durante la operación:
+   - Precio máximo adverso (MAE)
+   - Precio máximo favorable (MFE)
+   - Duración en horas
+
+4. Generar lección automática con esta lógica:
+   Si pnl > 0 (ganó):
+     "La señal fue correcta. Condiciones ganadoras:
+      régimen={regimen}, score_técnico={score},
+      prob_subida={prob}, estrategia={estrategia_ganadora}"
+   
+   Si pnl < 0 (perdió):
+     Detectar contradicciones:
+     - Si direccion=SELL y score_tecnico > 0.3:
+       "Score técnico contradecía la señal SELL"
+     - Si direccion=BUY y prob_subida < 0.45:
+       "LSTM predecía bajada contra la señal BUY"
+     - Si regimen=TENDENCIA y direccion contraria:
+       "Régimen {regimen} contrario a la dirección"
+     Combinar las contradicciones encontradas en
+     un párrafo de lección.
+
+5. Generar el archivo markdown:
+   Ruta: vault_path/Operaciones/
+   Nombre: {fecha}-OP{id:03d}-{direccion}.md
+   
+   Contenido:
+   ---
+   # Operación #{id} — {direccion} — {fecha}
+   
+   ## Resumen
+   | Campo | Valor |
+   |-------|-------|
+   | Dirección | {direccion} |
+   | Entrada | {precio_entrada} a las {hora_apertura} |
+   | Salida | {precio_salida} a las {hora_cierre} |
+   | Duración | {duracion} horas |
+   | PnL | {pnl} USD |
+   | Resultado | WIN / LOSS |
+   | Motivo cierre | {motivo_cierre} |
+   
+   ## Por qué entró ATLAS
+   - Confianza: {confianza}% (umbral: 45%)
+   - Score técnico: {score}
+   - Predicción LSTM: {prob_subida}% probabilidad subida
+   - Estrategia candidata: {estrategia_ganadora}
+   - Régimen: {regimen}
+   - Sesión: {momento}
+   
+   ## Votos de estrategias
+   {tabla de votos de cada estrategia}
+   
+   ## Durante la operación
+   - Precio máximo favorable: {mfe} pts a favor
+   - Precio máximo adverso: {mae} pts en contra
+   - Stop Loss: {stop} ({distancia_stop} pts)
+   - Take Profit: {take} ({distancia_take} pts)
+   
+   ## Lección aprendida
+   {leccion_generada}
+   
+   ## Tags
+   #{direccion} #{resultado} #{regimen} #{motivo_cierre}
+   
+   ## Conexiones
+   [[Sesiones/{fecha}]]
+   [[Patrones/{regimen}]]
+   ---
+
+6. Actualizar o crear vault_path/Sesiones/{fecha}.md:
+   Si el archivo existe, agregar la operación a una
+   tabla de operaciones del día.
+   Si no existe, crearlo con:
+   - Resumen del día
+   - Tabla de operaciones
+   - NQ rango del día (max/min de velas 1m ese día)
+
+7. Actualizar vault_path/Wiki/estrategias.md:
+   Agregar una línea a la tabla de rendimiento
+   de la estrategia candidata con el resultado.
+
+### Método: generar_resumen_semanal()
+Llamar este método desde background_engine.py
+en el job de reporte dominical junto al reporte
+existente.
+
+Lee todas las operaciones de la semana desde SQLite.
+Genera vault_path/Sesiones/resumen-semana-{fecha}.md con:
+- Total operaciones, wins, losses
+- PnL total de la semana
+- Mejor operación y peor operación
+- Estrategia más rentable de la semana
+- Patrón más frecuente en las pérdidas
+- Lección principal de la semana
+
+## Paso 3 — Integrar en background_engine.py
+
+En check_open_trades(), después de cerrar una operación:
+   from core.atlas_profesor import ATLASProfesor
+   profesor = ATLASProfesor()
+   profesor.registrar_operacion(trade_id)
+
+En el job de reporte dominical:
+   profesor.generar_resumen_semanal()
+
+## Paso 4 — Ejecutar setup
+
+Correr python tools/setup_obsidian.py para crear
+la estructura del vault.
+
+Verificar que C:\ATLAS-Knowledge\ existe con
+todas las subcarpetas y el indice-general.md.
+
+## Commits esperados
+feat: setup Obsidian vault ATLAS-Knowledge
+feat: ATLASProfesor genera feedback en Obsidian
+feat: integrar ATLASProfesor en background_engine

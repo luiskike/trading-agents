@@ -1,0 +1,76 @@
+# Fix: Heartbeat ATLAS para indicador de estado
+
+## Problema
+El motor atlas_runner.py corre correctamente y
+registra datos en SQLite, pero el dashboard muestra
+ATLAS como "inactivo" porque no hay comunicación
+entre los dos procesos.
+
+## Solución: Sistema de heartbeat via SQLite
+
+### Paso 1: Nueva tabla en data/db.py
+Agregar tabla atlas_heartbeat:
+  id INTEGER PRIMARY KEY
+  ultimo_ciclo TIMESTAMP
+  ultimo_precio REAL
+  ultima_vela TIMESTAMP
+  ciclos_completados INTEGER
+  estado TEXT
+
+Función actualizar_heartbeat(precio, timestamp_vela):
+  Hacer upsert en atlas_heartbeat (siempre el mismo
+  registro con id=1, actualizar si existe)
+
+Función leer_heartbeat():
+  Retornar el registro de atlas_heartbeat
+  Retornar None si no existe
+
+## Paso 2: Actualizar core/background_engine.py
+Al final de cada run_cycle() exitoso agregar:
+  from data.db import actualizar_heartbeat
+  actualizar_heartbeat(
+      precio=precio_actual,
+      timestamp_vela=timestamp_vela
+  )
+
+## Paso 3: Actualizar indicador en dashboard
+En app.py o ui/mission_control.py donde aparece
+el indicador de estado de ATLAS:
+
+from data.db import leer_heartbeat
+import datetime
+
+heartbeat = leer_heartbeat()
+
+if heartbeat is None:
+    st.sidebar.error("🔴 ATLAS inactivo")
+    st.sidebar.caption("Ejecuta: python core/atlas_runner.py")
+else:
+    ultimo = heartbeat['ultimo_ciclo']
+    segundos = (datetime.datetime.now() - ultimo).seconds
+    if segundos < 120:
+        st.sidebar.success(
+            f"🟢 ATLAS activo | "
+            f"Última vela: hace {segundos}s | "
+            f"NQ: {heartbeat['ultimo_precio']:,.2f}"
+        )
+    else:
+        st.sidebar.warning(
+            f"🟡 ATLAS pausado | "
+            f"Último ciclo: hace {segundos//60}m"
+        )
+        st.sidebar.caption(
+            "Ejecuta: python core/atlas_runner.py"
+        )
+
+## Verificación
+1. Correr python core/atlas_runner.py en terminal 1
+2. Correr streamlit run app.py en terminal 2
+3. Verificar que el dashboard muestra:
+   🟢 ATLAS activo | Última vela: hace Ns | NQ: XX,XXX
+4. Detener atlas_runner.py con Ctrl+C
+5. Esperar 2 minutos y verificar que cambia a:
+   🟡 ATLAS pausado | Último ciclo: hace 2m
+
+## Cierre
+commit: fix: heartbeat ATLAS indicador de estado

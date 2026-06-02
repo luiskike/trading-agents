@@ -1,10 +1,8 @@
 import sys
-import io
 import json
 from pathlib import Path
 from datetime import datetime
 sys.path.insert(0, str(Path(__file__).parent.parent))
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 from data.yfinance_loader import cargar_dataframe
 from agents.strategies.orb_strategy          import ORBStrategy

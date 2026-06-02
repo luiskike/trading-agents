@@ -22,9 +22,11 @@ class VWAPStrategy(BaseStrategy):
         if len(df) < 5:
             return hold("VWAP: datos insuficientes")
 
-        # Filtrar velas del día actual (misma fecha de la última vela)
+        # Filtrar velas del día actual (misma fecha de la última vela, en ET)
         try:
             df_et = df.copy()
+            if df_et.index.tz is None:
+                df_et.index = df_et.index.tz_localize('UTC')
             df_et.index = df_et.index.tz_convert('America/New_York')
         except Exception:
             df_et = df.copy()

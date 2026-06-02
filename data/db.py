@@ -1,9 +1,13 @@
 import sqlite3
 import json
+import logging
 from pathlib import Path
 from datetime import datetime
 
 DB_PATH = Path(__file__).parent.parent / "storage" / "trading.db"
+_tablas_creadas = False  # evita llamadas redundantes dentro del mismo proceso
+
+logger = logging.getLogger(__name__)
 
 
 def connect():
@@ -11,6 +15,9 @@ def connect():
 
 
 def crear_tablas():
+    global _tablas_creadas
+    if _tablas_creadas:
+        return
     with connect() as conn:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS market_data (
@@ -163,7 +170,8 @@ def crear_tablas():
             conn.execute("ALTER TABLE trades ADD COLUMN razon_entrada TEXT")
         if "razon_salida" not in cols:
             conn.execute("ALTER TABLE trades ADD COLUMN razon_salida TEXT")
-    print(f"Tablas OK en: {DB_PATH}")
+    _tablas_creadas = True
+    logger.debug("Tablas OK en: %s", DB_PATH)
 
 
 def insertar_vela(df_row, interval="1d"):

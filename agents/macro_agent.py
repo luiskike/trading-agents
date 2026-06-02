@@ -169,7 +169,8 @@ class MacroAgent(AgentBase):
 
         # Próximo evento de la semana (informativo, aunque no bloquee)
         proximo_semana = None
-        for ev in sorted(eventos, key=lambda e: e.get("dt_et") or datetime.max.replace(tzinfo=EASTERN)):
+        _FAR_FUTURE = datetime(2099, 1, 1, tzinfo=EASTERN)
+        for ev in sorted(eventos, key=lambda e: e.get("dt_et") or _FAR_FUTURE):
             dt_et = ev.get("dt_et")
             if dt_et and dt_et > ahora_et:
                 dt_col = dt_et.astimezone(COLOMBIA)

@@ -1,0 +1,253 @@
+# Pendientes Futuros — ATLAS Trading NQ
+# Registro de ideas y mejoras para implementar
+# cuando el sistema esté maduro
+
+## Estado actual al 27 Mayo 2026
+- ATLAS operativo con 8 agentes
+- 4 trades cerrados, faltan 16 para reentrenamiento
+- LSTM activo 53.55% accuracy
+- Criterios Nivel 1: 0/5 cumplidos
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 1 — Fase 5: Agente Conversacional
+═══════════════════════════════════════════════════════
+Qué es: Conectar Claude API para explicaciones
+en lenguaje natural de cada decisión de ATLAS.
+
+Requisito previo:
+- Crear cuenta en console.anthropic.com
+- Obtener API key
+- Configurar en archivo .env
+
+Lo que agrega:
+- "¿Por qué recomendaste SELL?" → respuesta en español
+- Feedback conversacional que mejora modelos
+- Memoria semántica con Chroma
+- Base: docs/fase5_conversacional.md (ya existe)
+
+Cuándo implementar:
+- Cuando ATLAS lleve 4+ semanas operando estable
+- Costo estimado: menos de $5/mes con uso moderado
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 2 — AgentVIX
+═══════════════════════════════════════════════════════
+Qué es: Agente que lee el índice de volatilidad VIX
+y ajusta las señales según el miedo del mercado.
+
+Fuente de datos: yf.download("^VIX") — gratuito
+
+Lógica principal:
+- VIX > 25 → reducir tamaño de posición 50%
+- VIX > 35 → no operar (mercado en pánico)
+- VIX < 15 → señales VWAP más confiables
+- NQ sube pero VIX también sube → trampa alcista
+
+Impacto esperado: +2-3% accuracy
+Cuándo implementar: después del primer reentrenamiento
+si accuracy sigue en 53-54%
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 3 — AgentCorrelacion
+═══════════════════════════════════════════════════════
+Qué es: Agente que monitorea activos correlacionados
+con el NQ para detectar divergencias.
+
+Fuentes de datos (todas gratuitas con yfinance):
+- ES=F  → S&P 500 futuros
+- DX-Y.NYB → Dólar americano
+- ^TNX  → Bono del tesoro 10 años
+
+Lógica principal:
+- NQ y ES divergen > 0.5%: señal de reversión
+- DXY sube + NQ sube: divergencia → SELL
+- Bono 10y sube rápido: presión tecnología → bajista
+
+Impacto esperado: +1-2% accuracy
+Cuándo implementar: junto con AgentVIX
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 4 — AgentVolumen
+═══════════════════════════════════════════════════════
+Qué es: Análisis avanzado de volumen para confirmar
+o rechazar señales de precio.
+
+Fuente de datos: ya disponible en SQLite (OHLCV)
+
+Lógica principal:
+- Volumen actual vs promedio 20 períodos
+- Spike > 200% promedio + movimiento: confirma ruptura
+- Volumen bajo en tendencia: señal débil no seguir
+- VWAP ponderado con volumen real mejorado
+
+Impacto esperado: +1-2% accuracy
+Cuándo implementar: Fase 9A junto a VIX y correlaciones
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 5 — Aprendizaje por vela (Fase 9B)
+═══════════════════════════════════════════════════════
+Qué es: ATLAS aprende de cada vela nueva, no solo
+de operaciones cerradas.
+
+Cómo funciona:
+- Cada minuto: comparar predicción anterior con
+  lo que realmente pasó
+- Usar partial_fit de scikit-learn
+- 390 puntos de aprendizaje por día vs 3-5 actuales
+- Complementa el reentrenamiento semanal
+
+Cuándo implementar:
+- Después del primer reentrenamiento automático
+- Si los datos de operaciones no son suficientes
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 6 — Memoria de patrones históricos
+═══════════════════════════════════════════════════════
+Qué es: ATLAS recuerda cómo terminaron situaciones
+similares en el pasado.
+
+Ejemplo de output:
+"Este patrón (VWAP sobreextendido + RSI>70 + apertura)
+apareció 47 veces en 2 años. Ganó 29 veces (62%).
+Pérdida promedio: $45. Ganancia promedio: $89."
+
+Implementación:
+- Similitud coseno entre ventanas de 60 velas
+- Base de datos de patrones en SQLite
+- Agregar contexto histórico al cálculo de confianza
+
+Cuándo implementar: Fase 9B
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 7 — Arquitectura LSTM mejorada
+═══════════════════════════════════════════════════════
+Qué es: Mejorar el modelo de predicción con
+arquitectura más avanzada.
+
+Opciones (en orden de complejidad):
+1. Agregar features: VIX, correlaciones, volumen,
+   hora del día, día semana, niveles psicológicos
+2. Ensemble LSTM + XGBoost
+3. Capa de Attention sobre LSTM
+4. Transformer pequeño
+
+Cuándo implementar:
+- Solo después de 500+ operaciones acumuladas
+- Si accuracy sigue bajo 55% con features básicas
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 8 — Interactive Brokers API
+═══════════════════════════════════════════════════════
+Qué es: Migrar de yfinance (1-2 min latencia) a
+datos tick a tick en tiempo real.
+
+Librería: ib_insync (Python, gratuita)
+Costo: gratuito con cuenta IB
+
+Lo que agrega:
+- Datos en tiempo real sin latencia
+- Ejecución automática de órdenes en demo
+- Order book y datos de profundidad
+- Eventualmente: operación autónoma real
+
+Criterios para implementar:
+- ATLAS tiene 200+ operaciones documentadas
+- Win rate > 52% en últimos 30 días
+- Profit factor > 1.3 en últimos 30 días
+- Tú operaste manualmente 4+ semanas en demo
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 9 — Segundo cerebro (Obsidian + Claude)
+═══════════════════════════════════════════════════════
+Qué es: Base de conocimiento personal de trading
+que el agente conversacional puede consultar.
+
+Basado en: metodología LLM Wiki (video guardado)
+Herramientas: Obsidian (gratuito) + Claude Code
+
+Estructura:
+- Carpeta RAW: artículos, videos, notas de sesiones
+- Wiki: Claude conecta conceptos automáticamente
+- Integración con agente conversacional
+
+Ejemplo de uso futuro:
+"¿Qué dice mi wiki sobre operar VWAP en rango lateral?"
+Claude responde combinando análisis de ATLAS +
+conocimiento personal acumulado
+
+Cuándo implementar: junto con Fase 5 (agente conv.)
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 10 — agent-browser skill
+═══════════════════════════════════════════════════════
+Qué es: Skill que permite a Claude Code controlar
+interfaces web sin API.
+
+Uso en ATLAS:
+- MacroAgent: leer calendarios económicos cuando
+  falla la API gratuita de ForexFactory
+- Backup automático cuando hay error 429
+
+Instalación pendiente:
+- No se encontró el repo correcto al instalar
+- Buscar en: skills.sh o github.com/anthropics/skills
+- Las demás skills ya están instaladas (16 en total)
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 11 — Reportes en múltiples formatos
+═══════════════════════════════════════════════════════
+Qué es: Exportar el reporte semanal de ATLAS en
+formatos adicionales además de .txt
+
+Formatos posibles (skills ya instaladas):
+- PDF ejecutivo para guardar historial
+- Excel con tablas y gráficos de métricas
+- PowerPoint para presentaciones
+- Word con análisis narrativo completo
+
+Cuándo implementar: cuando los reportes tengan
+suficientes datos históricos para ser útiles
+(después de mes 2)
+
+═══════════════════════════════════════════════════════
+## PENDIENTE 12 — Detección de cambio de régimen
+═══════════════════════════════════════════════════════
+Qué es: ATLAS detecta automáticamente cuando el
+mercado cambia su comportamiento estructuralmente.
+
+Ejemplo: en 2022 el NQ cayó 35% en tendencia bajista
+sostenida. Las estrategias de reversión (VWAP)
+habrían perdido dinero ese año.
+
+Cómo funciona:
+- Monitorear correlaciones históricas
+- Si dejan de funcionar por 2+ semanas: alerta
+- Reducir confianza de todas las señales
+- Avisar: "Régimen cambiando, señales menos confiables"
+
+Cuándo implementar: Fase 9B
+
+═══════════════════════════════════════════════════════
+## ORDEN DE IMPLEMENTACIÓN RECOMENDADO
+═══════════════════════════════════════════════════════
+
+Mes 1 (ahora):
+  Dejar ATLAS acumular operaciones
+  Observar y operar manualmente en Tradovate demo
+
+Mes 2 (después de 20 ops):
+  Evaluar accuracy tras primer reentrenamiento
+  Si < 55%: Pendientes 2, 3, 4 (VIX, correlaciones)
+  Si > 55%: Pendiente 5 (aprendizaje por vela)
+
+Mes 3:
+  Pendiente 1 (agente conversacional)
+  Pendiente 9 (segundo cerebro Obsidian)
+
+Mes 4+:
+  Pendiente 8 (IB API) si criterios Nivel 1 cumplidos
+  Pendiente 7 (LSTM mejorado) si accuracy < 55%
+
+Cuando ATLAS tenga 500+ operaciones:
+  Pendiente 6 (memoria de patrones)
+  Pendiente 12 (detección cambio de régimen)

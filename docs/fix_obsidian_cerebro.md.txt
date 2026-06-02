@@ -1,0 +1,81 @@
+# Fix: Obsidian como cerebro de ATLAS
+
+## Objetivo
+Los agentes consultan Obsidian antes de decidir.
+Sin API key. Solo Python leyendo archivos markdown.
+
+## Tarea 1 — Crear core/obsidian_consultor.py
+
+Clase ObsidianConsultor con estos métodos:
+
+### patron_similar(direccion, regimen, hora)
+Lee ATLAS-Knowledge/Operaciones/*.md
+Busca operaciones con misma direccion y regimen
+Calcula win rate historico de ese patron
+Retorna dict:
+  total_ops: int
+  wins: int  
+  losses: int
+  win_rate: float
+  leccion: str (del ultimo archivo con ese patron)
+
+### contexto_regimen(regimen)
+Lee ATLAS-Knowledge/Wiki/regimenes-de-mercado.md
+Busca la seccion del regimen actual
+Retorna las estrategias que funcionan y las que fallan
+
+### alerta_activa()
+Lee ATLAS-Knowledge/Lecciones/alertas-importantes.md
+Verifica si hay alertas que apliquen al contexto actual
+Retorna lista de alertas relevantes
+
+### leccion_estrategia(estrategia)
+Lee ATLAS-Knowledge/Wiki/estrategias-atlas.md
+Retorna el profit factor y condiciones de esa estrategia
+
+## Tarea 2 — Integrar en signal_agent.py
+
+Al inicio de analizar() antes de calcular confianza:
+
+consultor = ObsidianConsultor()
+patron = consultor.patron_similar(
+    candidato, regimen, hora_actual
+)
+
+Si patron.total_ops >= 3:
+    Si patron.win_rate < 0.30:
+        # Historico malo para este patron
+        umbral_minimo = umbral * 1.2  # exigir mas confianza
+        log: "Obsidian: patron {candidato}/{regimen} 
+              win rate {win_rate}% en {total_ops} ops"
+    Si patron.win_rate > 0.60:
+        # Historico bueno para este patron  
+        umbral_minimo = umbral * 0.9  # ser mas flexible
+        log: "Obsidian: patron favorable {win_rate}%"
+
+## Tarea 3 — Integrar en background_engine.py
+
+En check_open_trades() para cierre inteligente:
+
+consultor = ObsidianConsultor()
+contexto = consultor.contexto_regimen(regimen_actual)
+
+Si operacion ganando > 30 pts Y
+regimen en contexto.estrategias_fallan:
+    cerrar con motivo Auto-ObsidianContexto
+    log: "Obsidian recomienda cerrar: regimen 
+          {regimen} historicamente adverso"
+
+## Tarea 4 — ATLASProfesor actualiza Obsidian
+
+Cuando cierra una operacion, ademas de la nota
+individual, actualizar:
+ATLAS-Knowledge/Wiki/historial-operaciones.md
+con una fila nueva en la tabla de patrones:
+
+| Fecha | Dir | Regimen | Hora | Resultado | Leccion |
+
+Esto alimenta el patron_similar() con datos reales.
+
+## Tarea 5 — Commit
+feat: ObsidianConsultor agentes leen conocimiento

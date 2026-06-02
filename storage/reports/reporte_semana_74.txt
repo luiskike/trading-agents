@@ -1,0 +1,183 @@
+=======================================================
+ATLAS — REPORTE DE ESTADO DEL PROYECTO
+Tipo: SEMANAL
+Periodo: 2026-05-26 - 2026-06-02
+Semana #74 desde el inicio del proyecto
+Generado: 2026-06-02 13:39 UTC
+=======================================================
+
+SECCION 1 — SALUD DEL SISTEMA
+-------------------------------------------------------
+
+Motor ATLAS:
+  Estado:               ACTIVO
+  Ultima actividad:     2026-06-02T13:38
+  Ciclos ejecutados:    2150
+  Velas descargadas:    1719
+  Velas esperadas RTH:  1950
+  Completitud datos:    88.2%
+  Errores registrados:  1
+
+Modelos:
+  PredictionAgent:
+    Archivo:  lstm_nq.keras
+    Entrenado: 2026-05-31T02:04:14
+    Accuracy:  52.4%
+
+  Reentrenamientos totales: 1
+  Que mejoraron el modelo:  0 (0%)
+
+Estado general del sistema: DEGRADADO
+
+
+SECCION 2 — DESEMPENO DE ATLAS (paper trading)
+-------------------------------------------------------
+
+Periodo semanal (ultimos 7 dias):
+  Total operaciones:     4
+  Ganadoras / Perdedoras: 0 / 4
+  Win rate:              0.0%
+  Profit factor:         0.00
+  PnL:                   $-606.75
+  Drawdown maximo:       $606.75
+  Racha ganadora max:    0
+  Racha perdedora max:   4
+  Mejor operacion:
+  #6 | 2026-05-29T14:50 | SELL | PnL $-40.75 | SupplyDemand
+  Peor operacion:
+  #8 | 2026-06-01T17:01 | BUY | PnL $-319.50 | ORB
+  Hora mejor win rate:   21:xx UTC (0% WR)
+  Hora peor win rate:    21:xx UTC (0% WR)
+
+Periodo total historico:
+  Total operaciones:     4
+  Win rate historico:    0.0%
+  Profit factor hist.:   0.00
+  PnL acumulado:         $-606.75
+  Drawdown maximo hist.: $606.75
+  Mejor semana: 2026-W21 ($-83.75)
+  Peor semana:  2026-W22 ($-523.00)
+
+Tendencia (ultimas 4 semanas): VARIABLE
+
+
+SECCION 3 — CALIDAD DE SENALES
+-------------------------------------------------------
+
+Esta semana:
+  Senales BUY:    681
+  Senales SELL:   757
+  Senales HOLD:   6600
+  Total ciclos:   8038
+  Conversion a operaciones: 0.3%
+
+Regimen de mercado dominante esta semana: RANGO_LATERAL
+
+Rendimiento por estrategia (operaciones ATLAS esta semana):
+  ORB                 :   1 ops, WR 0%
+  SupplyDemand        :   2 ops, WR 0%
+  VWAP                :   1 ops, WR 0%
+
+
+SECCION 4 — APRENDIZAJE Y EVOLUCION
+-------------------------------------------------------
+
+Evolucion semanal:
+  Semana         Ops    Win%     PF        PnL
+  --------------------------------------------
+  2026-W21         2    0.0%   0.00 $  -83.75
+  2026-W22         2    0.0%   0.00 $ -523.00
+
+Tendencia general: VARIABLE
+
+Reentrenamientos: 1 total
+  Mejoraron:  0
+  Empeoraron: 1
+
+
+SECCION 5 — PROGRESO PERSONAL DEL TRADER
+-------------------------------------------------------
+
+  Sin operaciones manuales esta semana.
+  Recomendacion: registra al menos 3 operaciones en
+  modo aprendizaje para construir tu historial personal.
+
+  Acumulado historico:
+  Tus operaciones: 0 | WR 0.0%
+  ATLAS:           4 | WR 0.0%
+
+
+SECCION 6 — CRITERIOS DE GRADUACION
+-------------------------------------------------------
+
+NIVEL 1 — Listo para operar en demo real (Tradovate):
+  [ ] 200+ operaciones autónomas
+       Actual: 4 ops
+  [ ] Win rate > 52% (30d)
+       Actual: 0.0%
+  [ ] Profit factor > 1.3 (30d)
+       Actual: 0.00
+  [~~] Drawdown máx < 5%
+       Actual: $607
+  [~~] 4+ semanas continuas
+       Actual: 2 semanas
+  [OK] Sin errores críticos
+       Actual: 1 errores
+
+  Criterios cumplidos: 1 de 6
+  Veredicto NIVEL 1: NO LISTO
+
+NIVEL 2 — Listo para evaluacion Apex (cuenta real):
+  [ ] 500+ operaciones autónomas
+       Actual: 4 ops
+  [ ] Win rate > 55% (60d)
+       Actual: 0.0%
+  [ ] Profit factor > 1.5 (60d)
+       Actual: 0.00
+  [ ] Drawdown máx < 3%
+       Actual: $607
+  [ ] 8+ semanas en demo manual
+       Actual: 2 semanas
+  [ ] Win rate personal > 50% (4sem)
+       Actual: 0.0%
+  [ ] Sin semanas PnL negativo (4sem)
+       Actual: N/A semanas neg.
+
+  Criterios cumplidos: 0 de 7
+  Veredicto NIVEL 2: NO LISTO
+
+
+SECCION 7 — RESUMEN EJECUTIVO
+-------------------------------------------------------
+
+Sistema con 4 operaciones acumuladas. Win rate: 0.0% | PF: 0.00. Datos insuficientes para detectar tendencia clara.
+
+
+SECCION 8 — DATOS PARA ANALISIS EXTERNO
+-------------------------------------------------------
+
+--- DATOS CLAVE SEMANA #74 ---
+Fecha:                  2026-06-02
+Operaciones totales:    4
+Win rate 7d:            0.0%
+Win rate 30d:           0.0%
+Win rate historico:     0.0%
+Profit factor 7d:       0.00
+Profit factor hist.:    0.00
+PnL semana:             $-606.75
+PnL total:              $-606.75
+Drawdown max semana:    $606.75
+Drawdown max hist.:     $606.75
+Accuracy LSTM:          52.4%
+Estrategia lider:       VWAP
+Regimen dominante:      RANGO_LATERAL
+Semanas activo:         2
+Criterios demo (Nv1):   1/6
+Criterios real (Nv2):   0/7
+Estado sistema:         DEGRADADO
+Tendencia:              VARIABLE
+--- FIN DATOS ---
+
+=======================================================
+Reporte generado por ATLAS | 2026-06-02 13:39 UTC
+=======================================================

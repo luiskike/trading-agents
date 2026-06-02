@@ -1,0 +1,76 @@
+# Fix: Heartbeat no se lee correctamente
+
+## Problema identificado
+El motor escribe el heartbeat en SQLite pero el
+dashboard muestra "Inactivo" porque hay un problema
+de formato al leer el timestamp. El campo
+ultimo_ciclo se guarda como string pero se compara
+como datetime, causando que el cálculo de segundos
+falle silenciosamente y muestre inactivo.
+
+## Fix en data/db.py
+Función actualizar_heartbeat():
+- Guardar timestamp como string ISO formato:
+  datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+- NO usar datetime objects directamente en SQLite
+
+Función leer_heartbeat():
+- Al leer, convertir el string a datetime:
+  ultimo = datetime.datetime.strptime(
+      row['ultimo_ciclo'], '%Y-%m-%d %H:%M:%S'
+  )
+- Retornar diccionario con ultimo_ciclo ya
+  convertido a datetime object
+- Envolver en try/except: si falla la conversión
+  retornar None
+
+## Fix en ui/mission_control.py o app.py
+En el bloque que lee el heartbeat:
+- Envolver toda la lógica en try/except
+- Si cualquier error: mostrar 🔴 inactivo
+- Imprimir el error en consola para debug:
+  print(f"Heartbeat error: {e}")
+- Usar datetime.datetime.now() sin timezone
+  para la comparación (ambos naive, sin tz)
+
+Código correcto:
+  try:
+      heartbeat = leer_heartbeat()
+      if heartbeat is None:
+          raise ValueError("Sin heartbeat")
+      ultimo = heartbeat['ultimo_ciclo']
+      ahora = datetime.datetime.now()
+      segundos = int((ahora - ultimo).total_seconds())
+      if segundos < 120:
+          st.sidebar.success(
+              f"🟢 ATLAS activo | "
+              f"hace {segundos}s | "
+              f"NQ: {heartbeat['ultimo_precio']:,.2f}"
+          )
+      else:
+          st.sidebar.warning(
+              f"🟡 ATLAS pausado | "
+              f"hace {segundos//60}m"
+          )
+  except Exception as e:
+      st.sidebar.error("🔴 ATLAS inactivo")
+      print(f"Heartbeat error: {e}")
+
+## Fix en core/background_engine.py
+Verificar que actualizar_heartbeat() se llama
+correctamente después de cada ciclo exitoso.
+Agregar print de confirmación:
+  print(f"[HEARTBEAT] Actualizado: {timestamp}")
+
+## Verificación
+1. Detener atlas_runner.py si está corriendo
+2. Aplicar los fixes
+3. Correr python core/atlas_runner.py
+4. Verificar en consola que aparece:
+   [HEARTBEAT] Actualizado: 2026-05-25 15:37:20
+5. Abrir dashboard y verificar 🟢 ATLAS activo
+6. El número de segundos debe actualizarse
+   cada vez que refresca el dashboard
+
+## Cierre
+commit: fix: heartbeat formato datetime corregido
