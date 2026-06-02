@@ -20,7 +20,7 @@ from data.db import (
     contar_trades_autonomos_hoy, drawdown_autonomo_hoy,
     actualizar_heartbeat,
 )
-from data.yfinance_loader import cargar_dataframe, descargar_historico_intradiario
+from data.yfinance_loader import cargar_dataframe, descargar_historico_intradiario, yf_download_seguro
 from agents.technical_agent import TechnicalAgent
 from agents.prediction_agent import PredictionAgent
 from agents.risk_agent import RiskAgent
@@ -115,8 +115,8 @@ class BackgroundEngine:
     def actualizar_velas_1h(self):
         """Descarga las últimas velas 1h usando period='5d' para capturar el día en curso."""
         try:
-            df = yf.download(TICKER, period="5d", interval="1h", progress=False)
-            if df.empty:
+            df = yf_download_seguro(TICKER, timeout=15, period="5d", interval="1h", progress=False)
+            if df is None or df.empty:
                 logger.warning("actualizar_velas_1h: yfinance devolvió datos vacíos.")
                 return
             df = _flatten(df)
@@ -149,8 +149,8 @@ class BackgroundEngine:
 
     def run_cycle(self):
         try:
-            df_raw = yf.download(TICKER, period="1d", interval="1m", progress=False)
-            if df_raw.empty:
+            df_raw = yf_download_seguro(TICKER, timeout=10, period="1d", interval="1m", progress=False)
+            if df_raw is None or df_raw.empty:
                 logger.warning("run_cycle: sin datos de yfinance.")
                 log_actividad("WARN", "ATLAS", "Sin datos de yfinance en este ciclo.")
                 return
@@ -439,8 +439,8 @@ class BackgroundEngine:
                                    if k in abiertos_ids}
             senal_actual, conf_actual = self._leer_ultima_senal()
 
-            df_raw = yf.download(TICKER, period="1d", interval="1m", progress=False)
-            if df_raw.empty:
+            df_raw = yf_download_seguro(TICKER, timeout=10, period="1d", interval="1m", progress=False)
+            if df_raw is None or df_raw.empty:
                 logger.warning("check_open_trades: yfinance devolvió datos vacíos, omitiendo ciclo.")
                 return
             df_raw = _flatten(df_raw)
@@ -677,6 +677,7 @@ class BackgroundEngine:
             next_run_time=datetime.now(timezone.utc),
             coalesce=True,
             misfire_grace_time=30,
+            max_instances=2,
         )
         self._scheduler.add_job(
             self.check_open_trades,

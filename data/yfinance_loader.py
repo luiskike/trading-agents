@@ -1,4 +1,6 @@
 import sys
+import threading
+import logging
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -7,6 +9,40 @@ import pandas as pd
 from datetime import datetime, timedelta
 
 from data.db import connect, crear_tablas, insertar_vela, obtener_ultimas_velas
+
+logger = logging.getLogger("ATLAS")
+
+
+def yf_download_seguro(ticker: str, timeout: int = 10, **kwargs):
+    """Envuelve yf.download con un límite de tiempo via threading.
+
+    Si yfinance no responde en `timeout` segundos devuelve None y loguea
+    un WARNING. Evita que un cuelgue de red bloquee el scheduler durante horas.
+    """
+    result = [None]
+    exc_holder = [None]
+
+    def _target():
+        try:
+            result[0] = yf.download(ticker, **kwargs)
+        except Exception as e:
+            exc_holder[0] = e
+
+    t = threading.Thread(target=_target, daemon=True)
+    t.start()
+    t.join(timeout=timeout)
+
+    if t.is_alive():
+        logger.warning(
+            "yf_download_seguro: timeout %ds alcanzado para %s interval=%s — "
+            "devolviendo None",
+            timeout, ticker, kwargs.get("interval", "?"))
+        return None
+
+    if exc_holder[0]:
+        raise exc_holder[0]
+
+    return result[0]
 
 
 def _flatten_columns(df):
