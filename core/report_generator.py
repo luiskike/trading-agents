@@ -373,7 +373,7 @@ class ReportGenerator:
 
         ultima_act = None
         with connect() as conn:
-            row = connect().execute(
+            row = conn.execute(
                 "SELECT timestamp FROM activity_log ORDER BY timestamp DESC LIMIT 1"
             ).fetchone()
             if row:
@@ -666,6 +666,11 @@ class ReportGenerator:
         ruta.write_text(contenido, encoding="utf-8")
         print(f"[ReportGenerator] Reporte semanal #{semana_n} guardado en {ruta}")
         return ruta
+
+    def generar_reporte_semanal(self) -> str:
+        """Alias español — genera el reporte y devuelve el contenido como string."""
+        ruta = self.generate_weekly_report()
+        return ruta.read_text(encoding="utf-8")
 
     # ── Reporte mensual ───────────────────────────────────────────────────────
 
