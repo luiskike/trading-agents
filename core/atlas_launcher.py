@@ -224,13 +224,13 @@ def format_line(raw: str) -> str | None:
             trade_id = n.group(1) if n else "?"
             return f"{C}  [{t}] ✓ Operacion abierta #{trade_id}{Z}"
 
-        # Trade cerrado: "Op #N cerrada | WIN | PnL: +X.XX | ..."
+        # Trade cerrado: "Op #N cerrada | {motivo} | PnL: +X.XX | ..."
         if "cerrada" in msg:
             n = re.search(r"#(\d+)", msg)
             trade_id = n.group(1) if n else "?"
             pnl = re.search(r"PnL: ([+-][\d.]+)", msg)
             pnl_s = pnl.group(1) if pnl else "?"
-            win = "WIN" in msg
+            win = pnl_s.startswith("+") if pnl_s != "?" else "WIN" in msg
             col, icon = (G, "✓ WIN") if win else (R, "✗ LOSS")
             return f"{col}{B}  [{t}] {icon} — Operacion #{trade_id} | PnL: {pnl_s}{Z}"
 
