@@ -425,16 +425,17 @@ class SignalAgent(AgentBase):
                     candidato = "HOLD"
                     logger.info("TendenciaAgent: alcista fuerte (%.1f) — SELL bloqueado", _fuerza)
 
-        # Veto consenso cero: si ninguna estrategia votó BUY/SELL, no entrar
-        # (lección OP#14: consenso 0/3 con F1+F2 solos no es suficiente)
+        # Veto consenso cero: ninguna estrategia apoya la dirección del candidato.
+        # (OP#14: consenso 0/3 — todas HOLD. OP#20: SupplyDemand SELL vs candidato BUY)
         if candidato in ("BUY", "SELL"):
-            votos_direccionales = [
-                v for v in votos_validos if v.get("signal") in ("BUY", "SELL")
+            votos_a_favor = [
+                v for v in votos_validos if v.get("signal") == candidato
             ]
-            if not votos_direccionales:
+            if not votos_a_favor:
                 logger.info(
                     "Sin consenso de estrategias — HOLD forzado "
-                    "(todas votaron HOLD, candidato=%s)", candidato)
+                    "(0 votos a favor de %s, candidato=%s)",
+                    candidato, candidato)
                 candidato = "HOLD"
 
         if confianza > umbral_minimo and candidato == "BUY":
