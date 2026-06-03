@@ -64,12 +64,18 @@ def _construir_y_entrenar(X_train, y_train, X_val, y_val, n_features):
     from tensorflow.keras.layers import LSTM, Dense, Dropout
     from tensorflow.keras.callbacks import EarlyStopping
 
+    l2 = tf.keras.regularizers.l2(1e-4)
     model = Sequential([
-        LSTM(64, return_sequences=True, input_shape=(WINDOW_LSTM, n_features)),
-        Dropout(0.2),
-        LSTM(32),
-        Dropout(0.2),
-        Dense(16, activation="relu"),
+        LSTM(64, return_sequences=True,
+             kernel_regularizer=l2,
+             recurrent_regularizer=l2,
+             input_shape=(WINDOW_LSTM, n_features)),
+        Dropout(0.35),
+        LSTM(32,
+             kernel_regularizer=l2,
+             recurrent_regularizer=l2),
+        Dropout(0.35),
+        Dense(16, activation="relu", kernel_regularizer=l2),
         Dense(1,  activation="sigmoid"),
     ])
     model.compile(optimizer="adam", loss="binary_crossentropy", metrics=["accuracy"])
@@ -77,9 +83,9 @@ def _construir_y_entrenar(X_train, y_train, X_val, y_val, n_features):
     model.fit(
         X_train, y_train,
         validation_data=(X_val, y_val),
-        epochs=50,
-        batch_size=32,
-        callbacks=[EarlyStopping(monitor="val_loss", patience=10,
+        epochs=100,
+        batch_size=64,
+        callbacks=[EarlyStopping(monitor="val_loss", patience=15,
                                  restore_best_weights=True, verbose=0)],
         verbose=0,
     )

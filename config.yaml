@@ -10,17 +10,23 @@ obsidian:
 proyecto:
   nombre: Trading Agents NQ
 sistema:
-  modo_aprendizaje: true    # true = sin restricciones — CAMBIAR A false antes de cuenta real
-  max_ops_dia: 999          # sin limite en modo aprendizaje (normal: 3)
   confianza_minima: 0.45
   max_drawdown_dia: 0.1
+  max_ops_dia: 999
+  modo_actual: aprendizaje  # aprendizaje | transicion | real
+  modo_aprendizaje: true    # deprecated: usar modo_actual
   session_agent_activo: false
+apex_reglas:
+  activo: false             # se activa cuando llegue a Apex
+  max_perdida_diaria: 1500
+  max_perdida_total: 2500
+  max_contratos: 1
 trading:
   capital_inicial: 10000
   valor_tick_mnq: 0.5
 trailing_stop:
   modo: experimental
-  nivel_actual: 100
+  nivel_actual: 150
   niveles_prueba:
   - 50
   - 75
@@ -30,8 +36,14 @@ trailing_stop:
   ops_por_nivel: 3
   resultados:
     nivel_100:
-      ganancia_capturada_pct: 24.5
-      max_ganancia_total_pts: 152.75
-      ops: 2
-      pnl_promedio: 152.75
-      pnl_total: 305.5
+      ganancia_capturada_pct: 19.3
+      max_ganancia_total_pts: 189.25
+      ops: 3
+      pnl_promedio: 126.17
+      pnl_total: 378.5
+    nivel_125:
+      ganancia_capturada_pct: 45.0
+      max_ganancia_total_pts: 176.75
+      ops: 3
+      pnl_promedio: 117.83
+      pnl_total: 353.5

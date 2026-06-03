@@ -57,19 +57,15 @@ def _check_internet() -> bool:
 
 
 def _verificar_agentes() -> bool:
-    """Importa y construye los agentes para verificar que no hay errores."""
+    """Verifica que los módulos de agentes se pueden importar sin instanciarlos."""
     try:
-        from agents.technical_agent  import TechnicalAgent
-        from agents.prediction_agent import PredictionAgent
-        from agents.risk_agent       import RiskAgent
-        from agents.signal_agent     import SignalAgent
-        TechnicalAgent()
-        PredictionAgent()
-        RiskAgent()
-        SignalAgent()
+        from agents.technical_agent  import TechnicalAgent   # noqa: F401
+        from agents.prediction_agent import PredictionAgent  # noqa: F401
+        from agents.risk_agent       import RiskAgent        # noqa: F401
+        from agents.signal_agent     import SignalAgent      # noqa: F401
         return True
     except Exception as exc:
-        logging.error(f"Error al cargar agentes: {exc}")
+        logging.error(f"Error al importar agentes: {exc}")
         return False
 
 

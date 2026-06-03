@@ -7,20 +7,20 @@ from agents.base import AgentBase
 
 REGIMENES = {
     "TENDENCIA_ALCISTA_FUERTE": {
-        "favorecidas":    ["EMA", "FirstPullback"],
+        "favorecidas":    ["ORB"],
         "desfavorecidas": ["VWAP"],
     },
     "TENDENCIA_BAJISTA_FUERTE": {
-        "favorecidas":    ["EMA", "FirstPullback"],
+        "favorecidas":    ["ORB"],
         "desfavorecidas": ["VWAP"],
     },
     "RANGO_LATERAL": {
         "favorecidas":    ["VWAP", "SupplyDemand"],
-        "desfavorecidas": ["EMA"],
+        "desfavorecidas": ["ORB"],
     },
     "SOBREEXTENDIDO": {
         "favorecidas":    ["VWAP"],
-        "desfavorecidas": ["EMA", "FirstPullback", "ORB"],
+        "desfavorecidas": ["ORB"],
     },
     "ALTA_VOLATILIDAD": {
         "favorecidas":    [],
@@ -153,10 +153,14 @@ class RegimeAgent(AgentBase):
     @staticmethod
     def _hold(razon: str) -> dict:
         return {
-            "regimen":                "RANGO_LATERAL",
-            "confianza":              0.0,
+            "regimen":                    "RANGO_LATERAL",
+            "confianza":                  0.0,
             "estrategias_favorecidas":    [],
             "estrategias_desfavorecidas": [],
-            "ajuste_tamanio":         1.0,
-            "explicacion":            razon,
+            "ajuste_tamanio":             1.0,
+            "rsi":                        50.0,
+            "atr":                        0.0,
+            "atr_avg20":                  0.0,
+            "cambio_3h_pct":              0.0,
+            "explicacion":                razon,
         }

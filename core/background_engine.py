@@ -58,7 +58,7 @@ def _leer_max_drawdown() -> float:
 def _es_modo_aprendizaje() -> bool:
     try:
         cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
-        return bool(cfg.get("sistema", {}).get("modo_aprendizaje", False))
+        return cfg.get("sistema", {}).get("modo_actual", "aprendizaje") == "aprendizaje"
     except Exception:
         return False
 
@@ -271,7 +271,7 @@ class BackgroundEngine:
             try:
                 actualizar_heartbeat(precio=precio_actual, timestamp_vela=ts)
                 timestamp_hb = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-                print(f"[HEARTBEAT] Actualizado: {timestamp_hb}")
+                logger.debug("[HEARTBEAT] Actualizado: %s", timestamp_hb)
             except Exception as exc:
                 logger.warning(f"heartbeat error: {exc}")
 

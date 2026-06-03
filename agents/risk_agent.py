@@ -1,36 +1,45 @@
 import sys
 import yaml
+import logging
 from pathlib import Path
 from datetime import datetime
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import pytz
 import pandas_ta as ta
 from agents.base import AgentBase
 from data.db import connect
 from data.yfinance_loader import cargar_dataframe
 
-# NQ/MNQ tick size en puntos
+logger = logging.getLogger("ATLAS")
+
 TICK_SIZE = 0.25
+EASTERN   = pytz.timezone("America/New_York")
+_CFG_PATH = Path(__file__).parent.parent / "config.yaml"
 
 
 class RiskAgent(AgentBase):
     def __init__(self):
         super().__init__("RiskAgent")
-        cfg_path = Path(__file__).parent.parent / "config.yaml"
-        with open(cfg_path) as f:
-            cfg = yaml.safe_load(f)
-        self.capital = float(cfg["trading"]["capital_inicial"])
+        cfg = yaml.safe_load(_CFG_PATH.read_text())
+        self.capital        = float(cfg["trading"]["capital_inicial"])
         self.valor_por_tick = float(cfg["trading"]["valor_tick_mnq"])
-        self.max_drawdown_pct = float(cfg.get("sistema", {}).get("max_drawdown_dia", 0.03))
-        self.modo_aprendizaje = bool(cfg.get("sistema", {}).get("modo_aprendizaje", False))
+
+    # ── Helpers de config ─────────────────────────────────────────────────────
+
+    def _cfg(self) -> dict:
+        return yaml.safe_load(_CFG_PATH.read_text())
+
+    def _modo_actual(self) -> str:
+        return self._cfg().get("sistema", {}).get("modo_actual", "aprendizaje")
+
+    def _apex_cfg(self) -> dict:
+        return self._cfg().get("apex_reglas", {})
+
+    # ── P&L ──────────────────────────────────────────────────────────────────
 
     def _drawdown_hoy(self, precio_actual: float | None = None) -> float:
-        """PnL realizado del día + PnL flotante de ops abiertas.
-
-        Sin precio_actual solo cuenta trades cerrados (comportamiento anterior).
-        Con precio_actual suma el P&L flotante de todas las ops abiertas para
-        reflejar la exposición real al riesgo en tiempo real.
-        """
+        """PnL realizado del día + PnL flotante de ops abiertas."""
         today = datetime.utcnow().strftime("%Y-%m-%d")
         with connect() as conn:
             row = conn.execute(
@@ -48,33 +57,41 @@ class RiskAgent(AgentBase):
                 ).fetchall()
                 for entrada, direccion in ops:
                     e = float(entrada or 0)
-                    if direccion == "BUY":
-                        pnl_flotante += (precio_actual - e) * 2.0
-                    else:
-                        pnl_flotante += (e - precio_actual) * 2.0
+                    pnl_flotante += (precio_actual - e) * 2.0 if direccion == "BUY" \
+                                    else (e - precio_actual) * 2.0
 
         return pnl_cerrado + pnl_flotante
+
+    def _drawdown_total(self) -> float:
+        """PnL acumulado de TODAS las operaciones cerradas (para límite Apex total)."""
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(pnl), 0.0) FROM trades WHERE pnl IS NOT NULL"
+            ).fetchone()
+        return float(row[0])
+
+    # ── Horario ───────────────────────────────────────────────────────────────
+
+    def _pasadas_245pm_et(self) -> bool:
+        """True si el horario ET supera las 14:45 (cierre en transicion y real)."""
+        now_et = datetime.now(EASTERN)
+        return now_et.hour > 14 or (now_et.hour == 14 and now_et.minute >= 45)
+
+    # ── analizar ─────────────────────────────────────────────────────────────
 
     def analizar(self, df):
         if len(df) < 20:
             raise ValueError("Se necesitan al menos 20 velas para calcular ATR.")
 
-        # Precio actual del df más fresco (1m o 1h según lo que pase el motor)
         precio_actual = float(df["close"].iloc[-1])
 
-        # ATR siempre en velas 1h para dimensionar stops correctamente.
-        # Con 1m: ATR~6 pts → stop 12 pts (se dispara con cualquier tick).
-        # Con 1d: ATR~490 pts → stop 980 pts (absurdo para intraday).
         df_1h = cargar_dataframe(50, interval="1h")
-        if len(df_1h) >= 20:
-            atr_df = df_1h
-        else:
-            atr_df = df.copy()
+        atr_df = df_1h if len(df_1h) >= 20 else df.copy()
 
         atr_series = ta.atr(atr_df["high"], atr_df["low"], atr_df["close"], length=14)
         atr = float(atr_series.iloc[-1])
 
-        riesgo_max  = self.capital * 0.01       # 1 % del capital
+        riesgo_max  = self.capital * 0.01
         stop_puntos = 2 * atr
         take_puntos = 3 * atr
 
@@ -82,34 +99,83 @@ class RiskAgent(AgentBase):
         tamano = riesgo_max / (stop_ticks * self.valor_por_tick)
         tamano = max(1, round(tamano))
 
-        # BUY: stop debajo, take arriba
-        stop_loss_buy   = round(precio_actual - stop_puntos, 2)
-        take_profit_buy = round(precio_actual + take_puntos, 2)
-        # SELL: stop arriba, take debajo
+        stop_loss_buy    = round(precio_actual - stop_puntos, 2)
+        take_profit_buy  = round(precio_actual + take_puntos, 2)
         stop_loss_sell   = round(precio_actual + stop_puntos, 2)
         take_profit_sell = round(precio_actual - take_puntos, 2)
 
         drawdown = self._drawdown_hoy(precio_actual)
+        modo     = self._modo_actual()
 
-        if self.modo_aprendizaje:
-            operar     = True
-            explicacion = (
-                f"[Aprendizaje] Riesgo OK sin restricciones. "
-                f"Tamaño: {tamano} contrato(s). "
-                f"Stop: {stop_puntos:.1f} pts | Target: {take_puntos:.1f} pts | ATR: {atr:.1f}."
-            )
-        else:
-            limite_drawdown = self.capital * self.max_drawdown_pct
-            operar = drawdown > -limite_drawdown
-            if operar:
+        # ── Lógica por modo ───────────────────────────────────────────────────
+
+        if modo == "aprendizaje":
+            limite = self.capital * 0.10          # 10 %
+            if drawdown <= -limite:
+                operar = False
                 explicacion = (
-                    f"Riesgo OK. Tamaño: {tamano} contrato(s). "
-                    f"Stop: {stop_puntos:.1f} pts | Target: {take_puntos:.1f} pts | ATR: {atr:.1f}."
+                    f"[Aprendizaje] BLOQUEADO. Drawdown ${drawdown:.2f} "
+                    f"supera límite ${-limite:.0f} (10%)."
                 )
             else:
+                operar = True
                 explicacion = (
-                    f"Operación BLOQUEADA. Drawdown del día: ${drawdown:.2f} "
-                    f"supera límite de ${-limite_drawdown:.2f}."
+                    f"[Aprendizaje] Riesgo OK. Tamaño: {tamano} contrato(s). "
+                    f"Stop: {stop_puntos:.1f} pts | Target: {take_puntos:.1f} pts | "
+                    f"ATR: {atr:.1f}."
+                )
+
+        elif modo == "transicion":
+            limite    = self.capital * 0.05       # 5 %
+            cierre_et = self._pasadas_245pm_et()
+            if drawdown <= -limite:
+                operar = False
+                explicacion = (
+                    f"[Transicion] BLOQUEADO. Drawdown ${drawdown:.2f} "
+                    f"supera límite ${-limite:.0f} (5%)."
+                )
+            elif cierre_et:
+                operar = False
+                explicacion = "[Transicion] BLOQUEADO. Pasadas las 14:45 ET — sin nuevas entradas."
+            else:
+                operar = True
+                explicacion = (
+                    f"[Transicion] Riesgo OK. Tamaño: {tamano} contrato(s). "
+                    f"Stop: {stop_puntos:.1f} pts | Target: {take_puntos:.1f} pts | "
+                    f"ATR: {atr:.1f}."
+                )
+
+        else:  # modo == "real" — reglas Apex completas
+            apex          = self._apex_cfg()
+            max_dd_dia    = float(apex.get("max_perdida_diaria", 1500))
+            max_dd_total  = float(apex.get("max_perdida_total",  2500))
+            max_contratos = int(apex.get("max_contratos", 1))
+            dd_total      = self._drawdown_total()
+            cierre_et     = self._pasadas_245pm_et()
+            tamano        = min(tamano, max_contratos)
+
+            if drawdown <= -max_dd_dia:
+                operar = False
+                explicacion = (
+                    f"[Real/Apex] BLOQUEADO. Pérdida diaria ${drawdown:.2f} "
+                    f"supera límite ${-max_dd_dia:.0f}."
+                )
+            elif dd_total <= -max_dd_total:
+                operar = False
+                explicacion = (
+                    f"[Real/Apex] BLOQUEADO. Pérdida total ${dd_total:.2f} "
+                    f"supera límite ${-max_dd_total:.0f}."
+                )
+            elif cierre_et:
+                operar = False
+                explicacion = "[Real/Apex] BLOQUEADO. Pasadas las 14:45 ET — sin nuevas entradas."
+            else:
+                operar = True
+                explicacion = (
+                    f"[Real/Apex] Riesgo OK. Tamaño: {tamano} contrato(s) "
+                    f"(máx Apex: {max_contratos}). "
+                    f"Stop: {stop_puntos:.1f} pts | Target: {take_puntos:.1f} pts | "
+                    f"ATR: {atr:.1f}."
                 )
 
         output = {
@@ -123,6 +189,7 @@ class RiskAgent(AgentBase):
             "take_puntos":      round(take_puntos, 2),
             "drawdown_hoy":     round(drawdown, 2),
             "operar":           operar,
+            "modo":             modo,
             "explicacion":      explicacion,
         }
 
