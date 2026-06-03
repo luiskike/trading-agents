@@ -26,6 +26,9 @@ W  = "\033[97m"   # blanco brillante
 DM = "\033[2m"    # dim
 B  = "\033[1m"    # negrita
 Z  = "\033[0m"    # reset
+# Fondos para mensajes de cierre de operación
+BG_WIN  = "\033[42m\033[30m"   # fondo verde, texto negro
+BG_LOSS = "\033[41m\033[97m"   # fondo rojo,  texto blanco brillante
 
 _state: dict = {"op": None}  # cache de la operacion abierta actual
 
@@ -231,8 +234,8 @@ def format_line(raw: str) -> str | None:
             pnl = re.search(r"PnL: ([+-][\d.]+)", msg)
             pnl_s = pnl.group(1) if pnl else "?"
             win = pnl_s.startswith("+") if pnl_s != "?" else "WIN" in msg
-            col, icon = (G, "✓ WIN") if win else (R, "✗ LOSS")
-            return f"{col}{B}  [{t}] {icon} — Operacion #{trade_id} | PnL: {pnl_s}{Z}"
+            bg, icon = (BG_WIN, " WIN  ") if win else (BG_LOSS, " LOSS ")
+            return f"{B}{bg}  [{t}]{icon}— Operacion #{trade_id} | PnL: {pnl_s}  {Z}"
 
         # Vela nueva (fallback cuando no hay linea Ciclo todavia)
         v = re.match(r"Vela nueva \| NQ: ([\d,]+\.?\d*)", msg)
