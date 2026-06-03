@@ -268,15 +268,31 @@ def contar_trades_autonomos_hoy() -> int:
     return int(row[0])
 
 
-def drawdown_autonomo_hoy() -> float:
+def drawdown_autonomo_hoy(precio_actual: float | None = None) -> float:
+    """PnL realizado autónomo del día + PnL flotante de ops abiertas."""
     today = datetime.utcnow().strftime("%Y-%m-%d")
     with connect() as conn:
         row = conn.execute(
             "SELECT COALESCE(SUM(pnl), 0.0) FROM trades "
-            "WHERE autonoma=1 AND fecha_cierre LIKE ?",
+            "WHERE autonoma=1 AND fecha_cierre LIKE ? AND pnl IS NOT NULL",
             (today + "%",)
         ).fetchone()
-    return float(row[0])
+        pnl_cerrado = float(row[0])
+
+        pnl_flotante = 0.0
+        if precio_actual is not None:
+            ops = conn.execute(
+                "SELECT precio_entrada, direccion FROM trades "
+                "WHERE fecha_cierre IS NULL AND autonoma=1"
+            ).fetchall()
+            for entrada, direccion in ops:
+                e = float(entrada or 0)
+                pnl_flotante += (
+                    (precio_actual - e) * 2.0 if direccion == "BUY"
+                    else (e - precio_actual) * 2.0
+                )
+
+    return pnl_cerrado + pnl_flotante
 
 
 def guardar_daily_lesson(fecha: str, regimen: str, estrategia: str,

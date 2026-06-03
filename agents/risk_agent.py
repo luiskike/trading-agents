@@ -24,14 +24,36 @@ class RiskAgent(AgentBase):
         self.max_drawdown_pct = float(cfg.get("sistema", {}).get("max_drawdown_dia", 0.03))
         self.modo_aprendizaje = bool(cfg.get("sistema", {}).get("modo_aprendizaje", False))
 
-    def _drawdown_hoy(self) -> float:
+    def _drawdown_hoy(self, precio_actual: float | None = None) -> float:
+        """PnL realizado del día + PnL flotante de ops abiertas.
+
+        Sin precio_actual solo cuenta trades cerrados (comportamiento anterior).
+        Con precio_actual suma el P&L flotante de todas las ops abiertas para
+        reflejar la exposición real al riesgo en tiempo real.
+        """
         today = datetime.utcnow().strftime("%Y-%m-%d")
         with connect() as conn:
             row = conn.execute(
-                "SELECT COALESCE(SUM(pnl), 0.0) FROM trades WHERE fecha_cierre >= ?",
+                "SELECT COALESCE(SUM(pnl), 0.0) FROM trades "
+                "WHERE fecha_cierre >= ? AND pnl IS NOT NULL",
                 (today,)
             ).fetchone()
-        return float(row[0])
+            pnl_cerrado = float(row[0])
+
+            pnl_flotante = 0.0
+            if precio_actual is not None:
+                ops = conn.execute(
+                    "SELECT precio_entrada, direccion FROM trades "
+                    "WHERE fecha_cierre IS NULL AND autonoma=1"
+                ).fetchall()
+                for entrada, direccion in ops:
+                    e = float(entrada or 0)
+                    if direccion == "BUY":
+                        pnl_flotante += (precio_actual - e) * 2.0
+                    else:
+                        pnl_flotante += (e - precio_actual) * 2.0
+
+        return pnl_cerrado + pnl_flotante
 
     def analizar(self, df):
         if len(df) < 20:
@@ -67,7 +89,7 @@ class RiskAgent(AgentBase):
         stop_loss_sell   = round(precio_actual + stop_puntos, 2)
         take_profit_sell = round(precio_actual - take_puntos, 2)
 
-        drawdown = self._drawdown_hoy()
+        drawdown = self._drawdown_hoy(precio_actual)
 
         if self.modo_aprendizaje:
             operar     = True

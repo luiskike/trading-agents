@@ -96,6 +96,8 @@ class BackgroundEngine:
         self._contra_ciclos: dict = {}   # trade_id → ciclos consecutivos con señal contraria
         self._trailing_nivel: dict = {}  # trade_id → nivel pts usado al abrir
         self._trailing_max: dict = {}    # trade_id → max ganancia en pts alcanzada
+        self._loss_streak: int = 0               # losses autónomos consecutivos
+        self._circuit_breaker_hasta: datetime | None = None  # pausa por racha
         logger.info("BackgroundEngine iniciado.")
 
     # ── Carga de agentes ──────────────────────────────────────────────────────
@@ -289,6 +291,21 @@ class BackgroundEngine:
         ts_eval = datetime.now().strftime("%H:%M")
         umbral = _leer_confianza_minima()
 
+        # Circuit breaker: pausar si hubo 3 losses consecutivos
+        if self._circuit_breaker_hasta is not None:
+            ahora = datetime.now(timezone.utc)
+            if ahora < self._circuit_breaker_hasta:
+                mins_resta = int((self._circuit_breaker_hasta - ahora).total_seconds() / 60)
+                logger.info(
+                    "[%s] Circuit breaker activo — %d losses consecutivos. "
+                    "Pausa: %d min restantes.",
+                    ts_eval, self._loss_streak, mins_resta)
+                return
+            else:
+                logger.info("[%s] Circuit breaker liberado. Reanudando entradas.", ts_eval)
+                self._circuit_breaker_hasta = None
+                self._loss_streak = 0
+
         # Verificar operación abierta
         abiertos = obtener_trades_autonomos_abiertos()
         if abiertos:
@@ -317,7 +334,7 @@ class BackgroundEngine:
                 )
                 return
 
-            dd = drawdown_autonomo_hoy()
+            dd = drawdown_autonomo_hoy(precio)   # incluye PnL flotante
             if dd <= -MAX_DRAWDOWN_DIA:
                 logger.info(
                     f"[{ts_eval}] Evaluando entrada: Señal: {senal} | "
@@ -582,6 +599,21 @@ class BackgroundEngine:
                                   {"trade_id": trade_id, "pnl": pnl, "motivo": motivo})
                     notify_trade_closed(pnl, motivo, trade_id, estrategia or "")
                     self.update_models_incrementally(motivo, pnl)
+
+                    # Circuit breaker: contar losses consecutivos autónomos
+                    if pnl < 0:
+                        self._loss_streak += 1
+                        if self._loss_streak >= 3:
+                            self._circuit_breaker_hasta = (
+                                datetime.now(timezone.utc) + timedelta(hours=2)
+                            )
+                            logger.warning(
+                                "CIRCUIT BREAKER: %d losses consecutivos — "
+                                "pausando nuevas entradas 2 horas hasta %s UTC",
+                                self._loss_streak,
+                                self._circuit_breaker_hasta.strftime("%H:%M"))
+                    else:
+                        self._loss_streak = 0  # WIN resetea la racha
 
                     # Registrar resultado en el experimentador
                     try:
