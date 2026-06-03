@@ -98,6 +98,7 @@ class BackgroundEngine:
         self._trailing_max: dict = {}    # trade_id → max ganancia en pts alcanzada
         self._loss_streak: int = 0               # losses autónomos consecutivos
         self._circuit_breaker_hasta: datetime | None = None  # pausa por racha
+        self._reentrenamiento_ejecutado: bool = False
         logger.info("BackgroundEngine iniciado.")
 
     # ── Carga de agentes ──────────────────────────────────────────────────────
@@ -663,9 +664,14 @@ class BackgroundEngine:
                           f"Resultado registrado: {resultado} | PnL: {pnl:+.2f}",
                           {"resultado": resultado, "pnl": pnl})
 
-            # Disparar reentrenamiento cada 20 operaciones cerradas
+            # Disparar reentrenamiento cada MIN_TRADES operaciones cerradas.
+            # El reset va ANTES del trigger para que el ciclo n=20 dispare y
+            # luego quede bloqueado; el siguiente reset ocurre en n=40.
             from training.retrain_scheduler import MIN_TRADES
-            if n_cerrados >= MIN_TRADES and n_cerrados % MIN_TRADES == 0:
+            if n_cerrados % MIN_TRADES == 0 and n_cerrados > 0:
+                self._reentrenamiento_ejecutado = False
+            if n_cerrados >= MIN_TRADES and not self._reentrenamiento_ejecutado:
+                self._reentrenamiento_ejecutado = True
                 logger.info(
                     f"[APRENDIZAJE] {n_cerrados} operaciones cerradas — "
                     f"iniciando reentrenamiento en background..."
