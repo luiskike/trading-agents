@@ -55,6 +55,7 @@ class ObsidianConsultor:
 
     # Cuántas ops recientes usar para el win rate (evita que early wins inflen el WR)
     RECENCY_WINDOW = 5
+    RECENCY_MIN    = 3  # mínimo para que el ajuste sea válido; si hay menos → neutro
 
     def _patron_similar_impl(self, direccion: str, regimen: str) -> dict:
         resultado = {"total_ops": 0, "wins": 0, "losses": 0,
@@ -103,6 +104,14 @@ class ObsidianConsultor:
         # Aplicar ventana de recencia: solo las últimas RECENCY_WINDOW ops
         recientes = ops_matches[-self.RECENCY_WINDOW:]
 
+        # Sin muestra suficiente → neutro (sin ajuste de umbral en signal_agent)
+        if len(recientes) < self.RECENCY_MIN:
+            resultado["total_ops"] = len(recientes)
+            resultado["win_rate"]  = 0.5
+            if recientes and recientes[-1]["leccion"]:
+                resultado["leccion"] = recientes[-1]["leccion"]
+            return resultado
+
         for op in recientes:
             resultado["total_ops"] += 1
             if op["res"] == "WIN":
@@ -112,8 +121,7 @@ class ObsidianConsultor:
             if op["leccion"]:
                 resultado["leccion"] = op["leccion"]
 
-        if resultado["total_ops"] > 0:
-            resultado["win_rate"] = resultado["wins"] / resultado["total_ops"]
+        resultado["win_rate"] = resultado["wins"] / resultado["total_ops"]
         return resultado
 
     # ── contexto_regimen ──────────────────────────────────────────────────────
