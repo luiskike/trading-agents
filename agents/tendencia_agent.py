@@ -65,7 +65,7 @@ class TendenciaAgent(AgentBase):
             tend_1m  = _classify(_ema_last(s1m, 9), _ema_last(s1m, 21))
 
             # Tendencia 15m — resample de 1m
-            close_15m = close_1m.resample("15T").last().dropna()
+            close_15m = close_1m.resample("15min").last().dropna()
             tend_15m  = _classify(_ema_last(close_15m, 9), _ema_last(close_15m, 21))
 
             # Tendencia 1h — últimas 25 velas del intervalo 1h
