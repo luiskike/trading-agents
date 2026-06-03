@@ -199,32 +199,38 @@ def _leer_razon_hold(conf_str: str, umbral_str: str) -> str:
     tend_1h     = d.get("tendencia_1h",      "")
     tend_cons   = d.get("tendencia_consenso","")
     tend_fuerza = float(d.get("tendencia_fuerza", 0.0))
+    conf_vol    = d.get("confirmacion_volumen", "")
+    vol_rel     = float(d.get("volumen_relativo", 1.0))
 
     # Inferir candidato original por la dirección que apuntaban score y LSTM
     if   score > 0 and prob >= 0.5:  candidato = "BUY"
     elif score < 0 and prob <= 0.5:  candidato = "SELL"
     else:                             candidato = None
 
-    # P2: TendenciaAgent bloqueó o subió umbral
+    # P2: VolumenAgent bloqueó
+    if conf_vol == "BAJISTA_FUERTE" and candidato == "BUY":
+        return f"Volumen bajista confirmado (x{vol_rel:.1f} promedio)"
+
+    # P3: TendenciaAgent bloqueó o subió umbral
     if tend_fuerza > 0.5 and tend_cons in ("BAJISTA", "ALCISTA"):
         if (candidato == "BUY"  and tend_cons == "BAJISTA") or \
            (candidato == "SELL" and tend_cons == "ALCISTA"):
             detalle = "bloqueó" if tend_fuerza > 0.7 else "umbral +30%"
             return f"Tendencia {tend_1h} {tend_cons} (fuerza {tend_fuerza:.1f}) — {detalle}"
 
-    # P3: ninguna estrategia vota a favor del candidato
+    # P4: ninguna estrategia vota a favor del candidato
     if candidato and votos:
         a_favor = sum(1 for v in votos.values() if v.get("signal") == candidato)
         if a_favor == 0:
             return f"Consenso 0/{len(votos)} votos {candidato}"
 
-    # P4: score técnico contradice la dirección
+    # P5: score técnico contradice la dirección
     if score > 0.3 and candidato == "SELL":
         return f"Score técnico alcista ({score:+.2f}) contradice SELL"
     if score < -0.3 and candidato == "BUY":
         return f"Score técnico bajista ({score:+.2f}) contradice BUY"
 
-    # P5: sin dirección candidata (score y LSTM neutros)
+    # P6: sin dirección candidata (score y LSTM neutros)
     if candidato is None:
         return "Score y LSTM neutros — sin dirección candidata"
 

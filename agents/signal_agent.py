@@ -78,6 +78,8 @@ class SignalAgent(AgentBase):
         self._tendencia_agent = TendenciaAgent()
         from agents.correlacion_agent import CorrelacionAgent
         self._correlacion_agent = CorrelacionAgent()
+        from agents.volumen_agent import VolumenAgent
+        self._volumen_agent = VolumenAgent()
 
     # ── Leer último output de un agente desde DB ──────────────────────────────
 
@@ -295,6 +297,15 @@ class SignalAgent(AgentBase):
                                     "alerta_macro": False, "resumen": ""})
             logger.debug("CorrelacionAgent signal_agent: %s", exc)
 
+        # ── Volumen ───────────────────────────────────────────────────────────
+        try:
+            volumen_out = self._volumen_agent.analizar()
+        except Exception as exc:
+            volumen_out = {"volumen_relativo": 1.0, "confirmacion": "NEUTRAL",
+                           "no_comprar": False, "no_vender": False,
+                           "movimiento_sospechoso": False}
+            logger.debug("VolumenAgent signal_agent: %s", exc)
+
         # ── Pesos dinámicos + votación de estrategias ─────────────────────────
         votos            = {}
         senal_est        = None
@@ -452,6 +463,18 @@ class SignalAgent(AgentBase):
                 logger.info("CorrelacionAgent: presión macro moderada (%d/4) — umbral → %.2f",
                             _presion, umbral_minimo)
 
+        # ── Filtro de volumen ─────────────────────────────────────────────────
+        if candidato == "BUY":
+            _vol_rel = volumen_out.get("volumen_relativo", 1.0)
+            if volumen_out.get("no_comprar"):
+                candidato = "HOLD"
+                logger.info("VolumenAgent: bajista confirmado (x%.1f vol) — BUY bloqueado",
+                            _vol_rel)
+            elif volumen_out.get("movimiento_sospechoso"):
+                umbral_minimo = min(0.95, umbral_minimo * 1.15)
+                logger.info("VolumenAgent: volumen bajo (x%.1f) — umbral → %.2f",
+                            _vol_rel, umbral_minimo)
+
         # Veto consenso cero: ninguna estrategia apoya la dirección del candidato.
         # (OP#14: consenso 0/3 — todas HOLD. OP#20: SupplyDemand SELL vs candidato BUY)
         if candidato in ("BUY", "SELL"):
@@ -525,6 +548,8 @@ class SignalAgent(AgentBase):
             "correlacion_tnx":    correlacion_out.get("tnx_cambio",      0.0),
             "presion_bajista":    correlacion_out.get("presion_bajista",  0),
             "alerta_macro":       correlacion_out.get("alerta_macro",     False),
+            "volumen_relativo":   volumen_out.get("volumen_relativo",   1.0),
+            "confirmacion_volumen": volumen_out.get("confirmacion",     "NEUTRAL"),
         }
 
         self.guardar_output(output, confianza)

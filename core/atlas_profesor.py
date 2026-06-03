@@ -63,7 +63,7 @@ class ATLASProfesor:
         """Devuelve los últimos outputs de cada agente en torno a la apertura."""
         agentes = ["TechnicalAgent", "PredictionAgent", "SignalAgent",
                    "RegimeAgent", "SessionAgent", "TendenciaAgent",
-                   "CorrelacionAgent", "MacroAgent"]
+                   "CorrelacionAgent", "MacroAgent", "VolumenAgent"]
         resultado = {}
         with self._db() as conn:
             for nombre in agentes:
@@ -255,6 +255,9 @@ class ATLASProfesor:
         corr_dxy    = corr.get("dxy_cambio",      0.0)
         corr_pres   = corr.get("presion_bajista",  0)
         vix_val     = macro_obs.get("vix_actual",  0.0)
+        vol_out     = outputs.get("VolumenAgent", {})
+        vol_rel_val = vol_out.get("volumen_relativo", 0.0)
+        vol_conf    = vol_out.get("confirmacion",     "—")
         estrategia  = trade.get("estrategia_principal") or sig.get("estrategia_lider") or "?"
         tabla_votos = self._tabla_votos(outputs)
         leccion     = self._generar_leccion(trade, outputs)
@@ -300,6 +303,10 @@ class ATLASProfesor:
 - DXY: {corr_dxy:+.2f}%
 - VIX: {vix_val:.1f}
 - Presión bajista: {corr_pres}/4
+
+## Volumen al entrar
+- Volumen relativo: {vol_rel_val:.1f}x promedio
+- Confirmación: {vol_conf}
 
 ## Votos de estrategias
 {tabla_votos}

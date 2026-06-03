@@ -488,6 +488,13 @@ class BackgroundEngine:
                 logger.debug("CorrelacionAgent check_open_trades: %s", exc)
                 correlacion_check = {"presion_bajista": 0, "alerta_macro": False}
 
+            try:
+                from agents.volumen_agent import VolumenAgent
+                volumen_check = VolumenAgent().analizar()
+            except Exception as exc:
+                logger.debug("VolumenAgent check_open_trades: %s", exc)
+                volumen_check = {"no_comprar": False, "volumen_relativo": 1.0}
+
             for row in abiertos:
                 trade_id, direccion, precio_entrada, stop, take, estrategia = row
                 precio_entrada = float(precio_entrada)
@@ -606,6 +613,21 @@ class BackgroundEngine:
                             "(%d/4) — ganancia %.0f pts",
                             ts_check, trade_id, direccion,
                             correlacion_check["presion_bajista"], ganancia_pts)
+
+                # Cierre por volumen bajista (BUY con ganancia > 30pts)
+                if not cerrar and ganancia_pts > 30 and direccion == "BUY":
+                    if volumen_check.get("no_comprar"):
+                        cerrar = True
+                        motivo = "Auto-VolumenBajista"
+                        _vr = volumen_check.get("volumen_relativo", 0)
+                        razon_cierre = (
+                            f"Volumen confirma bajista (x{_vr:.1f}) "
+                            f"con ganancia {ganancia_pts:.0f} pts"
+                        )
+                        logger.info(
+                            "[%s] Trade #%s %s: volumen confirma bajista "
+                            "(x%.1f) — cerrando con ganancia %.0f pts",
+                            ts_check, trade_id, direccion, _vr, ganancia_pts)
 
                 # Cierre por señal contraria (solo si stop/take no se activó)
                 if not cerrar:
