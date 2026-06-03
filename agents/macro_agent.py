@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytz
 import requests
+import yfinance as yf
 from agents.base import AgentBase
 from data.db import connect
 
@@ -220,6 +221,31 @@ class MacroAgent(AgentBase):
         pev = resultado.get("proximo_evento")
         psem = resultado.get("proximo_semana")
 
+        # VIX — bloquear si > 25, alertar si sube > 2 pts en la última hora
+        vix_actual    = 0.0
+        vix_cambio    = 0.0
+        alerta_vix    = False
+        no_operar_vix = False
+        try:
+            _vix = yf.download("^VIX", period="1d", interval="1m",
+                                progress=False, auto_adjust=True)
+            if not _vix.empty:
+                if hasattr(_vix.columns, "nlevels") and _vix.columns.nlevels > 1:
+                    _vix.columns = _vix.columns.get_level_values(0)
+                _vc = _vix["Close"].dropna()
+                if len(_vc) > 0:
+                    vix_actual = round(float(_vc.iloc[-1]), 2)
+                    if len(_vc) >= 60:
+                        vix_cambio = round(vix_actual - float(_vc.iloc[-60]), 2)
+                    no_operar_vix = vix_actual > 25
+                    alerta_vix    = vix_cambio > 2.0
+                    if no_operar_vix:
+                        log.warning("VIX alto: %.1f — bloqueando operaciones.", vix_actual)
+                    elif alerta_vix:
+                        log.info("Alerta VIX: +%.1f pts en la última hora.", vix_cambio)
+        except Exception as _exc:
+            log.debug("VIX download falló: %s", _exc)
+
         if not resultado["operar"] and pev:
             mins = pev["minutos_para_evento"]
             if mins > 0:
@@ -241,15 +267,28 @@ class MacroAgent(AgentBase):
         else:
             explicacion = f"✅ Sin eventos de alto impacto para el NQ esta semana."
 
+        operar_final = resultado["operar"] and not no_operar_vix
+        razon_final  = resultado["razon"]
+        if no_operar_vix:
+            razon_vix  = f"VIX alto: {vix_actual:.1f} (umbral >25)."
+            explicacion = f"⚠️ {razon_vix} {explicacion}"
+            if not resultado["razon"]:  # eventos OK pero VIX bloquea
+                razon_final = razon_vix
+        elif alerta_vix:
+            explicacion += f" ⚠️ Alerta VIX: subió +{vix_cambio:.1f} pts en la última hora."
+
         output = {
-            "operar":         resultado["operar"],
-            "razon":          resultado["razon"],
+            "operar":         operar_final,
+            "razon":          razon_final,
             "proximo_evento": pev,
             "proximo_semana": psem,
             "eventos_semana": resultado["eventos_semana"],
             "explicacion":    explicacion,
+            "vix_actual":     vix_actual,
+            "vix_cambio":     vix_cambio,
+            "alerta_vix":     alerta_vix,
         }
-        confianza = 1.0 if resultado["operar"] else 0.0
+        confianza = 1.0 if operar_final else 0.0
         self.guardar_output(output, confianza)
         return output
 

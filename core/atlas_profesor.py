@@ -62,7 +62,7 @@ class ATLASProfesor:
     def _leer_outputs_agentes(self, fecha_apertura: str) -> dict:
         """Devuelve los últimos outputs de cada agente en torno a la apertura."""
         agentes = ["TechnicalAgent", "PredictionAgent", "SignalAgent",
-                   "RegimeAgent", "SessionAgent"]
+                   "RegimeAgent", "SessionAgent", "TendenciaAgent"]
         resultado = {}
         with self._db() as conn:
             for nombre in agentes:
@@ -243,6 +243,11 @@ class ATLASProfesor:
         confianza   = float(sig.get("confianza", 0.0))
         regimen     = reg.get("regimen", "?")
         momento     = sess.get("momento", "?")
+        tend        = outputs.get("TendenciaAgent", {})
+        tend_1m_val  = tend.get("tendencia_1m",  "—")
+        tend_15m_val = tend.get("tendencia_15m", "—")
+        tend_1h_val  = tend.get("tendencia_1h",  "—")
+        tend_cons    = tend.get("consenso",       "—")
         estrategia  = trade.get("estrategia_principal") or sig.get("estrategia_lider") or "?"
         tabla_votos = self._tabla_votos(outputs)
         leccion     = self._generar_leccion(trade, outputs)
@@ -276,6 +281,12 @@ class ATLASProfesor:
 - Estrategia candidata: {estrategia}
 - Régimen: {regimen}
 - Sesión: {momento}
+
+## Tendencia al entrar
+- 1min: {tend_1m_val}
+- 15min: {tend_15m_val}
+- 1h: {tend_1h_val}
+- Consenso: {tend_cons}
 
 ## Votos de estrategias
 {tabla_votos}

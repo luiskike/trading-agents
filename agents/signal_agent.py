@@ -74,6 +74,8 @@ class SignalAgent(AgentBase):
         self._regime_agent  = RegimeAgent()
         self._session_agent = SessionAgent()
         self._macro_agent   = MacroAgent()
+        from agents.tendencia_agent import TendenciaAgent
+        self._tendencia_agent = TendenciaAgent()
 
     # ── Leer último output de un agente desde DB ──────────────────────────────
 
@@ -274,6 +276,14 @@ class SignalAgent(AgentBase):
             self.guardar_output(output, 0.0)
             return output
 
+        # ── Tendencia multi-timeframe ─────────────────────────────────────────
+        try:
+            tendencia_out = self._tendencia_agent.analizar()
+        except Exception as exc:
+            tendencia_out = {"tendencia_1m": "NEUTRAL", "tendencia_15m": "NEUTRAL",
+                             "tendencia_1h": "NEUTRAL", "consenso": "NEUTRAL", "fuerza": 0.0}
+            logger.debug("TendenciaAgent signal_agent: %s", exc)
+
         # ── Pesos dinámicos + votación de estrategias ─────────────────────────
         votos            = {}
         senal_est        = None
@@ -398,6 +408,23 @@ class SignalAgent(AgentBase):
             except Exception as exc:
                 logger.debug("ObsidianConsultor signal_agent: %s", exc)
 
+        # ── Filtro de tendencia multi-timeframe ──────────────────────────────
+        if candidato in ("BUY", "SELL"):
+            _cons   = tendencia_out.get("consenso", "NEUTRAL")
+            _fuerza = float(tendencia_out.get("fuerza", 0.0))
+            if candidato == "BUY" and _cons == "BAJISTA":
+                if _fuerza > 0.7:
+                    candidato = "HOLD"
+                    logger.info("TendenciaAgent: bajista fuerte (%.1f) — BUY bloqueado", _fuerza)
+                elif _fuerza > 0.5:
+                    umbral_minimo = min(0.95, umbral_minimo * 1.3)
+                    logger.info("TendenciaAgent: bajista moderado (%.1f) — umbral → %.2f",
+                                _fuerza, umbral_minimo)
+            elif candidato == "SELL" and _cons == "ALCISTA":
+                if _fuerza > 0.7:
+                    candidato = "HOLD"
+                    logger.info("TendenciaAgent: alcista fuerte (%.1f) — SELL bloqueado", _fuerza)
+
         # Veto consenso cero: si ninguna estrategia votó BUY/SELL, no entrar
         # (lección OP#14: consenso 0/3 con F1+F2 solos no es suficiente)
         if candidato in ("BUY", "SELL"):
@@ -460,6 +487,11 @@ class SignalAgent(AgentBase):
             "razon_completa":     razon_completa,
             "ajuste_tamanio":     regime_out.get("ajuste_tamanio", 1.0),
             "desglose_confianza": desglose,
+            "tendencia_1m":       tendencia_out.get("tendencia_1m",  "NEUTRAL"),
+            "tendencia_15m":      tendencia_out.get("tendencia_15m", "NEUTRAL"),
+            "tendencia_1h":       tendencia_out.get("tendencia_1h",  "NEUTRAL"),
+            "tendencia_consenso": tendencia_out.get("consenso",      "NEUTRAL"),
+            "tendencia_fuerza":   tendencia_out.get("fuerza",        0.0),
         }
 
         self.guardar_output(output, confianza)

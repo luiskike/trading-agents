@@ -250,8 +250,17 @@ class BackgroundEngine:
                 f"Vela {ts} | NQ: {precio_actual:,.2f} | Señal: {senal} {confianza:.0%}",
                 {"senal": senal, "confianza": confianza, "precio": precio_actual},
             )
+            tend_1h_log   = sig_out.get("tendencia_1h", "")
+            tend_cons_log = sig_out.get("tendencia_consenso", "")
+            tend_suffix   = ""
+            if tend_1h_log and tend_1h_log != "NEUTRAL":
+                if (senal == "BUY"  and tend_1h_log == "BAJISTA") or \
+                   (senal == "SELL" and tend_1h_log == "ALCISTA"):
+                    tend_suffix = f" | Tend1h: {tend_1h_log} ← alerta"
+                elif tend_cons_log not in ("", "NEUTRAL", "MIXTO"):
+                    tend_suffix = f" | Tend: {tend_cons_log}"
             logger.info(
-                f"Ciclo: NQ {precio_actual:,.2f} | {senal} {confianza:.0%} / {umbral:.0%} umbral{sufijo}"
+                f"Ciclo: NQ {precio_actual:,.2f} | {senal} {confianza:.0%} / {umbral:.0%} umbral{sufijo}{tend_suffix}"
             )
 
             if not entra:
@@ -465,6 +474,13 @@ class BackgroundEngine:
             precio_actual = float(df_raw["Close"].iloc[-1])
             ts_check = datetime.now().strftime("%H:%M")
 
+            try:
+                from agents.tendencia_agent import TendenciaAgent
+                tendencia_check = TendenciaAgent().analizar()
+            except Exception as exc:
+                logger.debug("TendenciaAgent check_open_trades: %s", exc)
+                tendencia_check = {"tendencia_1h": "NEUTRAL"}
+
             for row in abiertos:
                 trade_id, direccion, precio_entrada, stop, take, estrategia = row
                 precio_entrada = float(precio_entrada)
@@ -552,6 +568,21 @@ class BackgroundEngine:
                                     regimen_db, estrategia, ganancia_pts)
                     except Exception as exc:
                         logger.debug("ObsidianConsultor check_open_trades: %s", exc)
+
+                # Cierre por cambio de tendencia 1h (ganancia > 30pts)
+                if not cerrar and ganancia_pts > 30:
+                    tend_1h = tendencia_check.get("tendencia_1h", "NEUTRAL")
+                    if (direccion == "BUY"  and tend_1h == "BAJISTA") or \
+                       (direccion == "SELL" and tend_1h == "ALCISTA"):
+                        cerrar = True
+                        motivo = "Auto-CambioTendencia"
+                        razon_cierre = (
+                            f"Tendencia 1h {tend_1h} con ganancia {ganancia_pts:.0f} pts"
+                        )
+                        logger.info(
+                            "[%s] Trade #%s %s: tendencia 1h %s — "
+                            "cerrando con ganancia %.0f pts",
+                            ts_check, trade_id, direccion, tend_1h, ganancia_pts)
 
                 # Cierre por señal contraria (solo si stop/take no se activó)
                 if not cerrar:
