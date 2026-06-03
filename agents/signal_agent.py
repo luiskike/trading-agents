@@ -76,6 +76,8 @@ class SignalAgent(AgentBase):
         self._macro_agent   = MacroAgent()
         from agents.tendencia_agent import TendenciaAgent
         self._tendencia_agent = TendenciaAgent()
+        from agents.correlacion_agent import CorrelacionAgent
+        self._correlacion_agent = CorrelacionAgent()
 
     # ── Leer último output de un agente desde DB ──────────────────────────────
 
@@ -284,6 +286,15 @@ class SignalAgent(AgentBase):
                              "tendencia_1h": "NEUTRAL", "consenso": "NEUTRAL", "fuerza": 0.0}
             logger.debug("TendenciaAgent signal_agent: %s", exc)
 
+        # ── Correlación macro (SP500 / DXY / TNX) ────────────────────────────
+        try:
+            correlacion_out = self._correlacion_agent.analizar()
+        except Exception as exc:
+            correlacion_out = dict({"sp500_cambio": 0.0, "dxy_cambio": 0.0,
+                                    "tnx_cambio": 0.0, "presion_bajista": 0,
+                                    "alerta_macro": False, "resumen": ""})
+            logger.debug("CorrelacionAgent signal_agent: %s", exc)
+
         # ── Pesos dinámicos + votación de estrategias ─────────────────────────
         votos            = {}
         senal_est        = None
@@ -425,6 +436,22 @@ class SignalAgent(AgentBase):
                     candidato = "HOLD"
                     logger.info("TendenciaAgent: alcista fuerte (%.1f) — SELL bloqueado", _fuerza)
 
+        # ── Filtro de correlación macro ───────────────────────────────────────
+        if candidato == "BUY" and correlacion_out.get("alerta_macro"):
+            _presion = correlacion_out.get("presion_bajista", 0)
+            _sp500   = correlacion_out.get("sp500_cambio",   0.0)
+            _dxy     = correlacion_out.get("dxy_cambio",     0.0)
+            logger.info("→ Macro: SP500 %+.1f%%  DXY %+.1f%%  → presión bajista %d/4",
+                        _sp500, _dxy, _presion)
+            if _presion >= 3:
+                candidato = "HOLD"
+                logger.info("CorrelacionAgent: presión macro fuerte (%d/4) — BUY bloqueado",
+                            _presion)
+            elif _presion >= 2:
+                umbral_minimo = min(0.95, umbral_minimo * 1.25)
+                logger.info("CorrelacionAgent: presión macro moderada (%d/4) — umbral → %.2f",
+                            _presion, umbral_minimo)
+
         # Veto consenso cero: ninguna estrategia apoya la dirección del candidato.
         # (OP#14: consenso 0/3 — todas HOLD. OP#20: SupplyDemand SELL vs candidato BUY)
         if candidato in ("BUY", "SELL"):
@@ -493,6 +520,11 @@ class SignalAgent(AgentBase):
             "tendencia_1h":       tendencia_out.get("tendencia_1h",  "NEUTRAL"),
             "tendencia_consenso": tendencia_out.get("consenso",      "NEUTRAL"),
             "tendencia_fuerza":   tendencia_out.get("fuerza",        0.0),
+            "correlacion_sp500":  correlacion_out.get("sp500_cambio",    0.0),
+            "correlacion_dxy":    correlacion_out.get("dxy_cambio",      0.0),
+            "correlacion_tnx":    correlacion_out.get("tnx_cambio",      0.0),
+            "presion_bajista":    correlacion_out.get("presion_bajista",  0),
+            "alerta_macro":       correlacion_out.get("alerta_macro",     False),
         }
 
         self.guardar_output(output, confianza)

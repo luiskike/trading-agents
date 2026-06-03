@@ -62,7 +62,8 @@ class ATLASProfesor:
     def _leer_outputs_agentes(self, fecha_apertura: str) -> dict:
         """Devuelve los últimos outputs de cada agente en torno a la apertura."""
         agentes = ["TechnicalAgent", "PredictionAgent", "SignalAgent",
-                   "RegimeAgent", "SessionAgent", "TendenciaAgent"]
+                   "RegimeAgent", "SessionAgent", "TendenciaAgent",
+                   "CorrelacionAgent", "MacroAgent"]
         resultado = {}
         with self._db() as conn:
             for nombre in agentes:
@@ -248,6 +249,12 @@ class ATLASProfesor:
         tend_15m_val = tend.get("tendencia_15m", "—")
         tend_1h_val  = tend.get("tendencia_1h",  "—")
         tend_cons    = tend.get("consenso",       "—")
+        corr        = outputs.get("CorrelacionAgent", {})
+        macro_obs   = outputs.get("MacroAgent", {})
+        corr_sp500  = corr.get("sp500_cambio",    0.0)
+        corr_dxy    = corr.get("dxy_cambio",      0.0)
+        corr_pres   = corr.get("presion_bajista",  0)
+        vix_val     = macro_obs.get("vix_actual",  0.0)
         estrategia  = trade.get("estrategia_principal") or sig.get("estrategia_lider") or "?"
         tabla_votos = self._tabla_votos(outputs)
         leccion     = self._generar_leccion(trade, outputs)
@@ -287,6 +294,12 @@ class ATLASProfesor:
 - 15min: {tend_15m_val}
 - 1h: {tend_1h_val}
 - Consenso: {tend_cons}
+
+## Contexto macro al entrar
+- SP500: {corr_sp500:+.2f}%
+- DXY: {corr_dxy:+.2f}%
+- VIX: {vix_val:.1f}
+- Presión bajista: {corr_pres}/4
 
 ## Votos de estrategias
 {tabla_votos}
