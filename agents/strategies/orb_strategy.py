@@ -9,8 +9,8 @@ from agents.strategies.base_strategy import BaseStrategy
 EASTERN          = pytz.timezone('America/New_York')
 SESSION_START_H  = 9    # 9:00 ET  — primera vela (incluye el open 9:30 RTH)
 SESSION_RANGE_H  = 10   # 10:00 ET — segunda vela del rango
-SIGNAL_FROM_H    = 11   # señales válidas a partir de las 11:00 ET
-SIGNAL_TO_H      = 15   # hasta las 15:00 ET
+SIGNAL_FROM_H    = 9.5  # señales válidas a partir de las 9:30 ET
+SIGNAL_TO_H      = 11.5 # hasta las 11:30 ET (lección OP#14: acotar ventana temprana)
 MIN_RANGE_PTS    = 50   # puntos mínimos para que el rango sea válido
 
 
@@ -51,8 +51,9 @@ class ORBStrategy(BaseStrategy):
         if current.dayofweek >= 5:
             return hold("ORB: fin de semana")
 
-        # Solo en la ventana de señal (11am - 15pm ET)
-        if hour < SIGNAL_FROM_H or hour >= SIGNAL_TO_H:
+        # Solo en la ventana de señal (9:30 - 11:30 ET)
+        hour_frac = hour + current.minute / 60
+        if hour_frac < SIGNAL_FROM_H or hour_frac >= SIGNAL_TO_H:
             return hold(f"ORB: fuera de ventana de señal ({current.strftime('%H:%M')} ET)")
 
         # Velas de hoy

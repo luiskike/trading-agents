@@ -379,6 +379,18 @@ class SignalAgent(AgentBase):
             except Exception as exc:
                 logger.debug("ObsidianConsultor signal_agent: %s", exc)
 
+        # Veto consenso cero: si ninguna estrategia votó BUY/SELL, no entrar
+        # (lección OP#14: consenso 0/3 con F1+F2 solos no es suficiente)
+        if candidato in ("BUY", "SELL"):
+            votos_direccionales = [
+                v for v in votos_validos if v.get("signal") in ("BUY", "SELL")
+            ]
+            if not votos_direccionales:
+                logger.info(
+                    "Sin consenso de estrategias — HOLD forzado "
+                    "(todas votaron HOLD, candidato=%s)", candidato)
+                candidato = "HOLD"
+
         if confianza > umbral_minimo and candidato == "BUY":
             senal_final = "BUY"
         elif confianza > umbral_minimo and candidato == "SELL":

@@ -68,6 +68,24 @@ class PredictionAgent(AgentBase):
 
         # Ventana de los últimos WINDOW_LSTM períodos
         ventana = feats.values[-WINDOW_LSTM:].astype(np.float32)
+
+        # Validar NaN antes de predecir (lección OP#14: VWAP=NaN contamina la predicción)
+        nan_count = int(np.isnan(ventana).sum())
+        if nan_count > 0:
+            logger.warning(
+                "[PredictionAgent] %d NaN en features de la ventana — "
+                "retornando prob_subida=0.5 (neutro). Revisar calcular_features().",
+                nan_count)
+            output = {
+                "probabilidad_subida": 0.5,
+                "direccion_esperada":  "lateral",
+                "confianza":           0.0,
+                "modelo_activo":       False,
+                "explicacion":         f"{nan_count} features con NaN. Prediccion no confiable.",
+            }
+            self.guardar_output(output, 0.0)
+            return output
+
         X = ventana.reshape(1, WINDOW_LSTM, -1)
 
         prob = float(self.model.predict(X, verbose=0)[0][0])
