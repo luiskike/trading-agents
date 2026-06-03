@@ -13,36 +13,47 @@ from data.db import connect, crear_tablas, insertar_vela, obtener_ultimas_velas
 logger = logging.getLogger("ATLAS")
 
 
-def yf_download_seguro(ticker: str, timeout: int = 10, **kwargs):
-    """Envuelve yf.download con un límite de tiempo via threading.
+def yf_download_seguro(ticker: str, timeout: int = 7, **kwargs):
+    """Envuelve yf.download con límite de tiempo via threading y un retry.
 
-    Si yfinance no responde en `timeout` segundos devuelve None y loguea
-    un WARNING. Evita que un cuelgue de red bloquee el scheduler durante horas.
+    Intenta la descarga hasta 2 veces (espera 2s entre intentos).
+    Si ambos intentos superan `timeout` segundos devuelve None.
+    Evita que un cuelgue de red bloquee el scheduler durante horas.
     """
-    result = [None]
-    exc_holder = [None]
+    def _intento() -> tuple:
+        result     = [None]
+        exc_holder = [None]
 
-    def _target():
-        try:
-            result[0] = yf.download(ticker, **kwargs)
-        except Exception as e:
-            exc_holder[0] = e
+        def _target():
+            try:
+                result[0] = yf.download(ticker, **kwargs)
+            except Exception as e:
+                exc_holder[0] = e
 
-    t = threading.Thread(target=_target, daemon=True)
-    t.start()
-    t.join(timeout=timeout)
+        t = threading.Thread(target=_target, daemon=True)
+        t.start()
+        t.join(timeout=timeout)
+        return result[0], exc_holder[0], t.is_alive()
 
-    if t.is_alive():
-        logger.warning(
-            "yf_download_seguro: timeout %ds alcanzado para %s interval=%s — "
-            "devolviendo None",
-            timeout, ticker, kwargs.get("interval", "?"))
-        return None
+    for intento in range(1, 3):
+        data, exc, colgado = _intento()
 
-    if exc_holder[0]:
-        raise exc_holder[0]
+        if colgado:
+            logger.warning(
+                "yf_download_seguro: timeout %ds (intento %d/2) para %s interval=%s",
+                timeout, intento, ticker, kwargs.get("interval", "?"))
+            if intento < 2:
+                threading.Event().wait(2)  # pausa 2s antes del retry
+            continue
 
-    return result[0]
+        if exc:
+            raise exc
+
+        return data
+
+    logger.warning(
+        "yf_download_seguro: ambos intentos fallaron para %s — devolviendo None", ticker)
+    return None
 
 
 def _flatten_columns(df):
