@@ -197,13 +197,27 @@ def format_line(raw: str) -> str | None:
 
         # Ciclo con precio, confianza, umbral y decision de entrada
         c = re.match(
-            r"Ciclo: NQ ([\d,]+\.?\d*) \| (\w+) (\d+%) / (\d+%) umbral(?: \| (ENTRANDO))?",
+            r"Ciclo: NQ ([\d,]+\.?\d*) \| (\w+) (\d+%) / (\d+%) umbral(.*)",
             msg,
         )
         if c:
-            precio, senal, conf, umbral, entrando = (
-                c.group(1), c.group(2), c.group(3), c.group(4), c.group(5)
+            precio, senal, conf, umbral, sufijo_raw = (
+                c.group(1), c.group(2), c.group(3), c.group(4), c.group(5) or ""
             )
+            entrando = "ENTRANDO" in sufijo_raw
+
+            # Tendencia en sufijo (ej: " | Tend1h: BAJISTA ← alerta")
+            tend_part = ""
+            m_tend = re.search(r"(Tend\w+: \w+)", sufijo_raw)
+            if m_tend:
+                es_alerta = "← alerta" in sufijo_raw or "<- alerta" in sufijo_raw
+                tend_part = (
+                    f"  {R if es_alerta else Y}"
+                    f"{m_tend.group(1)}"
+                    f"{'  ⚠' if es_alerta else ''}"
+                    f"{Z}"
+                )
+
             op_suffix = ""
             op = _state["op"]
             if op:
@@ -214,11 +228,11 @@ def format_line(raw: str) -> str | None:
             if senal in ("BUY", "SELL") and entrando:
                 return (
                     f"{C}{B}  [{t}] ★ Analizando... NQ: {precio} | "
-                    f"Confianza: {conf} / {umbral} umbral | {senal} → {entrando}{op_suffix}{Z}"
+                    f"Confianza: {conf} / {umbral} umbral | {senal} → ENTRANDO{tend_part}{op_suffix}{Z}"
                 )
             return (
                 f"{G}  [{t}] ✓ Analizando... NQ: {precio} | "
-                f"Confianza: {conf} / {umbral} umbral | {senal}{op_suffix}{Z}"
+                f"Confianza: {conf} / {umbral} umbral | {senal}{tend_part}{op_suffix}{Z}"
             )
 
         # Trade abierto: "Op #N abierta | BUY 74% | ..."
