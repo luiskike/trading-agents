@@ -7,9 +7,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytz
 import requests
-import yfinance as yf
 from agents.base import AgentBase
 from data.db import connect
+from data.yfinance_loader import yf_download_seguro
 
 log = logging.getLogger("MacroAgent")
 
@@ -51,10 +51,15 @@ def _parse_hora_et(fecha_str: str, hora_str: str) -> datetime | None:
 
 
 class MacroAgent(AgentBase):
+    _VIX_TTL = 300  # refrescar VIX cada 5 min — evitar descarga en cada ciclo de 60s
+
     def __init__(self):
         super().__init__("MacroAgent")
         self._cache: list = []
         self._cache_ts: datetime | None = None
+        self._vix_actual:  float          = 0.0
+        self._vix_cambio:  float          = 0.0
+        self._vix_cache_ts: datetime | None = None
 
     # ── Descargar y guardar calendario ───────────────────────────────────────
 
@@ -221,30 +226,41 @@ class MacroAgent(AgentBase):
         pev = resultado.get("proximo_evento")
         psem = resultado.get("proximo_semana")
 
-        # VIX — bloquear si > 25, alertar si sube > 2 pts en la última hora
-        vix_actual    = 0.0
-        vix_cambio    = 0.0
+        # VIX — caché de 5 min + timeout de 10s para no bloquear el scheduler
+        vix_actual    = self._vix_actual
+        vix_cambio    = self._vix_cambio
         alerta_vix    = False
         no_operar_vix = False
-        try:
-            _vix = yf.download("^VIX", period="1d", interval="1m",
-                                progress=False, auto_adjust=True)
-            if not _vix.empty:
-                if hasattr(_vix.columns, "nlevels") and _vix.columns.nlevels > 1:
-                    _vix.columns = _vix.columns.get_level_values(0)
-                _vc = _vix["Close"].dropna()
-                if len(_vc) > 0:
-                    vix_actual = round(float(_vc.iloc[-1]), 2)
-                    if len(_vc) >= 60:
-                        vix_cambio = round(vix_actual - float(_vc.iloc[-60]), 2)
-                    no_operar_vix = vix_actual > 25
-                    alerta_vix    = vix_cambio > 2.0
-                    if no_operar_vix:
-                        log.warning("VIX alto: %.1f — bloqueando operaciones.", vix_actual)
-                    elif alerta_vix:
-                        log.info("Alerta VIX: +%.1f pts en la última hora.", vix_cambio)
-        except Exception as _exc:
-            log.debug("VIX download falló: %s", _exc)
+        _vix_necesita_refresh = (
+            self._vix_cache_ts is None or
+            (datetime.now(timezone.utc) - self._vix_cache_ts).total_seconds() > self._VIX_TTL
+        )
+        if _vix_necesita_refresh:
+            try:
+                _vix = yf_download_seguro(
+                    "^VIX", timeout=10,
+                    period="1d", interval="1m",
+                    progress=False, auto_adjust=True,
+                )
+                if _vix is not None and not _vix.empty:
+                    if hasattr(_vix.columns, "nlevels") and _vix.columns.nlevels > 1:
+                        _vix.columns = _vix.columns.get_level_values(0)
+                    _vc = _vix["Close"].dropna()
+                    if len(_vc) > 0:
+                        vix_actual = round(float(_vc.iloc[-1]), 2)
+                        if len(_vc) >= 60:
+                            vix_cambio = round(vix_actual - float(_vc.iloc[-60]), 2)
+                        self._vix_actual   = vix_actual
+                        self._vix_cambio   = vix_cambio
+                        self._vix_cache_ts = datetime.now(timezone.utc)
+                        if vix_actual > 25:
+                            log.warning("VIX alto: %.1f — bloqueando operaciones.", vix_actual)
+                        elif vix_cambio > 2.0:
+                            log.info("Alerta VIX: +%.1f pts en la última hora.", vix_cambio)
+            except Exception as _exc:
+                log.debug("VIX download falló: %s", _exc)
+        no_operar_vix = vix_actual > 25
+        alerta_vix    = vix_cambio > 2.0
 
         if not resultado["operar"] and pev:
             mins = pev["minutos_para_evento"]
