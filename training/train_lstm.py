@@ -119,12 +119,18 @@ def preparar_datos(csv_path: str | None = None):
 # ── Arquitectura ─────────────────────────────────────────────────────────────
 
 def construir_modelo(n_features):
+    l2 = tf.keras.regularizers.l2(1e-4)
     model = Sequential([
-        LSTM(64, return_sequences=True, input_shape=(WINDOW_LSTM, n_features)),
-        Dropout(0.2),
-        LSTM(32),
-        Dropout(0.2),
-        Dense(16, activation="relu"),
+        LSTM(64, return_sequences=True,
+             kernel_regularizer=l2,
+             recurrent_regularizer=l2,
+             input_shape=(WINDOW_LSTM, n_features)),
+        Dropout(0.35),
+        LSTM(32,
+             kernel_regularizer=l2,
+             recurrent_regularizer=l2),
+        Dropout(0.35),
+        Dense(16, activation="relu", kernel_regularizer=l2),
         Dense(1,  activation="sigmoid"),
     ])
     model.compile(
@@ -133,6 +139,24 @@ def construir_modelo(n_features):
         metrics=["accuracy"],
     )
     return model
+
+
+# ── Mejor accuracy activo ─────────────────────────────────────────────────────
+
+def _mejor_acc_actual() -> float:
+    """Lee el accuracy del modelo activo desde model_versions."""
+    try:
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT metricas_json FROM model_versions "
+                "WHERE agent_name='PredictionAgent' AND activo=1 "
+                "ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        if row and row[0]:
+            return float(json.loads(row[0]).get("accuracy_test", 0.5237))
+    except Exception:
+        pass
+    return 0.5237
 
 
 # ── Métricas en SQLite ───────────────────────────────────────────────────────
@@ -205,28 +229,27 @@ def main():
     y_pred      = (model.predict(X_test, verbose=0) > 0.5).astype(int).flatten()
     acc_dir     = float(np.mean(y_pred == y_test.astype(int)))
 
-    ACC_ANTERIOR = 0.5237
+    ACC_ANTERIOR = _mejor_acc_actual()
     delta = acc_test - ACC_ANTERIOR
     signo = "+" if delta >= 0 else ""
 
     print(f"\n{'='*55}")
     print(f"  Accuracy en test      : {acc_test:.4f}  ({acc_test:.1%})")
     print(f"  Accuracy direccional  : {acc_dir:.4f}  ({acc_dir:.1%})")
-    print(f"  Modelo anterior       : {ACC_ANTERIOR:.4f}  ({ACC_ANTERIOR:.1%})")
+    print(f"  Mejor modelo activo   : {ACC_ANTERIOR:.4f}  ({ACC_ANTERIOR:.1%})")
     print(f"  Diferencia            : {signo}{delta:.4f}  ({signo}{delta:.1%})")
     print(f"  Fuente datos          : {fuente}")
     print(f"{'='*55}")
 
-    if acc_test > ACC_ANTERIOR:
-        print("  MEJORA: nuevo modelo es mejor. Guardando...")
-    else:
-        print("  RESULTADO: similar o inferior al anterior. Guardando igual.")
-
     MODEL_PATH.parent.mkdir(exist_ok=True)
-    model.save(str(MODEL_PATH))
-    print(f"Modelo guardado en: {MODEL_PATH}")
-
-    guardar_metricas(acc_test, acc_dir, fuente)
+    if acc_test > ACC_ANTERIOR:
+        print("  MEJORA: guardando nuevo modelo como activo...")
+        model.save(str(MODEL_PATH))
+        print(f"  Modelo guardado en: {MODEL_PATH}")
+        guardar_metricas(acc_test, acc_dir, fuente)
+    else:
+        print(f"  SIN MEJORA: modelo actual ({ACC_ANTERIOR:.1%}) se mantiene.")
+        print(f"  Nuevo modelo NO guardado en disco.")
 
 
 if __name__ == "__main__":
