@@ -191,6 +191,55 @@ class ObsidianConsultor:
 
         return alertas
 
+    # ── contexto_modo ─────────────────────────────────────────────────────────
+
+    def contexto_modo(self, modo_actual: str) -> dict:
+        """Restricciones activas del modo y log del modo en curso."""
+        return self._cached(
+            f"modo:{modo_actual}",
+            lambda: self._contexto_modo_impl(modo_actual))
+
+    def _contexto_modo_impl(self, modo_actual: str) -> dict:
+        out = {
+            "modo":          modo_actual,
+            "drawdown_max":  None,
+            "horario_activo": False,
+            "descripcion":   "",
+            "restricciones": [],
+        }
+        try:
+            cfg      = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+            modo_cfg = cfg.get("modos", {}).get(modo_actual, {})
+            apex_cfg = cfg.get("apex_reglas", {})
+
+            out["drawdown_max"]   = modo_cfg.get("drawdown_max")
+            out["horario_activo"] = modo_cfg.get("horario_activo", False)
+            out["descripcion"]    = modo_cfg.get("descripcion", "")
+
+            dd = out["drawdown_max"]
+            if dd is not None:
+                out["restricciones"].append(f"Drawdown máx: {dd * 100:.0f}%")
+            if out["horario_activo"]:
+                ini = modo_cfg.get("horario_inicio", "09:30")
+                fin = modo_cfg.get("horario_fin",    "14:45")
+                out["restricciones"].append(f"Horario: {ini}–{fin} ET")
+            if not modo_cfg.get("overnight", True):
+                out["restricciones"].append("Sin posiciones overnight")
+            if modo_actual == "real":
+                max_dia   = modo_cfg.get("max_perdida_diaria") or apex_cfg.get("max_perdida_diaria", 1500)
+                max_total = modo_cfg.get("max_perdida_total")  or apex_cfg.get("max_perdida_total",  2500)
+                max_cont  = apex_cfg.get("max_contratos", 1)
+                out["restricciones"].append(f"Pérdida diaria máx: ${max_dia}")
+                out["restricciones"].append(f"Pérdida total máx: ${max_total}")
+                out["restricciones"].append(f"Contratos máx: {max_cont}")
+
+        except Exception as exc:
+            logger.debug("contexto_modo cfg: %s", exc)
+
+        resumen = " | ".join(out["restricciones"]) or "sin restricciones"
+        logger.info("[Modo:%s] %s — %s", modo_actual, out["descripcion"], resumen)
+        return out
+
     # ── leccion_estrategia ────────────────────────────────────────────────────
 
     def leccion_estrategia(self, estrategia: str) -> dict:

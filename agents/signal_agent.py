@@ -140,6 +140,25 @@ class SignalAgent(AgentBase):
     # ── analizar ─────────────────────────────────────────────────────────────
 
     def analizar(self, df=None):
+        # ── Modo de operación activo ──────────────────────────────────────────
+        try:
+            import yaml as _yaml
+            _cfg = _yaml.safe_load(_CFG_PATH.read_text())
+            modo_actual = _cfg.get("sistema", {}).get("modo_actual", "aprendizaje")
+        except Exception:
+            modo_actual = "aprendizaje"
+
+        if modo_actual in ("transicion", "real"):
+            try:
+                from core.obsidian_consultor import ObsidianConsultor
+                ctx_modo = ObsidianConsultor().contexto_modo(modo_actual)
+                restricciones = ctx_modo.get("restricciones", [])
+                if restricciones:
+                    logger.info("[SignalAgent] Modo %s — restricciones: %s",
+                                modo_actual, " | ".join(restricciones))
+            except Exception as exc:
+                logger.debug("contexto_modo signal_agent: %s", exc)
+
         # ── Contexto de mercado ───────────────────────────────────────────────
         try:
             regime_out = self._regime_agent.analizar(df) if df is not None else {}

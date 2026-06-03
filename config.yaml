@@ -21,6 +21,28 @@ apex_reglas:
   max_perdida_diaria: 1500
   max_perdida_total: 2500
   max_contratos: 1
+modos:
+  aprendizaje:
+    drawdown_max: 0.10
+    horario_activo: false
+    overnight: true
+    descripcion: Acumular datos sin restricciones
+  transicion:
+    drawdown_max: 0.05
+    horario_activo: true
+    horario_inicio: "09:30"
+    horario_fin: "14:45"
+    overnight: false
+    descripcion: Simular condiciones reales
+  real:
+    drawdown_max: 0.03
+    horario_activo: true
+    horario_inicio: "09:30"
+    horario_fin: "14:45"
+    overnight: false
+    max_perdida_diaria: 1500
+    max_perdida_total: 2500
+    descripcion: Reglas Apex completas
 trading:
   capital_inicial: 10000
   valor_tick_mnq: 0.5

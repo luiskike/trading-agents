@@ -33,6 +33,10 @@ class RiskAgent(AgentBase):
     def _modo_actual(self) -> str:
         return self._cfg().get("sistema", {}).get("modo_actual", "aprendizaje")
 
+    def _modo_cfg(self, modo: str) -> dict:
+        """Parámetros del modo desde config.yaml → modos.{modo}."""
+        return self._cfg().get("modos", {}).get(modo, {})
+
     def _apex_cfg(self) -> dict:
         return self._cfg().get("apex_reglas", {})
 
@@ -63,7 +67,7 @@ class RiskAgent(AgentBase):
         return pnl_cerrado + pnl_flotante
 
     def _drawdown_total(self) -> float:
-        """PnL acumulado de TODAS las operaciones cerradas (para límite Apex total)."""
+        """PnL acumulado de TODAS las operaciones cerradas (límite Apex total)."""
         with connect() as conn:
             row = conn.execute(
                 "SELECT COALESCE(SUM(pnl), 0.0) FROM trades WHERE pnl IS NOT NULL"
@@ -72,10 +76,26 @@ class RiskAgent(AgentBase):
 
     # ── Horario ───────────────────────────────────────────────────────────────
 
-    def _pasadas_245pm_et(self) -> bool:
-        """True si el horario ET supera las 14:45 (cierre en transicion y real)."""
-        now_et = datetime.now(EASTERN)
-        return now_et.hour > 14 or (now_et.hour == 14 and now_et.minute >= 45)
+    def _fuera_de_horario(self, modo_cfg: dict) -> tuple[bool, str]:
+        """(fuera_de_horario, razon). Solo relevante si modo_cfg.horario_activo=True."""
+        if not modo_cfg.get("horario_activo", False):
+            return False, ""
+
+        inicio_str = modo_cfg.get("horario_inicio", "09:30")
+        fin_str    = modo_cfg.get("horario_fin",    "14:45")
+        now_et     = datetime.now(EASTERN)
+        now_min    = now_et.hour * 60 + now_et.minute
+
+        ini_h, ini_m = map(int, inicio_str.split(":"))
+        fin_h, fin_m = map(int, fin_str.split(":"))
+        ini_min  = ini_h * 60 + ini_m
+        fin_min  = fin_h * 60 + fin_m
+
+        if now_min < ini_min:
+            return True, f"Antes de {inicio_str} ET — sin nuevas entradas."
+        if now_min >= fin_min:
+            return True, f"Pasadas las {fin_str} ET — sin nuevas entradas."
+        return False, ""
 
     # ── analizar ─────────────────────────────────────────────────────────────
 
@@ -104,18 +124,22 @@ class RiskAgent(AgentBase):
         stop_loss_sell   = round(precio_actual + stop_puntos, 2)
         take_profit_sell = round(precio_actual - take_puntos, 2)
 
-        drawdown = self._drawdown_hoy(precio_actual)
-        modo     = self._modo_actual()
+        drawdown  = self._drawdown_hoy(precio_actual)
+        modo      = self._modo_actual()
+        modo_cfg  = self._modo_cfg(modo)
+
+        fuera_horario, razon_horario = self._fuera_de_horario(modo_cfg)
 
         # ── Lógica por modo ───────────────────────────────────────────────────
 
         if modo == "aprendizaje":
-            limite = self.capital * 0.10          # 10 %
+            dd_pct = float(modo_cfg.get("drawdown_max", 0.10))
+            limite = self.capital * dd_pct
             if drawdown <= -limite:
                 operar = False
                 explicacion = (
                     f"[Aprendizaje] BLOQUEADO. Drawdown ${drawdown:.2f} "
-                    f"supera límite ${-limite:.0f} (10%)."
+                    f"supera límite ${-limite:.0f} ({dd_pct:.0%})."
                 )
             else:
                 operar = True
@@ -126,17 +150,17 @@ class RiskAgent(AgentBase):
                 )
 
         elif modo == "transicion":
-            limite    = self.capital * 0.05       # 5 %
-            cierre_et = self._pasadas_245pm_et()
+            dd_pct = float(modo_cfg.get("drawdown_max", 0.05))
+            limite = self.capital * dd_pct
             if drawdown <= -limite:
                 operar = False
                 explicacion = (
                     f"[Transicion] BLOQUEADO. Drawdown ${drawdown:.2f} "
-                    f"supera límite ${-limite:.0f} (5%)."
+                    f"supera límite ${-limite:.0f} ({dd_pct:.0%})."
                 )
-            elif cierre_et:
+            elif fuera_horario:
                 operar = False
-                explicacion = "[Transicion] BLOQUEADO. Pasadas las 14:45 ET — sin nuevas entradas."
+                explicacion = f"[Transicion] BLOQUEADO. {razon_horario}"
             else:
                 operar = True
                 explicacion = (
@@ -147,11 +171,12 @@ class RiskAgent(AgentBase):
 
         else:  # modo == "real" — reglas Apex completas
             apex          = self._apex_cfg()
-            max_dd_dia    = float(apex.get("max_perdida_diaria", 1500))
-            max_dd_total  = float(apex.get("max_perdida_total",  2500))
+            max_dd_dia    = float(modo_cfg.get("max_perdida_diaria")
+                                  or apex.get("max_perdida_diaria", 1500))
+            max_dd_total  = float(modo_cfg.get("max_perdida_total")
+                                  or apex.get("max_perdida_total",  2500))
             max_contratos = int(apex.get("max_contratos", 1))
             dd_total      = self._drawdown_total()
-            cierre_et     = self._pasadas_245pm_et()
             tamano        = min(tamano, max_contratos)
 
             if drawdown <= -max_dd_dia:
@@ -166,9 +191,9 @@ class RiskAgent(AgentBase):
                     f"[Real/Apex] BLOQUEADO. Pérdida total ${dd_total:.2f} "
                     f"supera límite ${-max_dd_total:.0f}."
                 )
-            elif cierre_et:
+            elif fuera_horario:
                 operar = False
-                explicacion = "[Real/Apex] BLOQUEADO. Pasadas las 14:45 ET — sin nuevas entradas."
+                explicacion = f"[Real/Apex] BLOQUEADO. {razon_horario}"
             else:
                 operar = True
                 explicacion = (
