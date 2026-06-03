@@ -3,6 +3,7 @@ import sys
 import os
 import re
 import time
+import json
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
@@ -168,6 +169,68 @@ def _pnl_flotante(precio: float, op: dict) -> str:
             f"Stop: {stop_dist} | Take: {take_dist} | {trailing_s}")
 
 
+def _leer_razon_hold(conf_str: str, umbral_str: str) -> str:
+    """Devuelve la razón principal por la que ATLAS mantuvo HOLD este ciclo."""
+    conf   = int(conf_str.rstrip("%"))
+    umbral = int(umbral_str.rstrip("%"))
+
+    # P1: confianza insuficiente (no llega al umbral)
+    if conf < umbral:
+        return f"Confianza bajo umbral ({conf_str} < {umbral_str})"
+
+    # Para el resto necesitamos el output del SignalAgent
+    try:
+        db  = ROOT / "storage" / "trading.db"
+        con = sqlite3.connect(str(db), timeout=3)
+        row = con.execute(
+            "SELECT output_json FROM agent_outputs "
+            "WHERE agent_name='SignalAgent' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        con.close()
+        if not row:
+            return f"Confianza {conf_str} (sin detalle)"
+        d = json.loads(row[0])
+    except Exception:
+        return f"Confianza {conf_str}"
+
+    score       = float(d.get("razon_tecnica",    0.0))
+    prob        = float(d.get("razon_predictiva", 0.5))
+    votos       = d.get("votos", {})
+    tend_1h     = d.get("tendencia_1h",      "")
+    tend_cons   = d.get("tendencia_consenso","")
+    tend_fuerza = float(d.get("tendencia_fuerza", 0.0))
+
+    # Inferir candidato original por la dirección que apuntaban score y LSTM
+    if   score > 0 and prob >= 0.5:  candidato = "BUY"
+    elif score < 0 and prob <= 0.5:  candidato = "SELL"
+    else:                             candidato = None
+
+    # P2: TendenciaAgent bloqueó o subió umbral
+    if tend_fuerza > 0.5 and tend_cons in ("BAJISTA", "ALCISTA"):
+        if (candidato == "BUY"  and tend_cons == "BAJISTA") or \
+           (candidato == "SELL" and tend_cons == "ALCISTA"):
+            detalle = "bloqueó" if tend_fuerza > 0.7 else "umbral +30%"
+            return f"Tendencia {tend_1h} {tend_cons} (fuerza {tend_fuerza:.1f}) — {detalle}"
+
+    # P3: ninguna estrategia vota a favor del candidato
+    if candidato and votos:
+        a_favor = sum(1 for v in votos.values() if v.get("signal") == candidato)
+        if a_favor == 0:
+            return f"Consenso 0/{len(votos)} votos {candidato}"
+
+    # P4: score técnico contradice la dirección
+    if score > 0.3 and candidato == "SELL":
+        return f"Score técnico alcista ({score:+.2f}) contradice SELL"
+    if score < -0.3 and candidato == "BUY":
+        return f"Score técnico bajista ({score:+.2f}) contradice BUY"
+
+    # P5: sin dirección candidata (score y LSTM neutros)
+    if candidato is None:
+        return "Score y LSTM neutros — sin dirección candidata"
+
+    return f"Confianza {conf_str} (sin señal direccional)"
+
+
 def format_line(raw: str) -> str | None:
     """Convierte una linea raw de atlas_runner en un mensaje limpio con color."""
     line = raw.rstrip()
@@ -230,10 +293,16 @@ def format_line(raw: str) -> str | None:
                     f"{C}{B}  [{t}] ★ Analizando... NQ: {precio} | "
                     f"Confianza: {conf} / {umbral} umbral | {senal} → ENTRANDO{tend_part}{op_suffix}{Z}"
                 )
-            return (
+
+            linea = (
                 f"{G}  [{t}] ✓ Analizando... NQ: {precio} | "
                 f"Confianza: {conf} / {umbral} umbral | {senal}{tend_part}{op_suffix}{Z}"
             )
+            # Razón del HOLD — solo cuando confianza >= 40% para no saturar el log
+            if senal == "HOLD" and int(conf.rstrip("%")) >= 40:
+                razon = _leer_razon_hold(conf, umbral)
+                linea += f"\n{DM}           → Razón: {razon}{Z}"
+            return linea
 
         # Trade abierto: "Op #N abierta | BUY 74% | ..."
         if "abierta" in msg:
