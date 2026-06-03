@@ -53,6 +53,9 @@ class ObsidianConsultor:
             f"patron:{direccion}:{regimen}",
             lambda: self._patron_similar_impl(direccion, regimen))
 
+    # Cuántas ops recientes usar para el win rate (evita que early wins inflen el WR)
+    RECENCY_WINDOW = 5
+
     def _patron_similar_impl(self, direccion: str, regimen: str) -> dict:
         resultado = {"total_ops": 0, "wins": 0, "losses": 0,
                      "win_rate": 0.0, "leccion": ""}
@@ -63,7 +66,8 @@ class ObsidianConsultor:
         if not ops_dir.exists():
             return resultado
 
-        ultima_leccion = ""
+        # Recopilar todas las ops que coinciden (orden cronológico por nombre de archivo)
+        ops_matches = []
         for md in sorted(ops_dir.glob("*.md")):
             try:
                 texto = md.read_text(encoding="utf-8")
@@ -82,30 +86,34 @@ class ObsidianConsultor:
                 if regimen not in texto:
                     continue
 
-                resultado["total_ops"] += 1
-
-                # Resultado WIN/LOSS
                 res_match = re.search(
                     r'\|\s*Resultado\s*\|\s*\*\*(WIN|LOSS)\*\*\s*\|', texto)
-                if res_match:
-                    if res_match.group(1) == "WIN":
-                        resultado["wins"] += 1
-                    else:
-                        resultado["losses"] += 1
+                res = res_match.group(1) if res_match else None
 
-                # Última lección
-                lec = re.search(
+                lec_match = re.search(
                     r"## Lecci[oó]n aprendida\s*\n(.*?)(?=\n##|\Z)",
                     texto, re.DOTALL)
-                if lec:
-                    ultima_leccion = lec.group(1).strip()[:200]
+                leccion = lec_match.group(1).strip()[:200] if lec_match else ""
+
+                ops_matches.append({"res": res, "leccion": leccion})
 
             except Exception:
                 pass
 
+        # Aplicar ventana de recencia: solo las últimas RECENCY_WINDOW ops
+        recientes = ops_matches[-self.RECENCY_WINDOW:]
+
+        for op in recientes:
+            resultado["total_ops"] += 1
+            if op["res"] == "WIN":
+                resultado["wins"] += 1
+            elif op["res"] == "LOSS":
+                resultado["losses"] += 1
+            if op["leccion"]:
+                resultado["leccion"] = op["leccion"]
+
         if resultado["total_ops"] > 0:
             resultado["win_rate"] = resultado["wins"] / resultado["total_ops"]
-        resultado["leccion"] = ultima_leccion
         return resultado
 
     # ── contexto_regimen ──────────────────────────────────────────────────────
