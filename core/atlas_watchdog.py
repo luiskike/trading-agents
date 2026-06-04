@@ -232,25 +232,28 @@ def _arrancar_atlas() -> int | None:
 
 
 def _reiniciar(motivo: str, estado: dict) -> bool:
-    """Mata, espera y reinicia ATLAS. Retorna True si tuvo éxito."""
-    log.warning("REINICIO: %s", motivo)
-    _escribir_status(f"REINICIANDO — {motivo}")
+    """Mata ATLAS y deja que start_atlas.bat lo reinicie via :loop.
+
+    El watchdog NO arranca instancias nuevas para evitar instancias dobles:
+      - start_atlas.bat tiene :loop que reinicia ATLAS en 10s tras un crash
+      - Si el watchdog también arrancara, habría dos instancias compitiendo
+        por el clientId=1 de IB Gateway → Error 326 en cascada
+
+    El watchdog solo mata procesos congelados. El bat gestiona el arranque.
+    """
+    log.warning("KILL: %s — start_atlas.bat reiniciara en ~10s", motivo)
+    _escribir_status(f"KILL — {motivo} — esperando reinicio del bat")
 
     _matar_atlas()
-    log.info("Esperando %ds antes de arrancar...", RESTART_WAIT_S)
-    time.sleep(RESTART_WAIT_S)
 
-    pid = _arrancar_atlas()
-    if pid:
-        ahora_iso = datetime.now(timezone.utc).isoformat()
-        estado.setdefault("reinicios", []).append(ahora_iso)
-        estado["total_reinicios"] = estado.get("total_reinicios", 0) + 1
-        estado["ultimo_reinicio"] = ahora_iso
-        estado["ultimo_motivo"]   = motivo
-        _guardar_estado(estado)
-        log.info("Reinicio #%d completado.", estado["total_reinicios"])
-        return True
-    return False
+    ahora_iso = datetime.now(timezone.utc).isoformat()
+    estado.setdefault("reinicios", []).append(ahora_iso)
+    estado["total_reinicios"] = estado.get("total_reinicios", 0) + 1
+    estado["ultimo_reinicio"] = ahora_iso
+    estado["ultimo_motivo"]   = motivo
+    _guardar_estado(estado)
+    log.info("Kill completado. El bat reiniciara ATLAS en ~10s.")
+    return True
 
 
 # ── Status visible ────────────────────────────────────────────────────────────
@@ -313,12 +316,10 @@ def main():
             time.sleep(3600)
             continue
 
-        exito = _reiniciar(motivo, estado)
-        if exito:
-            ultimo_reinicio_ts = datetime.now(timezone.utc)
-        else:
-            log.error("Reinicio falló. Reintentando en %ds.", CHECK_INTERVAL_S)
-            _escribir_status("ERROR — reinicio fallido, reintentando...")
+        _reiniciar(motivo, estado)
+        # El bat reiniciará en ~10s. Esperamos STARTUP_GRACE_S antes de
+        # volver a chequear para no detectar el proceso muerto como un nuevo fallo.
+        ultimo_reinicio_ts = datetime.now(timezone.utc)
 
 
 if __name__ == "__main__":
