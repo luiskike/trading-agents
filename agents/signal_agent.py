@@ -434,6 +434,7 @@ class SignalAgent(AgentBase):
         if candidato in ("BUY", "SELL"):
             _cons   = tendencia_out.get("consenso", "NEUTRAL")
             _fuerza = float(tendencia_out.get("fuerza", 0.0))
+            _t1h    = tendencia_out.get("tendencia_1h", "NEUTRAL")
             if candidato == "BUY" and _cons == "BAJISTA":
                 if _fuerza > 0.7:
                     candidato = "HOLD"
@@ -442,6 +443,10 @@ class SignalAgent(AgentBase):
                     umbral_minimo = min(0.95, umbral_minimo * 1.3)
                     logger.info("TendenciaAgent: bajista moderado (%.1f) — umbral → %.2f",
                                 _fuerza, umbral_minimo)
+            elif candidato == "BUY" and _t1h == "BAJISTA" and _fuerza >= 0.3:
+                umbral_minimo = min(0.95, umbral_minimo * 1.2)
+                logger.info("TendenciaAgent: 1h bajista (f=%.1f) — umbral endurecido → %.2f",
+                            _fuerza, umbral_minimo)
             elif candidato == "SELL" and _cons == "ALCISTA":
                 if _fuerza > 0.7:
                     candidato = "HOLD"

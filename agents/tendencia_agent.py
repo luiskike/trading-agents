@@ -90,7 +90,9 @@ class TendenciaAgent(AgentBase):
             elif alcistas == 0 and bajistas == 0:
                 consenso, fuerza = "NEUTRAL", 0.0
             else:
-                consenso, fuerza = "MIXTO", 0.1
+                # 1/3 timeframes con dirección: 1h tiene más peso por ser el marco dominante
+                fuerza = 0.3 if tend_1h != "NEUTRAL" else 0.1
+                consenso = "MIXTO"
 
             output = {
                 "tendencia_1m":  tend_1m,
