@@ -1,4 +1,5 @@
 """IBConnector — interfaz con Interactive Brokers via ib_insync."""
+import asyncio
 import math
 import logging
 from pathlib import Path
@@ -8,6 +9,17 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from ib_insync import IB, Future, MarketOrder
 
 logger = logging.getLogger("ATLAS")
+
+
+def _ensure_event_loop() -> None:
+    """ib_insync requiere un event loop en el thread llamante.
+    En ThreadPoolExecutor Python 3.10+ no hay loop por defecto."""
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            raise RuntimeError("loop closed")
+    except RuntimeError:
+        asyncio.set_event_loop(asyncio.new_event_loop())
 
 
 class IBConnector:
@@ -81,6 +93,7 @@ class IBConnector:
         Usa datos diferidos (type 3). Si el tick es NaN intenta la última
         barra histórica como fallback. Retorna None si no hay datos.
         """
+        _ensure_event_loop()
         try:
             contrato = self._front_month(symbol)
             ticker = self._ib.reqMktData(contrato, "", False, False)
@@ -115,6 +128,7 @@ class IBConnector:
         Coloca una orden de mercado BUY o SELL.
         Retorna el orderId de IB o None si falla.
         """
+        _ensure_event_loop()
         try:
             contrato = self._front_month(symbol)
             orden = MarketOrder(

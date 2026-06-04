@@ -260,7 +260,7 @@ class BackgroundEngine:
             confianza = float(sig_out.get("confianza", 0.0))
             estrategia = sig_out.get("estrategia_lider") or "SignalAgent"
 
-            umbral = _leer_confianza_minima()
+            umbral = float(sig_out.get("umbral_usado", _leer_confianza_minima()))
             entra = senal in ("BUY", "SELL") and confianza >= umbral
             razon_bloqueo = None
 
@@ -336,7 +336,7 @@ class BackgroundEngine:
     def auto_trade(self, senal: str, confianza: float, estrategia: str,
                    precio: float, risk_out: dict, signal_out: dict):
         ts_eval = datetime.now().strftime("%H:%M")
-        umbral = _leer_confianza_minima()
+        umbral = float(signal_out.get("umbral_usado", _leer_confianza_minima()))
 
         # Circuit breaker: pausar si hubo 3 losses consecutivos
         if self._circuit_breaker_hasta is not None:

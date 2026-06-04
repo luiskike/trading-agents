@@ -526,6 +526,7 @@ class SignalAgent(AgentBase):
         output = {
             "senal":              senal_final,
             "confianza":          round(confianza, 4),
+            "umbral_usado":       round(umbral_minimo, 4),
             "f1":                 round(f1, 4),
             "f2":                 round(f2, 4),
             "f3":                 round(f3, 4),
