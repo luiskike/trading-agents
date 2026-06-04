@@ -256,6 +256,8 @@ def format_line(raw: str) -> str | None:
         txt = m_warn.group(1)
         if _NOISE.search(txt):
             return None
+        if "IB Gateway no disponible" in txt:
+            return f"{Y}{B}  [{t}] ⚠ IB Gateway no disponible — usando yfinance{Z}"
         return f"{Y}  [{t}] ⚠ {txt[:80]}{Z}"
 
     if m_err:
@@ -330,6 +332,10 @@ def format_line(raw: str) -> str | None:
         v = re.match(r"Vela nueva \| NQ: ([\d,]+\.?\d*)", msg)
         if v:
             return f"{G}  [{t}] ✓ Analizando mercado... NQ: {v.group(1)}{Z}"
+
+        # IB Gateway status
+        if "IB Gateway conectado" in msg:
+            return f"{G}{B}  [{t}] ✅ IB Gateway conectado — precio via IB{Z}"
 
         # Scheduler arranc
         if "Scheduler iniciado" in msg:

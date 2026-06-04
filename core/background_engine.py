@@ -3,6 +3,7 @@ import sys
 import json
 import logging
 import threading
+import time
 import yaml
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -20,7 +21,10 @@ from data.db import (
     contar_trades_autonomos_hoy, drawdown_autonomo_hoy,
     actualizar_heartbeat,
 )
-from data.yfinance_loader import cargar_dataframe, descargar_historico_intradiario, yf_download_seguro
+from data.yfinance_loader import (
+    cargar_dataframe, descargar_historico_intradiario,
+    yf_download_seguro, precio_actual_nq, set_ib_connector,
+)
 from agents.technical_agent import TechnicalAgent
 from agents.prediction_agent import PredictionAgent
 from agents.risk_agent import RiskAgent
@@ -99,7 +103,35 @@ class BackgroundEngine:
         self._loss_streak: int = 0               # losses autónomos consecutivos
         self._circuit_breaker_hasta: datetime | None = None  # pausa por racha
         self._reentrenamiento_ejecutado: bool = False
+        self._ib = None   # IBConnector activo (None si broker=simulado o IB no disponible)
+        self._inicializar_ib()
         logger.info("BackgroundEngine iniciado.")
+
+    # ── Conexión IB Gateway (opcional) ───────────────────────────────────────
+
+    def _inicializar_ib(self):
+        """Conecta a IB Gateway si broker.tipo es ib_paper o ib_real."""
+        try:
+            cfg        = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+            broker_cfg = cfg.get("broker", {})
+            tipo       = broker_cfg.get("tipo", "simulado")
+            if tipo not in ("ib_paper", "ib_real"):
+                return
+            from core.ib_connector import IBConnector
+            ib = IBConnector(
+                host      = broker_cfg.get("host",      "127.0.0.1"),
+                puerto    = int(broker_cfg.get("puerto",    4002)),
+                client_id = int(broker_cfg.get("client_id", 1)),
+                cuenta    = broker_cfg.get("cuenta",    ""),
+            )
+            if ib.conectar():
+                self._ib = ib
+                set_ib_connector(ib)
+                logger.info("IB Gateway conectado — precio via IB")
+            else:
+                logger.warning("IB Gateway no disponible — usando yfinance")
+        except Exception as exc:
+            logger.warning("_inicializar_ib: %s — usando yfinance", exc)
 
     # ── Carga de agentes ──────────────────────────────────────────────────────
 
@@ -198,6 +230,11 @@ class BackgroundEngine:
             if len(df) < 60:
                 log_actividad("WARN", "ATLAS", f"Pocas velas en DB: {len(df)}")
                 return
+
+            # Precio final: IB si está conectado (más actualizado), yfinance como fallback
+            _p_ib = precio_actual_nq()
+            if _p_ib:
+                precio_actual = _p_ib
 
             resultados = {}
             for clave, agente in [
@@ -387,6 +424,28 @@ class BackgroundEngine:
             )
             trade_id = cur.lastrowid
 
+        # Colocar orden en IB paper si está disponible
+        if self._ib and self._ib.conectado:
+            try:
+                order_id = self._ib.colocar_orden(senal, cantidad=1)
+                if order_id:
+                    time.sleep(2)
+                    fill = self._ib.verificar_fill(order_id)
+                    if fill:
+                        with connect() as conn:
+                            conn.execute(
+                                "UPDATE trades SET precio_entrada=? WHERE id=?",
+                                (fill["precio_fill"], trade_id)
+                            )
+                        logger.info(
+                            "IB fill: %s @ %,.2f comision=$%.2f (op #%d)",
+                            senal, fill["precio_fill"], fill["comision"], trade_id)
+                    else:
+                        logger.warning(
+                            "IB orden #%d sin fill confirmado en 2s", order_id)
+            except Exception as exc:
+                logger.error("IB colocar_orden: %s", exc)
+
         # Registrar nivel de trailing experimental para esta op
         try:
             from core.trailing_experimentador import TrailingExperimentador
@@ -466,12 +525,10 @@ class BackgroundEngine:
                                    if k in abiertos_ids}
             senal_actual, conf_actual = self._leer_ultima_senal()
 
-            df_raw = yf_download_seguro(TICKER, timeout=10, period="1d", interval="1m", progress=False)
-            if df_raw is None or df_raw.empty:
-                logger.warning("check_open_trades: yfinance devolvió datos vacíos, omitiendo ciclo.")
+            precio_actual = precio_actual_nq()
+            if precio_actual is None:
+                logger.warning("check_open_trades: sin precio disponible, omitiendo ciclo.")
                 return
-            df_raw = _flatten(df_raw)
-            precio_actual = float(df_raw["Close"].iloc[-1])
             ts_check = datetime.now().strftime("%H:%M")
 
             try:
@@ -779,6 +836,12 @@ class BackgroundEngine:
     # ── Arranque del scheduler ────────────────────────────────────────────────
 
     def start(self):
+        # Banner de fuente de precio
+        if self._ib and self._ib.conectado:
+            logger.info("IB Gateway conectado — precio via IB")
+        else:
+            logger.warning("IB Gateway no disponible — usando yfinance")
+
         # Descarga inicial de velas 1h antes de arrancar el scheduler
         logger.info("Descargando velas 1h iniciales (7 días)...")
         self.actualizar_velas_1h()
