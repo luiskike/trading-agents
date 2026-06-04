@@ -80,6 +80,8 @@ class SignalAgent(AgentBase):
         self._correlacion_agent = CorrelacionAgent()
         from agents.volumen_agent import VolumenAgent
         self._volumen_agent = VolumenAgent()
+        from agents.day_type_agent import DayTypeAgent
+        self._day_type_agent = DayTypeAgent()
 
     # ── Leer último output de un agente desde DB ──────────────────────────────
 
@@ -306,6 +308,13 @@ class SignalAgent(AgentBase):
                            "movimiento_sospechoso": False}
             logger.debug("VolumenAgent signal_agent: %s", exc)
 
+        # ── Tipo de día ───────────────────────────────────────────────────────
+        try:
+            day_type_out = self._day_type_agent.analizar()
+        except Exception as exc:
+            day_type_out = {"day_type": "LATERAL", "score": 0, "razon": ""}
+            logger.debug("DayTypeAgent signal_agent: %s", exc)
+
         # ── Pesos dinámicos + votación de estrategias ─────────────────────────
         votos            = {}
         senal_est        = None
@@ -480,6 +489,17 @@ class SignalAgent(AgentBase):
                 logger.info("VolumenAgent: volumen bajo (x%.1f) — umbral → %.2f",
                             _vol_rel, umbral_minimo)
 
+        # ── Filtro tipo de día ────────────────────────────────────────────────
+        _day_type = day_type_out.get("day_type", "LATERAL")
+        if candidato == "BUY" and _day_type == "BAJISTA":
+            candidato = "HOLD"
+            logger.info("DayTypeAgent: dia BAJISTA (score=%d) — BUY bloqueado",
+                        day_type_out.get("score", 0))
+        elif candidato in ("BUY", "SELL") and _day_type == "LATERAL":
+            umbral_minimo = min(0.95, umbral_minimo * 1.1)
+            logger.info("DayTypeAgent: dia LATERAL (score=%d) — umbral → %.2f",
+                        day_type_out.get("score", 0), umbral_minimo)
+
         # Veto consenso cero: ninguna estrategia apoya la dirección del candidato.
         # (OP#14: consenso 0/3 — todas HOLD. OP#20: SupplyDemand SELL vs candidato BUY)
         if candidato in ("BUY", "SELL"):
@@ -556,6 +576,8 @@ class SignalAgent(AgentBase):
             "alerta_macro":       correlacion_out.get("alerta_macro",     False),
             "volumen_relativo":   volumen_out.get("volumen_relativo",   1.0),
             "confirmacion_volumen": volumen_out.get("confirmacion",     "NEUTRAL"),
+            "day_type":             day_type_out.get("day_type",         "LATERAL"),
+            "day_type_score":       day_type_out.get("score",            0),
         }
 
         self.guardar_output(output, confianza)
