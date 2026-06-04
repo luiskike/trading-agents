@@ -121,10 +121,9 @@ class BackgroundEngine:
                 return
             from core.ib_connector import IBConnector
             ib = IBConnector(
-                host      = broker_cfg.get("host",      "127.0.0.1"),
-                puerto    = int(broker_cfg.get("puerto",    4002)),
-                client_id = int(broker_cfg.get("client_id", 1)),
-                cuenta    = broker_cfg.get("cuenta",    ""),
+                host   = broker_cfg.get("host",   "127.0.0.1"),
+                puerto = int(broker_cfg.get("puerto", 4002)),
+                cuenta = broker_cfg.get("cuenta", ""),
             )
             if ib.conectar():
                 self._ib = ib

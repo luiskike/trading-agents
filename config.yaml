@@ -4,7 +4,6 @@ apex_reglas:
   max_perdida_diaria: 1500
   max_perdida_total: 2500
 broker:
-  client_id: 2
   contrato: MNQ
   cuenta: DU1234567
   host: 127.0.0.1

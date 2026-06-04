@@ -12,6 +12,10 @@ set TF_CPP_MIN_LOG_LEVEL=3
 set TF_ENABLE_ONEDNN_OPTS=0
 set PYTHONWARNINGS=ignore
 
+:: ── Limpiar instancias viejas de Python antes de arrancar ────────────────────
+taskkill /F /IM python.exe /T >nul 2>&1
+timeout /t 3 /nobreak >nul
+
 :: ── Guard: no arrancar si ya hay ATLAS corriendo ──────────────────────────────
 if exist storage\atlas.pid (
     set /p RUNNING_PID=<storage\atlas.pid

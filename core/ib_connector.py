@@ -2,6 +2,7 @@
 import asyncio
 import math
 import logging
+import os
 import threading
 from pathlib import Path
 import sys
@@ -27,11 +28,12 @@ class IBConnector:
     """Conector a IB Gateway / TWS para paper o live trading."""
 
     def __init__(self, host: str = "127.0.0.1", puerto: int = 4002,
-                 client_id: int = 1, cuenta: str = ""):
+                 client_id: int | None = None, cuenta: str = ""):
         self._ib        = IB()
         self._host      = host
         self._puerto    = puerto
-        self._client_id = client_id
+        # clientId dinámico basado en PID: cada proceso obtiene un ID único (1-999)
+        self._client_id = client_id if client_id is not None else (os.getpid() % 999 + 1)
         self._cuenta    = cuenta
         self._contratos: dict[str, object] = {}   # caché symbol → contrato calificado
         self._precio_cache: float | None   = None  # actualizado por el hilo dedicado
