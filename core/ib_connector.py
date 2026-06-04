@@ -39,31 +39,50 @@ class IBConnector:
 
     # ── Conexión ──────────────────────────────────────────────────────────────
 
-    def conectar(self) -> bool:
-        """Conecta a IB Gateway y arranca el hilo de precio persistente."""
-        try:
-            self._ib.connect(
-                self._host, self._puerto,
-                clientId=self._client_id,
-                timeout=10,
-                readonly=False,
-            )
-            self._ib.reqMarketDataType(3)   # datos diferidos sin suscripción de mercado
-            cuentas = self._ib.managedAccounts()
-            if not self._cuenta and cuentas:
-                self._cuenta = cuentas[0]
-            logger.info("IBConnector: conectado %s:%s cuenta=%s",
-                        self._host, self._puerto, self._cuenta)
+    def conectar(self, reintentos: int = 2, espera_retry: int = 18) -> bool:
+        """Conecta a IB Gateway y arranca el hilo de precio persistente.
+        Si clientId está en uso (Error 326), reintenta hasta `reintentos` veces
+        esperando `espera_retry` segundos — IB tarda ~15s en liberar la conexión."""
+        import time
+        for intento in range(1, reintentos + 2):   # +2: intento base + reintentos
+            try:
+                self._ib.connect(
+                    self._host, self._puerto,
+                    clientId=self._client_id,
+                    timeout=10,
+                    readonly=False,
+                )
+                self._ib.reqMarketDataType(3)   # datos diferidos sin suscripción de mercado
+                cuentas = self._ib.managedAccounts()
+                if not self._cuenta and cuentas:
+                    self._cuenta = cuentas[0]
+                logger.info("IBConnector: conectado %s:%s cuenta=%s",
+                            self._host, self._puerto, self._cuenta)
 
-            # Hilo daemon: suscripción persistente — nunca cancela, precio siempre fresco
-            self._hilo_precio = threading.Thread(
-                target=self._hilo_precio_loop,
-                args=("MNQ",),
-                daemon=True,
-                name="IB-precio",
-            )
-            self._hilo_precio.start()
-            return True
+                # Hilo daemon: suscripción persistente — nunca cancela, precio siempre fresco
+                self._hilo_precio = threading.Thread(
+                    target=self._hilo_precio_loop,
+                    args=("MNQ",),
+                    daemon=True,
+                    name="IB-precio",
+                )
+                self._hilo_precio.start()
+                return True
+
+            except Exception as exc:
+                msg = str(exc)
+                # Error 326 = clientId en uso — IB Gateway aún no liberó la conexión anterior
+                if "326" in msg or "clientId" in msg.lower() or "already in use" in msg.lower():
+                    if intento <= reintentos:
+                        logger.warning(
+                            "IBConnector: clientId %d en uso, reintentando en %ds "
+                            "(intento %d/%d)...",
+                            self._client_id, espera_retry, intento, reintentos)
+                        self._ib = IB()   # nuevo objeto limpio para el retry
+                        time.sleep(espera_retry)
+                        continue
+                logger.error("IBConnector.conectar: %s", exc)
+                return False
         except Exception as exc:
             logger.error("IBConnector.conectar: %s", exc)
             return False

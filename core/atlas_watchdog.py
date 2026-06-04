@@ -38,7 +38,7 @@ MAX_HEARTBEAT_AGE_S   = 300   # 5 min sin heartbeat = congelado
 INSTANCES_WINDOW_S    = 180   # ventana para contar warnings
 INSTANCES_THRESHOLD   = 3     # nº de warnings para detectar bloqueo
 MAX_RESTARTS_PER_HOUR = 5     # evitar loop de reinicios
-RESTART_WAIT_S        = 12    # esperar antes de arrancar (IB libera conexión)
+RESTART_WAIT_S        = 20    # esperar antes de arrancar (IB libera conexión en ~15s)
 STARTUP_GRACE_S       = 90    # tiempo de gracia tras reinicio (no chequear)
 
 # ── Logger ────────────────────────────────────────────────────────────────────
