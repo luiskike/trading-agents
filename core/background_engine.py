@@ -103,6 +103,8 @@ class BackgroundEngine:
         self._loss_streak: int = 0               # losses autónomos consecutivos
         self._circuit_breaker_hasta: datetime | None = None  # pausa por racha
         self._reentrenamiento_ejecutado: bool = False
+        # cooldown post ObsidianContexto: (estrategia, direccion) → {hasta, precio_cierre}
+        self._cooldown_obsidian: dict = {}
         self._ib = None   # IBConnector activo (None si broker=simulado o IB no disponible)
         self._inicializar_ib()
         logger.info("BackgroundEngine iniciado.")
@@ -352,6 +354,30 @@ class BackgroundEngine:
                 logger.info("[%s] Circuit breaker liberado. Reanudando entradas.", ts_eval)
                 self._circuit_breaker_hasta = None
                 self._loss_streak = 0
+
+        # Cooldown post ObsidianContexto: bloquea misma estrategia+dirección
+        # hasta que pasen 15 min O el precio se mueva >25 pts desde el cierre
+        clave_cd = (estrategia, senal)
+        if clave_cd in self._cooldown_obsidian:
+            cd = self._cooldown_obsidian[clave_cd]
+            ahora_cd = datetime.now(timezone.utc)
+            tiempo_ok = ahora_cd >= cd["hasta"]
+            precio_ok = abs(precio - cd["precio_cierre"]) > 25
+            if tiempo_ok or precio_ok:
+                del self._cooldown_obsidian[clave_cd]
+                logger.info(
+                    "Cooldown ObsidianContexto liberado: %s %s "
+                    "(tiempo=%s, movimiento=%.1f pts)",
+                    estrategia, senal, tiempo_ok,
+                    abs(precio - cd["precio_cierre"]))
+            else:
+                mins_resta = int((cd["hasta"] - ahora_cd).total_seconds() / 60)
+                mvmt = abs(precio - cd["precio_cierre"])
+                logger.info(
+                    "[%s] Cooldown ObsidianContexto activo: %s %s — "
+                    "%d min restantes, movimiento %.1f/25 pts",
+                    ts_eval, estrategia, senal, mins_resta, mvmt)
+                return
 
         # Verificar operación abierta
         abiertos = obtener_trades_autonomos_abiertos()
@@ -729,6 +755,17 @@ class BackgroundEngine:
                     msg = (f"Op #{trade_id} cerrada | {motivo} | "
                            f"PnL: {pnl:+.2f} | {estrategia}")
                     logger.info(msg)
+
+                    if motivo == "Auto-ObsidianContexto":
+                        clave = (estrategia, direccion)
+                        self._cooldown_obsidian[clave] = {
+                            "hasta":         datetime.now(timezone.utc) + timedelta(minutes=15),
+                            "precio_cierre": precio_actual,
+                        }
+                        logger.info(
+                            "Cooldown ObsidianContexto: %s %s bloqueado 15min "
+                            "o hasta movimiento >25pts desde %.2f",
+                            estrategia, direccion, precio_actual)
                     log_actividad("TRADE_CLOSE", estrategia or "ATLAS", msg,
                                   {"trade_id": trade_id, "pnl": pnl, "motivo": motivo})
                     notify_trade_closed(pnl, motivo, trade_id, estrategia or "")
