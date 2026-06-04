@@ -131,7 +131,10 @@ class IBConnector:
                 return x if x is not None and not math.isnan(x) and x > 0 else None
 
             precio = _v(ticker.last) or _v(ticker.close) or _v(ticker.bid)
-            self._ib.cancelMktData(contrato)
+            try:
+                self._ib.cancelMktData(contrato)
+            except Exception:
+                pass  # reqId puede no existir si el thread fue interrumpido; IB libera el slot solo
 
             if precio:
                 es_primer_precio = self._precio_cache is None
