@@ -414,6 +414,24 @@ class SignalAgent(AgentBase):
         # ── Señal final (umbral desde config.yaml:sistema:confianza_minima) ────
         umbral_minimo = _leer_umbral()
 
+        # ── Bloqueo por evento crítico (NFP/CPI/FOMC) ────────────────────────
+        if macro_out.get("evento_critico") and candidato in ("BUY", "SELL"):
+            mins      = macro_out.get("minutos_para_evento") or 0
+            ev_nombre = macro_out.get("nombre_critico", "evento crítico")
+            if mins > 0 and mins <= 30:
+                candidato = "HOLD"
+                logger.info("MacroAgent: %s en %d min — entrada bloqueada (<30 min)",
+                            ev_nombre, mins)
+            elif mins > 30 and mins <= 120:
+                umbral_minimo = min(0.95, umbral_minimo * 1.4)
+                logger.info("MacroAgent: %s en %d min — umbral endurecido → %.2f",
+                            ev_nombre, mins, umbral_minimo)
+            elif mins <= 0:
+                # post-evento: mantener bloqueo 30 min
+                candidato = "HOLD"
+                logger.info("MacroAgent: %s ocurrió hace %d min — entrada bloqueada (post-evento)",
+                            ev_nombre, abs(mins))
+
         # Ajuste Obsidian: histórico del patrón dirección/régimen
         if candidato in ("BUY", "SELL"):
             try:

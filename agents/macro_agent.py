@@ -5,6 +5,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import re
 import pytz
 import requests
 from agents.base import AgentBase
@@ -28,8 +29,18 @@ NQ_KEYWORDS = [
     "pce", "retail sales", "unemployment",
 ]
 
-BLOQUEO_ANTES_MIN  = 20   # bloquear N min antes del evento
-BLOQUEO_DESPUES_MIN = 15  # bloquear N min después del evento
+BLOQUEO_ANTES_MIN   = 20   # bloquear N min antes de cualquier evento high
+BLOQUEO_DESPUES_MIN = 15   # bloquear N min después
+VENTANA_CRITICA_MIN = 120  # ventana de alerta para eventos críticos NFP/CPI/FOMC
+
+# Ruta al bloque parseable en Obsidian
+_OBSIDIAN_WIKI = (
+    Path(__file__).parent.parent.parent / "ATLAS-Knowledge" / "Wiki" / "calendario-macro-nq.md"
+)
+
+# Keywords que clasifican un evento como "crítico" (nivel máximo)
+CRITICAL_KEYWORDS = ["nfp", "non-farm payroll", "cpi", "consumer price",
+                     "fomc", "fed interest rate", "fomc_press"]
 
 
 def _es_evento_nq(nombre: str) -> bool:
@@ -131,10 +142,49 @@ class MacroAgent(AgentBase):
             self._cache = self._cargar_cache_local()
         return self._cache
 
+    # ── Leer eventos críticos desde Obsidian ─────────────────────────────────
+
+    def _leer_criticos_obsidian(self) -> list:
+        """Parsea el bloque <!-- atlas:critical_events --> del wiki de Obsidian.
+        Retorna lista de dicts con {nombre, dt_et}."""
+        try:
+            texto = _OBSIDIAN_WIKI.read_text(encoding="utf-8")
+        except Exception as exc:
+            log.debug("_leer_criticos_obsidian: no se pudo leer wiki: %s", exc)
+            return []
+
+        # Extraer contenido entre <!-- atlas:critical_events y -->
+        match = re.search(
+            r"<!--\s*atlas:critical_events\s*\n(.*?)\n-->",
+            texto, re.DOTALL
+        )
+        if not match:
+            return []
+
+        criticos = []
+        for linea in match.group(1).splitlines():
+            linea = linea.strip()
+            if not linea:
+                continue
+            # Formato: "YYYY-MM-DD HH:MM nombre"
+            m = re.match(r"(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})\s+(\S+)", linea)
+            if not m:
+                continue
+            fecha_str, hora_str, nombre = m.group(1), m.group(2), m.group(3)
+            try:
+                dt_naive = datetime.strptime(f"{fecha_str} {hora_str}", "%Y-%m-%d %H:%M")
+                dt_et    = EASTERN.localize(dt_naive)
+                criticos.append({"nombre": nombre, "dt_et": dt_et})
+            except Exception:
+                continue
+
+        log.debug("_leer_criticos_obsidian: %d eventos críticos cargados", len(criticos))
+        return criticos
+
     # ── Verificar eventos próximos ────────────────────────────────────────────
 
     def check_upcoming_events(self, df=None) -> dict:
-        """Retorna si hay evento próximo y si se debe bloquear la operación."""
+        """Retorna si hay evento próximo, si se debe bloquear, y si hay evento crítico."""
         ahora_et = datetime.now(EASTERN)
         eventos  = self.get_weekly_events()
 
@@ -173,7 +223,51 @@ class MacroAgent(AgentBase):
                         "minutos_para_evento": int(diff_min),
                     }
 
-        # Próximo evento de la semana (informativo, aunque no bloquee)
+        # ── Evento crítico (NFP/CPI/FOMC) en ventana de 120 min ──────────────
+        evento_critico    = False
+        mins_para_critico = None
+        nombre_critico    = None
+
+        criticos = self._leer_criticos_obsidian()
+        # También buscar en los eventos semanales de ForexFactory por keywords críticos
+        for ev in eventos:
+            nombre_l = ev.get("nombre", "").lower()
+            if any(kw in nombre_l for kw in CRITICAL_KEYWORDS):
+                dt_et_ev = ev.get("dt_et")
+                if dt_et_ev:
+                    criticos.append({"nombre": ev["nombre"], "dt_et": dt_et_ev})
+
+        # Deduplicar por nombre+fecha y buscar el más próximo dentro de la ventana
+        vistos = set()
+        for ev_c in criticos:
+            dt_et_c  = ev_c["dt_et"]
+            diff_min = (dt_et_c - ahora_et).total_seconds() / 60
+            clave    = (ev_c["nombre"], dt_et_c.date())
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+
+            if 0 < diff_min <= VENTANA_CRITICA_MIN:
+                if mins_para_critico is None or diff_min < mins_para_critico:
+                    evento_critico    = True
+                    mins_para_critico = int(diff_min)
+                    nombre_critico    = ev_c["nombre"]
+            # Ventana post-evento: 30 min después sigue siendo crítico
+            elif -30 <= diff_min <= 0:
+                if not evento_critico:
+                    evento_critico    = True
+                    mins_para_critico = int(diff_min)
+                    nombre_critico    = ev_c["nombre"]
+
+        if evento_critico and nombre_critico and mins_para_critico is not None:
+            if mins_para_critico > 0:
+                log.info("MacroAgent: evento crítico %s en %d min",
+                         nombre_critico, mins_para_critico)
+            else:
+                log.info("MacroAgent: evento crítico %s ocurrió hace %d min",
+                         nombre_critico, abs(mins_para_critico))
+
+        # ── Próximo evento de la semana (informativo) ─────────────────────────
         proximo_semana = None
         _FAR_FUTURE = datetime(2099, 1, 1, tzinfo=EASTERN)
         for ev in sorted(eventos, key=lambda e: e.get("dt_et") or _FAR_FUTURE):
@@ -198,14 +292,17 @@ class MacroAgent(AgentBase):
             razon = ""
 
         return {
-            "operar":          not bloquear,
-            "razon":           razon,
-            "proximo_evento":  proximo,
-            "proximo_semana":  proximo_semana,
-            "eventos_semana":  [
+            "operar":             not bloquear,
+            "razon":              razon,
+            "proximo_evento":     proximo,
+            "proximo_semana":     proximo_semana,
+            "eventos_semana":     [
                 {"nombre": e["nombre"], "hora_ny": e["hora_et"], "impacto": e["impacto"]}
                 for e in eventos
             ],
+            "evento_critico":     evento_critico,
+            "minutos_para_evento": mins_para_critico,
+            "nombre_critico":     nombre_critico,
         }
 
     # ── analizar ─────────────────────────────────────────────────────────────
@@ -294,15 +391,18 @@ class MacroAgent(AgentBase):
             explicacion += f" ⚠️ Alerta VIX: subió +{vix_cambio:.1f} pts en la última hora."
 
         output = {
-            "operar":         operar_final,
-            "razon":          razon_final,
-            "proximo_evento": pev,
-            "proximo_semana": psem,
-            "eventos_semana": resultado["eventos_semana"],
-            "explicacion":    explicacion,
-            "vix_actual":     vix_actual,
-            "vix_cambio":     vix_cambio,
-            "alerta_vix":     alerta_vix,
+            "operar":              operar_final,
+            "razon":               razon_final,
+            "proximo_evento":      pev,
+            "proximo_semana":      psem,
+            "eventos_semana":      resultado["eventos_semana"],
+            "explicacion":         explicacion,
+            "vix_actual":          vix_actual,
+            "vix_cambio":          vix_cambio,
+            "alerta_vix":          alerta_vix,
+            "evento_critico":      resultado.get("evento_critico",      False),
+            "minutos_para_evento": resultado.get("minutos_para_evento", None),
+            "nombre_critico":      resultado.get("nombre_critico",      None),
         }
         confianza = 1.0 if operar_final else 0.0
         self.guardar_output(output, confianza)
