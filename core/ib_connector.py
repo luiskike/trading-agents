@@ -1,8 +1,8 @@
 """IBConnector — interfaz con Interactive Brokers via ib_insync."""
 import asyncio
-import concurrent.futures
 import math
 import logging
+import threading
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -14,7 +14,7 @@ logger = logging.getLogger("ATLAS")
 
 def _ensure_event_loop() -> None:
     """ib_insync requiere un event loop en el thread llamante.
-    En ThreadPoolExecutor Python 3.10+ no hay loop por defecto."""
+    En threads no-principales Python 3.10+ no hay loop por defecto."""
     try:
         loop = asyncio.get_event_loop()
         if loop.is_closed():
@@ -28,18 +28,19 @@ class IBConnector:
 
     def __init__(self, host: str = "127.0.0.1", puerto: int = 4002,
                  client_id: int = 1, cuenta: str = ""):
-        self._ib       = IB()
-        self._host     = host
-        self._puerto   = puerto
+        self._ib        = IB()
+        self._host      = host
+        self._puerto    = puerto
         self._client_id = client_id
-        self._cuenta   = cuenta
-        self._contratos: dict[str, object] = {}  # caché symbol → contrato calificado
-        self._precio_cache: float | None = None  # último precio exitoso (fallback timeout)
+        self._cuenta    = cuenta
+        self._contratos: dict[str, object] = {}   # caché symbol → contrato calificado
+        self._precio_cache: float | None   = None  # actualizado por el hilo dedicado
+        self._hilo_precio: threading.Thread | None = None
 
     # ── Conexión ──────────────────────────────────────────────────────────────
 
     def conectar(self) -> bool:
-        """Conecta a IB Gateway. Retorna True si la conexión fue exitosa."""
+        """Conecta a IB Gateway y arranca el hilo de precio persistente."""
         try:
             self._ib.connect(
                 self._host, self._puerto,
@@ -47,24 +48,27 @@ class IBConnector:
                 timeout=10,
                 readonly=False,
             )
-            # Datos diferidos disponibles sin suscripción de mercado
-            self._ib.reqMarketDataType(3)
+            self._ib.reqMarketDataType(3)   # datos diferidos sin suscripción de mercado
             cuentas = self._ib.managedAccounts()
             if not self._cuenta and cuentas:
                 self._cuenta = cuentas[0]
             logger.info("IBConnector: conectado %s:%s cuenta=%s",
                         self._host, self._puerto, self._cuenta)
-            # Popular el caché con el primer precio antes del primer ciclo del scheduler
-            precio_inicial = self._obtener_precio_interno("MNQ")
-            if precio_inicial:
-                logger.info("IB precio inicial: %.2f", precio_inicial)
+
+            # Hilo daemon: suscripción persistente — nunca cancela, precio siempre fresco
+            self._hilo_precio = threading.Thread(
+                target=self._hilo_precio_loop,
+                args=("MNQ",),
+                daemon=True,
+                name="IB-precio",
+            )
+            self._hilo_precio.start()
             return True
         except Exception as exc:
             logger.error("IBConnector.conectar: %s", exc)
             return False
 
     def desconectar(self):
-        """Desconecta de IB Gateway limpiamente."""
         if self._ib.isConnected():
             self._ib.disconnect()
             logger.info("IBConnector: desconectado")
@@ -94,79 +98,39 @@ class IBConnector:
     # ── Precio ────────────────────────────────────────────────────────────────
 
     def obtener_precio(self, symbol: str = "MNQ") -> float | None:
-        """Wrapper con timeout 3s para no bloquear el scheduler.
-        Delega a _obtener_precio_interno en un thread separado.
-        Si no responde en 3s devuelve el último precio en caché.
+        """Retorna el precio en caché (actualizado cada ~2s por el hilo dedicado).
+        Retorna None si el hilo aún no recibió el primer tick → yfinance_loader usa yfinance."""
+        return self._precio_cache
 
-        IMPORTANTE: no usar 'with ThreadPoolExecutor as ex' porque su __exit__
-        llama shutdown(wait=True) y bloquea aunque el future ya haya expirado.
-        """
-        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        try:
-            future = executor.submit(self._obtener_precio_interno, symbol)
-            return future.result(timeout=3)
-        except concurrent.futures.TimeoutError:
-            if self._precio_cache is None:
-                logger.warning("IBConnector.obtener_precio: timeout 3s — sin caché, fallback yfinance")
-            else:
-                logger.warning("IBConnector.obtener_precio: timeout 3s — usando caché %.2f",
-                               self._precio_cache)
-            return self._precio_cache  # None → yfinance_loader usa yfinance
-        except Exception as exc:
-            logger.warning("IBConnector.obtener_precio: %s — usando caché", exc)
-            return self._precio_cache
-        finally:
-            executor.shutdown(wait=False)  # no esperar al thread IB colgado
-
-    def _obtener_precio_interno(self, symbol: str) -> float | None:
-        """Lógica real de obtención de precio vía ib_insync.
-        Se ejecuta en thread propio; actualiza self._precio_cache si tiene éxito."""
+    def _hilo_precio_loop(self, symbol: str) -> None:
+        """Hilo daemon con suscripción persistente a market data.
+        Se suscribe UNA vez al arrancar y actualiza _precio_cache cada 2s sin cancelar."""
         _ensure_event_loop()
         try:
             contrato = self._front_month(symbol)
             ticker = self._ib.reqMktData(contrato, "", False, False)
-            self._ib.sleep(2)
+            logger.info("IBConnector: suscripcion persistente MktData iniciada (%s)", symbol)
 
             def _v(x):
                 return x if x is not None and not math.isnan(x) and x > 0 else None
 
-            precio = _v(ticker.last) or _v(ticker.close) or _v(ticker.bid)
-            try:
-                self._ib.cancelMktData(contrato)
-            except Exception:
-                pass  # reqId puede no existir si el thread fue interrumpido; IB libera el slot solo
-
-            if precio:
-                es_primer_precio = self._precio_cache is None
-                self._precio_cache = float(precio)
-                if es_primer_precio:
-                    logger.info("IB precio inicial (tick): %.2f", self._precio_cache)
-                return self._precio_cache
-
-            # Fallback: última barra de 5 minutos
-            barras = self._ib.reqHistoricalData(
-                contrato, endDateTime="", durationStr="1 D",
-                barSizeSetting="5 mins", whatToShow="TRADES",
-                useRTH=False, formatDate=1)
-            if barras:
-                es_primer_precio = self._precio_cache is None
-                self._precio_cache = float(barras[-1].close)
-                if es_primer_precio:
-                    logger.info("IB precio inicial (barra): %.2f", self._precio_cache)
-                return self._precio_cache
+            while self._ib.isConnected():
+                self._ib.sleep(2)
+                precio = _v(ticker.last) or _v(ticker.close) or _v(ticker.bid)
+                if precio:
+                    es_primer = self._precio_cache is None
+                    self._precio_cache = float(precio)
+                    if es_primer:
+                        logger.info("IB precio inicial: %.2f", self._precio_cache)
 
         except Exception as exc:
-            logger.warning("IBConnector._obtener_precio_interno: %s", exc)
-        return None
+            logger.warning("IBConnector._hilo_precio_loop: %s — hilo terminado", exc)
 
     # ── Órdenes ───────────────────────────────────────────────────────────────
 
     def colocar_orden(self, direccion: str, cantidad: int = 1,
                       symbol: str = "MNQ") -> int | None:
-        """
-        Coloca una orden de mercado BUY o SELL.
-        Retorna el orderId de IB o None si falla.
-        """
+        """Coloca una orden de mercado BUY o SELL. Retorna orderId o None."""
         _ensure_event_loop()
         try:
             contrato = self._front_month(symbol)
@@ -237,7 +201,7 @@ class IBConnector:
             pnl_list = self._ib.pnl(self._cuenta)
             if pnl_list:
                 p = pnl_list[0]
-                real   = float(p.realizedPnL   or 0.0)
+                real    = float(p.realizedPnL   or 0.0)
                 no_real = float(p.unrealizedPnL or 0.0)
                 return {
                     "realizado":    real,
