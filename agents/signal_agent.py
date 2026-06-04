@@ -377,13 +377,13 @@ class SignalAgent(AgentBase):
         favorecidas    = regime_out.get("estrategias_favorecidas", [])
         desfavorecidas = regime_out.get("estrategias_desfavorecidas", [])
         if regimen == "ALTA_VOLATILIDAD":
-            f4 = 0.0
+            f4 = 0.0    # volatilidad extrema: sin ventaja de régimen
         elif estrategia_lider and estrategia_lider in favorecidas:
-            f4 = 0.15
+            f4 = 0.15   # estrategia favorecida para este régimen
         elif estrategia_lider and estrategia_lider in desfavorecidas:
-            f4 = 0.0
+            f4 = 0.05   # penalizado pero no cero (desfavorable ≠ imposible)
         else:
-            f4 = 0.075  # neutral o RANGO_LATERAL
+            f4 = 0.075  # neutral o sin estrategia líder clara
 
         # F5 — Sesión favorable (10%)
         if momento == "MEDIA_MANANA":
