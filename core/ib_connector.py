@@ -92,11 +92,15 @@ class IBConnector:
     def obtener_precio(self, symbol: str = "MNQ") -> float | None:
         """Wrapper con timeout 3s para no bloquear el scheduler.
         Delega a _obtener_precio_interno en un thread separado.
-        Si no responde en 3s devuelve el último precio en caché."""
+        Si no responde en 3s devuelve el último precio en caché.
+
+        IMPORTANTE: no usar 'with ThreadPoolExecutor as ex' porque su __exit__
+        llama shutdown(wait=True) y bloquea aunque el future ya haya expirado.
+        """
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
-                future = ex.submit(self._obtener_precio_interno, symbol)
-                return future.result(timeout=3)
+            future = executor.submit(self._obtener_precio_interno, symbol)
+            return future.result(timeout=3)
         except concurrent.futures.TimeoutError:
             logger.warning("IBConnector.obtener_precio: timeout 3s — usando caché %.2f",
                            self._precio_cache or 0)
@@ -104,6 +108,8 @@ class IBConnector:
         except Exception as exc:
             logger.warning("IBConnector.obtener_precio: %s — usando caché", exc)
             return self._precio_cache
+        finally:
+            executor.shutdown(wait=False)  # no esperar al thread IB colgado
 
     def _obtener_precio_interno(self, symbol: str) -> float | None:
         """Lógica real de obtención de precio vía ib_insync.
