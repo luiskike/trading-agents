@@ -1,5 +1,6 @@
 """IBConnector — interfaz con Interactive Brokers via ib_insync."""
 import asyncio
+import concurrent.futures
 import math
 import logging
 from pathlib import Path
@@ -33,6 +34,7 @@ class IBConnector:
         self._client_id = client_id
         self._cuenta   = cuenta
         self._contratos: dict[str, object] = {}  # caché symbol → contrato calificado
+        self._precio_cache: float | None = None  # último precio exitoso (fallback timeout)
 
     # ── Conexión ──────────────────────────────────────────────────────────────
 
@@ -88,11 +90,24 @@ class IBConnector:
     # ── Precio ────────────────────────────────────────────────────────────────
 
     def obtener_precio(self, symbol: str = "MNQ") -> float | None:
-        """
-        Retorna el último precio del contrato de futuros (front month).
-        Usa datos diferidos (type 3). Si el tick es NaN intenta la última
-        barra histórica como fallback. Retorna None si no hay datos.
-        """
+        """Wrapper con timeout 3s para no bloquear el scheduler.
+        Delega a _obtener_precio_interno en un thread separado.
+        Si no responde en 3s devuelve el último precio en caché."""
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                future = ex.submit(self._obtener_precio_interno, symbol)
+                return future.result(timeout=3)
+        except concurrent.futures.TimeoutError:
+            logger.warning("IBConnector.obtener_precio: timeout 3s — usando caché %.2f",
+                           self._precio_cache or 0)
+            return self._precio_cache
+        except Exception as exc:
+            logger.warning("IBConnector.obtener_precio: %s — usando caché", exc)
+            return self._precio_cache
+
+    def _obtener_precio_interno(self, symbol: str) -> float | None:
+        """Lógica real de obtención de precio vía ib_insync.
+        Se ejecuta en thread propio; actualiza self._precio_cache si tiene éxito."""
         _ensure_event_loop()
         try:
             contrato = self._front_month(symbol)
@@ -106,7 +121,8 @@ class IBConnector:
             self._ib.cancelMktData(contrato)
 
             if precio:
-                return float(precio)
+                self._precio_cache = float(precio)
+                return self._precio_cache
 
             # Fallback: última barra de 5 minutos
             barras = self._ib.reqHistoricalData(
@@ -114,10 +130,11 @@ class IBConnector:
                 barSizeSetting="5 mins", whatToShow="TRADES",
                 useRTH=False, formatDate=1)
             if barras:
-                return float(barras[-1].close)
+                self._precio_cache = float(barras[-1].close)
+                return self._precio_cache
 
         except Exception as exc:
-            logger.warning("IBConnector.obtener_precio: %s", exc)
+            logger.warning("IBConnector._obtener_precio_interno: %s", exc)
         return None
 
     # ── Órdenes ───────────────────────────────────────────────────────────────
