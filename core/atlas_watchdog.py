@@ -1,0 +1,325 @@
+"""
+ATLAS Watchdog — guardian autónomo del motor de trading.
+
+Corre en proceso separado (arrancado por start_atlas.bat).
+Chequea la salud de ATLAS cada 60 segundos y lo reinicia si detecta:
+  1. PID muerto (crash inesperado no capturado por el bat)
+  2. Heartbeat SQLite > 5 min sin actualizar (motor congelado)
+  3. 3+ warnings "max running instances" en últimos 3 min (scheduler bloqueado)
+
+En caso de fallo: mata el proceso viejo → espera 12s → arranca instancia nueva.
+Límite: máximo 5 reinicios por hora para evitar loops infinitos.
+Estado visible en storage/watchdog.log y storage/watchdog_status.txt.
+"""
+import os
+import sys
+import json
+import logging
+import sqlite3
+import subprocess
+import time
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+# ── Rutas ─────────────────────────────────────────────────────────────────────
+BASE         = Path(__file__).parent.parent
+VENV_PYTHON  = BASE / "venv" / "Scripts" / "python.exe"
+LAUNCHER     = BASE / "core" / "atlas_launcher.py"
+PID_FILE     = BASE / "storage" / "atlas.pid"
+LOG_FILE     = BASE / "storage" / "atlas.log"
+WATCHDOG_LOG = BASE / "storage" / "watchdog.log"
+STATUS_FILE  = BASE / "storage" / "watchdog_status.txt"
+STATE_FILE   = BASE / "storage" / "watchdog_state.json"
+DB_FILE      = BASE / "storage" / "trading.db"
+
+# ── Umbrales ──────────────────────────────────────────────────────────────────
+CHECK_INTERVAL_S      = 60    # chequear cada 60s
+MAX_HEARTBEAT_AGE_S   = 300   # 5 min sin heartbeat = congelado
+INSTANCES_WINDOW_S    = 180   # ventana para contar warnings
+INSTANCES_THRESHOLD   = 3     # nº de warnings para detectar bloqueo
+MAX_RESTARTS_PER_HOUR = 5     # evitar loop de reinicios
+RESTART_WAIT_S        = 12    # esperar antes de arrancar (IB libera conexión)
+STARTUP_GRACE_S       = 90    # tiempo de gracia tras reinicio (no chequear)
+
+# ── Logger ────────────────────────────────────────────────────────────────────
+logging.basicConfig(
+    filename=str(WATCHDOG_LOG),
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+log = logging.getLogger("Watchdog")
+_console = logging.StreamHandler(sys.stdout)
+_console.setFormatter(logging.Formatter("%(asctime)s [Watchdog] %(message)s", "%H:%M:%S"))
+log.addHandler(_console)
+
+
+# ── Estado persistente ────────────────────────────────────────────────────────
+
+def _cargar_estado() -> dict:
+    try:
+        return json.loads(STATE_FILE.read_text())
+    except Exception:
+        return {"reinicios": [], "total_reinicios": 0}
+
+
+def _guardar_estado(estado: dict):
+    STATE_FILE.write_text(json.dumps(estado, indent=2))
+
+
+def _reinicios_ultima_hora(estado: dict) -> int:
+    ahora = datetime.now(timezone.utc)
+    hace_1h = ahora - timedelta(hours=1)
+    recientes = [
+        r for r in estado.get("reinicios", [])
+        if datetime.fromisoformat(r) > hace_1h
+    ]
+    estado["reinicios"] = [r for r in estado.get("reinicios", [])
+                           if datetime.fromisoformat(r) > hace_1h]
+    return len(recientes)
+
+
+# ── Checks de salud ───────────────────────────────────────────────────────────
+
+def _leer_pid() -> int | None:
+    try:
+        return int(PID_FILE.read_text().strip())
+    except Exception:
+        return None
+
+
+def _pid_vivo(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _leer_heartbeat() -> datetime | None:
+    try:
+        conn = sqlite3.connect(str(DB_FILE))
+        row = conn.execute(
+            "SELECT ultimo_ciclo FROM atlas_heartbeat WHERE id=1"
+        ).fetchone()
+        conn.close()
+        if row and row[0]:
+            dt = datetime.fromisoformat(row[0])
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt
+    except Exception:
+        pass
+    return None
+
+
+def _contar_warnings_instancias(ventana_s: int) -> int:
+    """Cuenta líneas 'maximum number of running instances' en los últimos ventana_s segundos."""
+    try:
+        ahora = datetime.now()
+        lineas = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+        count = 0
+        for linea in reversed(lineas[-500:]):   # revisar últimas 500 líneas
+            if "maximum number of running instances" in linea:
+                # Extraer timestamp HH:MM:SS del inicio de línea
+                try:
+                    ts_str = linea[:8]
+                    ts = datetime.strptime(
+                        f"{ahora.strftime('%Y-%m-%d')} {ts_str}", "%Y-%m-%d %H:%M:%S"
+                    )
+                    if (ahora - ts).total_seconds() <= ventana_s:
+                        count += 1
+                    else:
+                        break   # líneas más antiguas, salir
+                except Exception:
+                    continue
+        return count
+    except Exception:
+        return 0
+
+
+def check_health() -> tuple[bool, str]:
+    """Retorna (saludable, motivo)."""
+    pid = _leer_pid()
+
+    # 1. PID muerto
+    if pid and not _pid_vivo(pid):
+        return False, f"PID {pid} no existe — ATLAS crashed"
+
+    # 2. Sin heartbeat reciente
+    hb = _leer_heartbeat()
+    if hb is None:
+        # Sin heartbeat puede significar arranque o BD vacía — no es error crítico solo
+        pass
+    else:
+        age_s = (datetime.now(timezone.utc) - hb).total_seconds()
+        if age_s > MAX_HEARTBEAT_AGE_S:
+            return False, (
+                f"Heartbeat con {age_s:.0f}s de antigüedad "
+                f"(> {MAX_HEARTBEAT_AGE_S}s) — motor congelado"
+            )
+
+    # 3. Scheduler bloqueado (max instances repetido)
+    n_warnings = _contar_warnings_instancias(INSTANCES_WINDOW_S)
+    if n_warnings >= INSTANCES_THRESHOLD:
+        return False, (
+            f"{n_warnings} warnings 'max instances' en {INSTANCES_WINDOW_S}s "
+            f"— scheduler bloqueado"
+        )
+
+    return True, "OK"
+
+
+# ── Reinicio ──────────────────────────────────────────────────────────────────
+
+def _matar_atlas():
+    """Mata todos los procesos Python relacionados con ATLAS."""
+    pid = _leer_pid()
+    killed = []
+
+    if pid and _pid_vivo(pid):
+        try:
+            os.kill(pid, 9)   # SIGKILL en Windows equivale a TerminateProcess
+            killed.append(pid)
+        except Exception as exc:
+            log.warning("No se pudo matar PID %d: %s", pid, exc)
+
+    # También matar otros procesos python que puedan estar colgados
+    try:
+        result = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq python.exe", "/FO", "CSV", "/NH"],
+            capture_output=True, text=True, timeout=5
+        )
+        for linea in result.stdout.splitlines():
+            if "python.exe" in linea:
+                try:
+                    parts = linea.strip('"').split('","')
+                    p = int(parts[1])
+                    if p not in killed and p != os.getpid():
+                        os.kill(p, 9)
+                        killed.append(p)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    if killed:
+        log.info("Procesos terminados: %s", killed)
+
+
+def _arrancar_atlas() -> int | None:
+    """Arranca atlas_launcher.py como proceso independiente. Retorna PID o None."""
+    try:
+        env = os.environ.copy()
+        env.update({
+            "PYTHONUTF8": "1",
+            "PYTHONIOENCODING": "utf-8",
+            "TF_CPP_MIN_LOG_LEVEL": "3",
+            "TF_ENABLE_ONEDNN_OPTS": "0",
+            "PYTHONWARNINGS": "ignore",
+        })
+        proc = subprocess.Popen(
+            [str(VENV_PYTHON), str(LAUNCHER)],
+            cwd=str(BASE),
+            env=env,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+        log.info("ATLAS arrancado — PID %d", proc.pid)
+        return proc.pid
+    except Exception as exc:
+        log.error("No se pudo arrancar ATLAS: %s", exc)
+        return None
+
+
+def _reiniciar(motivo: str, estado: dict) -> bool:
+    """Mata, espera y reinicia ATLAS. Retorna True si tuvo éxito."""
+    log.warning("REINICIO: %s", motivo)
+    _escribir_status(f"REINICIANDO — {motivo}")
+
+    _matar_atlas()
+    log.info("Esperando %ds antes de arrancar...", RESTART_WAIT_S)
+    time.sleep(RESTART_WAIT_S)
+
+    pid = _arrancar_atlas()
+    if pid:
+        ahora_iso = datetime.now(timezone.utc).isoformat()
+        estado.setdefault("reinicios", []).append(ahora_iso)
+        estado["total_reinicios"] = estado.get("total_reinicios", 0) + 1
+        estado["ultimo_reinicio"] = ahora_iso
+        estado["ultimo_motivo"]   = motivo
+        _guardar_estado(estado)
+        log.info("Reinicio #%d completado.", estado["total_reinicios"])
+        return True
+    return False
+
+
+# ── Status visible ────────────────────────────────────────────────────────────
+
+def _escribir_status(msg: str):
+    try:
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        STATUS_FILE.write_text(f"[{ts}] {msg}\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+# ── Loop principal ────────────────────────────────────────────────────────────
+
+def main():
+    log.info("=" * 60)
+    log.info("ATLAS Watchdog iniciado. PID=%d", os.getpid())
+    log.info("Chequeando cada %ds | HB max %ds | instancias threshold %d",
+             CHECK_INTERVAL_S, MAX_HEARTBEAT_AGE_S, INSTANCES_THRESHOLD)
+    log.info("=" * 60)
+
+    estado = _cargar_estado()
+    ultimo_reinicio_ts = None
+
+    while True:
+        time.sleep(CHECK_INTERVAL_S)
+
+        # Período de gracia tras un reinicio
+        if ultimo_reinicio_ts is not None:
+            elapsed = (datetime.now(timezone.utc) - ultimo_reinicio_ts).total_seconds()
+            if elapsed < STARTUP_GRACE_S:
+                log.debug("Gracia post-reinicio: %.0fs / %ds", elapsed, STARTUP_GRACE_S)
+                _escribir_status(f"OK — gracia post-reinicio ({elapsed:.0f}s)")
+                continue
+
+        saludable, motivo = check_health()
+
+        if saludable:
+            hb = _leer_heartbeat()
+            age = ""
+            if hb:
+                age_s = (datetime.now(timezone.utc) - hb).total_seconds()
+                age = f" | HB hace {age_s:.0f}s"
+            _escribir_status(f"OK{age} | reinicios_hora={_reinicios_ultima_hora(estado)}")
+            log.debug("Salud OK%s", age)
+            continue
+
+        # ── ATLAS no está sano ────────────────────────────────────────────────
+        log.warning("Salud FALLIDA: %s", motivo)
+
+        # Verificar límite de reinicios por hora
+        n_hora = _reinicios_ultima_hora(estado)
+        if n_hora >= MAX_RESTARTS_PER_HOUR:
+            alerta = (
+                f"ALERTA: {n_hora} reinicios en la última hora "
+                f"(límite {MAX_RESTARTS_PER_HOUR}). Esperando 1h antes de reintentar."
+            )
+            log.error(alerta)
+            _escribir_status(alerta)
+            time.sleep(3600)
+            continue
+
+        exito = _reiniciar(motivo, estado)
+        if exito:
+            ultimo_reinicio_ts = datetime.now(timezone.utc)
+        else:
+            log.error("Reinicio falló. Reintentando en %ds.", CHECK_INTERVAL_S)
+            _escribir_status("ERROR — reinicio fallido, reintentando...")
+
+
+if __name__ == "__main__":
+    main()

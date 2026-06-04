@@ -32,6 +32,23 @@ if %ERRORLEVEL% == 0 (
 
 call venv\Scripts\activate
 
+:: ── Watchdog ──────────────────────────────────────────────────────────────────
+:: Arranca en ventana minimizada separada. Detecta congelamientos y reinicia ATLAS.
+tasklist /FI "WINDOWTITLE eq ATLAS Watchdog" 2>nul | find /I "cmd.exe" >nul
+if %ERRORLEVEL% == 0 (
+    echo  [Watchdog] Ya esta corriendo.
+) else (
+    echo  [Watchdog] Iniciando guardian autonomo...
+    start "ATLAS Watchdog" /MIN cmd /c "venv\Scripts\python.exe core\atlas_watchdog.py"
+)
+
+echo.
+echo  [ATLAS] Iniciando motor...
+echo  [ATLAS] Log: storage\atlas.log
+echo  [ATLAS] Watchdog: storage\watchdog.log
+echo  [ATLAS] Estado: storage\watchdog_status.txt
+echo.
+
 :loop
 python core\atlas_launcher.py
 echo.
