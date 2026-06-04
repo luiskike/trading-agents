@@ -57,7 +57,7 @@ class IBConnector:
             # Popular el caché con el primer precio antes del primer ciclo del scheduler
             precio_inicial = self._obtener_precio_interno("MNQ")
             if precio_inicial:
-                logger.info("IB precio inicial: %,.2f", precio_inicial)
+                logger.info("IB precio inicial: %.2f", precio_inicial)
             return True
         except Exception as exc:
             logger.error("IBConnector.conectar: %s", exc)
@@ -109,7 +109,7 @@ class IBConnector:
             if self._precio_cache is None:
                 logger.warning("IBConnector.obtener_precio: timeout 3s — sin caché, fallback yfinance")
             else:
-                logger.warning("IBConnector.obtener_precio: timeout 3s — usando caché %,.2f",
+                logger.warning("IBConnector.obtener_precio: timeout 3s — usando caché %.2f",
                                self._precio_cache)
             return self._precio_cache  # None → yfinance_loader usa yfinance
         except Exception as exc:
@@ -137,7 +137,7 @@ class IBConnector:
                 es_primer_precio = self._precio_cache is None
                 self._precio_cache = float(precio)
                 if es_primer_precio:
-                    logger.info("IB precio inicial (tick): %,.2f", self._precio_cache)
+                    logger.info("IB precio inicial (tick): %.2f", self._precio_cache)
                 return self._precio_cache
 
             # Fallback: última barra de 5 minutos
@@ -149,7 +149,7 @@ class IBConnector:
                 es_primer_precio = self._precio_cache is None
                 self._precio_cache = float(barras[-1].close)
                 if es_primer_precio:
-                    logger.info("IB precio inicial (barra): %,.2f", self._precio_cache)
+                    logger.info("IB precio inicial (barra): %.2f", self._precio_cache)
                 return self._precio_cache
 
         except Exception as exc:
