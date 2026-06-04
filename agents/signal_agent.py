@@ -208,7 +208,7 @@ class SignalAgent(AgentBase):
             self.guardar_output(output, 0.0)
             return output
 
-        if momento in ("ALMUERZO_NY", "CIERRE", "FIN_SEMANA") and not session_out.get("operar", False):
+        if momento in ("MEDIODIA", "CIERRE", "FUERA_HORARIO", "FIN_SEMANA") and not session_out.get("operar", False):
             adv = session_out.get("advertencia") or f"No operar en {momento}"
             output = {
                 "senal": "HOLD", "confianza": 0.0,
@@ -386,7 +386,7 @@ class SignalAgent(AgentBase):
             f4 = 0.075  # neutral o RANGO_LATERAL
 
         # F5 — Sesión favorable (10%)
-        if momento in ("MEDIA_MANANA", "TARDE"):
+        if momento == "MEDIA_MANANA":
             f5 = 0.10
         elif momento == "APERTURA":
             f5 = 0.05
