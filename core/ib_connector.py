@@ -83,9 +83,7 @@ class IBConnector:
                         continue
                 logger.error("IBConnector.conectar: %s", exc)
                 return False
-        except Exception as exc:
-            logger.error("IBConnector.conectar: %s", exc)
-            return False
+        return False   # todos los reintentos agotados
 
     def desconectar(self):
         if self._ib.isConnected():
