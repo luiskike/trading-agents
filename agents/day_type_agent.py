@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pandas as pd
 from agents.base import AgentBase
 from data.db import connect
+from data.yfinance_loader import yf_download_seguro
 
 logger = logging.getLogger("ATLAS")
 
@@ -25,6 +26,8 @@ _DEFAULT = {
     "vix_nivel":      "NORMAL",
     "razon":    "Sin datos suficientes",
 }
+
+_CACHE_TTL = 300   # refrescar SP500/VIX cada 5 min como MacroAgent con VIX
 
 
 def _leer_velas(interval: str, n: int) -> pd.DataFrame:
@@ -46,6 +49,8 @@ def _leer_velas(interval: str, n: int) -> pd.DataFrame:
 class DayTypeAgent(AgentBase):
     def __init__(self):
         super().__init__("DayTypeAgent")
+        self._sp500_cache: tuple | None = None   # (cambio_pct, timestamp)
+        self._vix_cache:   tuple | None = None   # (vix_valor, timestamp)
 
     def analizar(self) -> dict:
         try:
@@ -115,52 +120,71 @@ class DayTypeAgent(AgentBase):
                     precio_vs_vwap = "CRUZANDO"
                     razones.append("precio oscila alrededor del VWAP")
 
-        # ── 3. SP500 pre-mercado (via yfinance) ────────────────────────────────
+        # ── 3. SP500 (caché 5 min, timeout 7s via yf_download_seguro) ────────────
         sp500_sesgo = "NEUTRAL"
-        try:
-            import yfinance as yf
-            spy = yf.download("SPY", period="2d", interval="1d",
-                              progress=False, auto_adjust=True)
-            if spy is not None and len(spy) >= 2:
-                cols = spy.columns.get_level_values(0) if hasattr(spy.columns, "get_level_values") else spy.columns
-                close_col = "Close" if "Close" in cols else cols[-1]
-                closes = spy[close_col].values
-                cambio_pct = (closes[-1] - closes[-2]) / closes[-2] * 100
-                if cambio_pct < -0.5:
-                    score -= 2
-                    sp500_sesgo = "BAJISTA"
-                    razones.append(f"SP500 {cambio_pct:+.1f}%")
-                elif cambio_pct > 0.5:
-                    score += 2
-                    sp500_sesgo = "ALCISTA"
-                    razones.append(f"SP500 {cambio_pct:+.1f}%")
-                else:
-                    razones.append(f"SP500 neutral ({cambio_pct:+.1f}%)")
-        except Exception as exc:
-            logger.debug("DayTypeAgent SP500: %s", exc)
+        ahora_ts = datetime.now(timezone.utc).timestamp()
+        _sp500_stale = (
+            self._sp500_cache is None or
+            ahora_ts - self._sp500_cache[1] > _CACHE_TTL
+        )
+        if _sp500_stale:
+            try:
+                spy = yf_download_seguro("SPY", timeout=7, period="2d",
+                                         interval="1d", progress=False, auto_adjust=True)
+                if spy is not None and len(spy) >= 2:
+                    cols = spy.columns.get_level_values(0) if hasattr(spy.columns, "get_level_values") else spy.columns
+                    close_col = "Close" if "Close" in cols else cols[-1]
+                    closes = spy[close_col].dropna().values
+                    if len(closes) >= 2:
+                        cambio_pct = float((closes[-1] - closes[-2]) / closes[-2] * 100)
+                        self._sp500_cache = (cambio_pct, ahora_ts)
+            except Exception as exc:
+                logger.debug("DayTypeAgent SP500: %s", exc)
 
-        # ── 4. VIX ─────────────────────────────────────────────────────────────
+        if self._sp500_cache is not None:
+            cambio_pct = self._sp500_cache[0]
+            if cambio_pct < -0.5:
+                score -= 2
+                sp500_sesgo = "BAJISTA"
+                razones.append(f"SP500 {cambio_pct:+.1f}%")
+            elif cambio_pct > 0.5:
+                score += 2
+                sp500_sesgo = "ALCISTA"
+                razones.append(f"SP500 {cambio_pct:+.1f}%")
+            else:
+                razones.append(f"SP500 neutral ({cambio_pct:+.1f}%)")
+
+        # ── 4. VIX (caché 5 min, timeout 7s via yf_download_seguro) ───────────
         vix_nivel = "NORMAL"
-        try:
-            import yfinance as yf
-            vix_data = yf.download("^VIX", period="1d", interval="1d",
-                                   progress=False, auto_adjust=True)
-            if vix_data is not None and not vix_data.empty:
-                cols = vix_data.columns.get_level_values(0) if hasattr(vix_data.columns, "get_level_values") else vix_data.columns
-                close_col = "Close" if "Close" in cols else cols[-1]
-                vix_valor = float(vix_data[close_col].iloc[-1])
-                if vix_valor > 25:
-                    score -= 2
-                    vix_nivel = "ALTO"
-                    razones.append(f"VIX={vix_valor:.1f} (miedo)")
-                elif vix_valor < 15:
-                    score += 1
-                    vix_nivel = "BAJO"
-                    razones.append(f"VIX={vix_valor:.1f} (calma)")
-                else:
-                    razones.append(f"VIX={vix_valor:.1f} (normal)")
-        except Exception as exc:
-            logger.debug("DayTypeAgent VIX: %s", exc)
+        _vix_stale = (
+            self._vix_cache is None or
+            ahora_ts - self._vix_cache[1] > _CACHE_TTL
+        )
+        if _vix_stale:
+            try:
+                vix_data = yf_download_seguro("^VIX", timeout=7, period="1d",
+                                              interval="1d", progress=False, auto_adjust=True)
+                if vix_data is not None and not vix_data.empty:
+                    cols = vix_data.columns.get_level_values(0) if hasattr(vix_data.columns, "get_level_values") else vix_data.columns
+                    close_col = "Close" if "Close" in cols else cols[-1]
+                    vix_vals = vix_data[close_col].dropna()
+                    if not vix_vals.empty:
+                        self._vix_cache = (float(vix_vals.iloc[-1]), ahora_ts)
+            except Exception as exc:
+                logger.debug("DayTypeAgent VIX: %s", exc)
+
+        if self._vix_cache is not None:
+            vix_valor = self._vix_cache[0]
+            if vix_valor > 25:
+                score -= 2
+                vix_nivel = "ALTO"
+                razones.append(f"VIX={vix_valor:.1f} (miedo)")
+            elif vix_valor < 15:
+                score += 1
+                vix_nivel = "BAJO"
+                razones.append(f"VIX={vix_valor:.1f} (calma)")
+            else:
+                razones.append(f"VIX={vix_valor:.1f} (normal)")
 
         # ── Clasificación final ────────────────────────────────────────────────
         if score <= -3:
