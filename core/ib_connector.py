@@ -54,6 +54,10 @@ class IBConnector:
                 self._cuenta = cuentas[0]
             logger.info("IBConnector: conectado %s:%s cuenta=%s",
                         self._host, self._puerto, self._cuenta)
+            # Popular el caché con el primer precio antes del primer ciclo del scheduler
+            precio_inicial = self._obtener_precio_interno("MNQ")
+            if precio_inicial:
+                logger.info("IB precio inicial: %,.2f", precio_inicial)
             return True
         except Exception as exc:
             logger.error("IBConnector.conectar: %s", exc)
@@ -102,9 +106,12 @@ class IBConnector:
             future = executor.submit(self._obtener_precio_interno, symbol)
             return future.result(timeout=3)
         except concurrent.futures.TimeoutError:
-            logger.warning("IBConnector.obtener_precio: timeout 3s — usando caché %.2f",
-                           self._precio_cache or 0)
-            return self._precio_cache
+            if self._precio_cache is None:
+                logger.warning("IBConnector.obtener_precio: timeout 3s — sin caché, fallback yfinance")
+            else:
+                logger.warning("IBConnector.obtener_precio: timeout 3s — usando caché %,.2f",
+                               self._precio_cache)
+            return self._precio_cache  # None → yfinance_loader usa yfinance
         except Exception as exc:
             logger.warning("IBConnector.obtener_precio: %s — usando caché", exc)
             return self._precio_cache
@@ -127,7 +134,10 @@ class IBConnector:
             self._ib.cancelMktData(contrato)
 
             if precio:
+                es_primer_precio = self._precio_cache is None
                 self._precio_cache = float(precio)
+                if es_primer_precio:
+                    logger.info("IB precio inicial (tick): %,.2f", self._precio_cache)
                 return self._precio_cache
 
             # Fallback: última barra de 5 minutos
@@ -136,7 +146,10 @@ class IBConnector:
                 barSizeSetting="5 mins", whatToShow="TRADES",
                 useRTH=False, formatDate=1)
             if barras:
+                es_primer_precio = self._precio_cache is None
                 self._precio_cache = float(barras[-1].close)
+                if es_primer_precio:
+                    logger.info("IB precio inicial (barra): %,.2f", self._precio_cache)
                 return self._precio_cache
 
         except Exception as exc:
