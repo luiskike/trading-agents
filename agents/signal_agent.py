@@ -511,12 +511,8 @@ class SignalAgent(AgentBase):
         _day_type = day_type_out.get("day_type", "LATERAL")
         if candidato == "BUY" and _day_type == "BAJISTA":
             candidato = "HOLD"
-            logger.info("DayTypeAgent: dia BAJISTA (score=%d) — BUY bloqueado",
-                        day_type_out.get("score", 0))
         elif candidato in ("BUY", "SELL") and _day_type == "LATERAL":
             umbral_minimo = min(0.95, umbral_minimo * 1.1)
-            logger.info("DayTypeAgent: dia LATERAL (score=%d) — umbral → %.2f",
-                        day_type_out.get("score", 0), umbral_minimo)
 
         # Veto consenso cero: ninguna estrategia apoya la dirección del candidato.
         # (OP#14: consenso 0/3 — todas HOLD. OP#20: SupplyDemand SELL vs candidato BUY)
