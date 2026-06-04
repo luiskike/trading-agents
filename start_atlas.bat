@@ -12,6 +12,22 @@ set TF_CPP_MIN_LOG_LEVEL=3
 set TF_ENABLE_ONEDNN_OPTS=0
 set PYTHONWARNINGS=ignore
 
+:: ── Guard: no arrancar si ya hay ATLAS corriendo ──────────────────────────────
+if exist storage\atlas.pid (
+    set /p RUNNING_PID=<storage\atlas.pid
+    tasklist /FI "PID eq %RUNNING_PID%" 2>nul | find /I "python.exe" >nul
+    if %ERRORLEVEL% == 0 (
+        echo.
+        echo  [ATLAS] Ya esta corriendo con PID %RUNNING_PID%
+        echo  [ATLAS] Cerrar esa instancia antes de abrir otra.
+        echo  [ATLAS] O borrar storage\atlas.pid si el proceso ya murio.
+        echo.
+        pause
+        exit /b 1
+    )
+    del storage\atlas.pid 2>nul
+)
+
 :: ── IB Gateway ───────────────────────────────────────────────────────────────
 set IB_GW=C:\ibgateway\ibgateway.exe
 
@@ -33,7 +49,6 @@ if %ERRORLEVEL% == 0 (
 call venv\Scripts\activate
 
 :: ── Watchdog ──────────────────────────────────────────────────────────────────
-:: Arranca en ventana minimizada separada. Detecta congelamientos y reinicia ATLAS.
 tasklist /FI "WINDOWTITLE eq ATLAS Watchdog" 2>nul | find /I "cmd.exe" >nul
 if %ERRORLEVEL% == 0 (
     echo  [Watchdog] Ya esta corriendo.
@@ -44,14 +59,15 @@ if %ERRORLEVEL% == 0 (
 
 echo.
 echo  [ATLAS] Iniciando motor...
-echo  [ATLAS] Log: storage\atlas.log
+echo  [ATLAS] Log:     storage\atlas.log
 echo  [ATLAS] Watchdog: storage\watchdog.log
-echo  [ATLAS] Estado: storage\watchdog_status.txt
+echo  [ATLAS] Estado:  storage\watchdog_status.txt
 echo.
 
 :loop
 python core\atlas_launcher.py
 echo.
-echo  ATLAS se detuvo. Reiniciando en 10 segundos...
-timeout /t 10 /nobreak
+echo  ATLAS se detuvo. Reiniciando en 25 segundos...
+echo  (espera necesaria para que IB Gateway libere la conexion)
+timeout /t 25 /nobreak
 goto loop
