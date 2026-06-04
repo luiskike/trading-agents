@@ -12,6 +12,52 @@ from data.db import connect, crear_tablas, insertar_vela, obtener_ultimas_velas
 
 logger = logging.getLogger("ATLAS")
 
+# ── Singleton IBConnector opcional ───────────────────────────────────────────
+# background_engine llama a set_ib_connector() al arrancar si broker.tipo=ib_*
+# El resto del código llama a precio_actual_nq() sin importarle la fuente.
+
+_ib_connector = None
+
+
+def set_ib_connector(conector) -> None:
+    """Registra el IBConnector activo. Llamar desde background_engine al init."""
+    global _ib_connector
+    _ib_connector = conector
+    logger.info("yfinance_loader: IBConnector registrado como fuente primaria de precio")
+
+
+def precio_actual_nq(symbol: str = "MNQ") -> float | None:
+    """
+    Retorna el precio actual del NQ/MNQ.
+    Fuente primaria: IBConnector si está conectado.
+    Fallback: yfinance (NQ=F, última vela 1m).
+    Retorna None si ambas fuentes fallan.
+    """
+    # Intentar IB primero
+    if _ib_connector is not None and _ib_connector.conectado:
+        try:
+            precio = _ib_connector.obtener_precio(symbol)
+            if precio:
+                logger.debug("precio_actual_nq: IB → %,.2f", precio)
+                return precio
+        except Exception as exc:
+            logger.warning("precio_actual_nq: IB falló (%s) — usando yfinance", exc)
+
+    # Fallback yfinance
+    try:
+        df = yf_download_seguro("NQ=F", timeout=7, period="1d",
+                                interval="1m", progress=False)
+        if df is not None and not df.empty:
+            if hasattr(df.columns, "nlevels") and df.columns.nlevels > 1:
+                df.columns = df.columns.get_level_values(0)
+            precio = float(df["Close"].dropna().iloc[-1])
+            logger.debug("precio_actual_nq: yfinance → %,.2f", precio)
+            return precio
+    except Exception as exc:
+        logger.warning("precio_actual_nq: yfinance falló: %s", exc)
+
+    return None
+
 
 def yf_download_seguro(ticker: str, timeout: int = 7, **kwargs):
     """Envuelve yf.download con límite de tiempo via threading y un retry.

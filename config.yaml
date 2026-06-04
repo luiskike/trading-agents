@@ -1,9 +1,44 @@
+broker:
+  tipo: ib_paper        # simulado | ib_paper | ib_real
+  host: 127.0.0.1
+  puerto: 4002          # 4002=IB Gateway paper, 7497=TWS paper
+  client_id: 1
+  cuenta: DU1234567
+  contrato: MNQ         # MNQ=micro ($2/pto) | NQ=full ($20/pto)
+
+apex_reglas:
+  activo: false
+  max_contratos: 1
+  max_perdida_diaria: 1500
+  max_perdida_total: 2500
 datos:
   intervalo_actualizacion_seg: 60
   ticker: NQ=F
   ventana_velas: 200
 modelo:
   ventana_lstm: 60
+modos:
+  aprendizaje:
+    descripcion: Acumular datos sin restricciones
+    drawdown_max: 0.1
+    horario_activo: false
+    overnight: true
+  real:
+    descripcion: Reglas Apex completas
+    drawdown_max: 0.03
+    horario_activo: true
+    horario_fin: '14:45'
+    horario_inicio: 09:30
+    max_perdida_diaria: 1500
+    max_perdida_total: 2500
+    overnight: false
+  transicion:
+    descripcion: Simular condiciones reales
+    drawdown_max: 0.05
+    horario_activo: true
+    horario_fin: '14:45'
+    horario_inicio: 09:30
+    overnight: false
 obsidian:
   activo: true
   vault_path: C:\\ATLAS-Knowledge
@@ -13,36 +48,9 @@ sistema:
   confianza_minima: 0.45
   max_drawdown_dia: 0.1
   max_ops_dia: 999
-  modo_actual: aprendizaje  # aprendizaje | transicion | real
-  modo_aprendizaje: true    # deprecated: usar modo_actual
+  modo_actual: aprendizaje
+  modo_aprendizaje: true
   session_agent_activo: false
-apex_reglas:
-  activo: false             # se activa cuando llegue a Apex
-  max_perdida_diaria: 1500
-  max_perdida_total: 2500
-  max_contratos: 1
-modos:
-  aprendizaje:
-    drawdown_max: 0.10
-    horario_activo: false
-    overnight: true
-    descripcion: Acumular datos sin restricciones
-  transicion:
-    drawdown_max: 0.05
-    horario_activo: true
-    horario_inicio: "09:30"
-    horario_fin: "14:45"
-    overnight: false
-    descripcion: Simular condiciones reales
-  real:
-    drawdown_max: 0.03
-    horario_activo: true
-    horario_inicio: "09:30"
-    horario_fin: "14:45"
-    overnight: false
-    max_perdida_diaria: 1500
-    max_perdida_total: 2500
-    descripcion: Reglas Apex completas
 trading:
   capital_inicial: 10000
   valor_tick_mnq: 0.5
@@ -58,14 +66,20 @@ trailing_stop:
   ops_por_nivel: 3
   resultados:
     nivel_100:
-      ganancia_capturada_pct: 19.3
-      max_ganancia_total_pts: 189.25
-      ops: 3
-      pnl_promedio: 126.17
-      pnl_total: 378.5
+      ganancia_capturada_pct: -59.4
+      max_ganancia_total_pts: 277.75
+      ops: 4
+      pnl_promedio: 12.12
+      pnl_total: 48.5
     nivel_125:
       ganancia_capturada_pct: 45.0
       max_ganancia_total_pts: 176.75
       ops: 3
       pnl_promedio: 117.83
       pnl_total: 353.5
+    nivel_150:
+      ganancia_capturada_pct: -58.5
+      max_ganancia_total_pts: 236.25
+      ops: 4
+      pnl_promedio: 15.12
+      pnl_total: 60.5
