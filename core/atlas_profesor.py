@@ -691,3 +691,40 @@ class ATLASProfesor:
         ruta = ses_dir / f"resumen-semana-{hoy_s}.md"
         ruta.write_text(contenido, encoding="utf-8")
         logger.info(f"ATLASProfesor: resumen semanal guardado → {ruta}")
+
+    # ── observaciones continuas ───────────────────────────────────────────────
+
+    def registrar_observacion_vela(self, ts: str, precio: float,
+                                    senal: str, confianza: float,
+                                    contexto: dict) -> None:
+        """Añade una línea al diario de observaciones de cada vela, sin operación."""
+        if not self._activo:
+            return
+        try:
+            carpeta = self._vault / "Observaciones"
+            carpeta.mkdir(parents=True, exist_ok=True)
+            fecha = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            archivo = carpeta / f"{fecha}.md"
+
+            if not archivo.exists():
+                archivo.write_text(
+                    f"# Observaciones {fecha}\n\n"
+                    "| Hora UTC | NQ | Señal | Conf | Régimen | Sesión | Vol | Tendencia |\n"
+                    "|----------|---:|:-----:|-----:|:--------|:-------|----:|:----------|\n",
+                    encoding="utf-8",
+                )
+
+            hora    = datetime.now(timezone.utc).strftime("%H:%M")
+            regimen = contexto.get("regimen", "?")
+            sesion  = contexto.get("sesion", "?")
+            vol     = float(contexto.get("volumen_relativo", 1.0))
+            tend    = contexto.get("tendencia_consenso") or contexto.get("tendencia_1h", "?")
+
+            linea = (
+                f"| {hora} | {precio:,.2f} | {senal} | {confianza:.0%}"
+                f" | {regimen} | {sesion} | {vol:.1f}x | {tend} |\n"
+            )
+            with archivo.open("a", encoding="utf-8") as f:
+                f.write(linea)
+        except Exception as exc:
+            logger.warning("[ATLASProfesor] registrar_observacion_vela: %s", exc)

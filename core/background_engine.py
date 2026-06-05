@@ -103,6 +103,7 @@ class BackgroundEngine:
         self._loss_streak: int = 0               # losses autónomos consecutivos
         self._circuit_breaker_hasta: datetime | None = None  # pausa por racha
         self._reentrenamiento_ejecutado: bool = False
+        self._ultima_vela_1h_ts: str | None = None
         # cooldown post ObsidianContexto: (estrategia, direccion) → {hasta, precio_cierre}
         self._cooldown_obsidian: dict = {}
         self._ib = None   # IBConnector activo (None si broker=simulado o IB no disponible)
@@ -178,6 +179,9 @@ class BackgroundEngine:
                 ).fetchone()[0]
             ts_log = datetime.now().strftime("%H:%M")
             logger.info(f"[{ts_log}] Velas 1h actualizadas: última = {ultima} | nuevas={nuevas}")
+            if nuevas > 0 and ultima != self._ultima_vela_1h_ts:
+                self._ultima_vela_1h_ts = ultima
+                threading.Thread(target=self._aprender_online_lstm, daemon=True).start()
         except Exception as exc:
             logger.error(f"actualizar_velas_1h error: {exc}")
 
@@ -327,6 +331,10 @@ class BackgroundEngine:
             if entra:
                 self.auto_trade(senal, confianza, estrategia, precio_actual,
                                 resultados.get("risk", {}), sig_out)
+
+            # Aprendizaje continuo — registrar estado del mercado en cada vela nueva
+            if es_nueva:
+                self._aprender_de_vela(ts, precio_actual, senal, confianza, sig_out)
 
         except Exception as exc:
             logger.error(f"run_cycle excepción: {exc}", exc_info=True)
@@ -868,6 +876,43 @@ class BackgroundEngine:
             logger.info("[APRENDIZAJE] PredictionAgent recargó el modelo actualizado.")
         except Exception as exc:
             logger.error(f"_reentrenar_en_hilo error: {exc}", exc_info=True)
+
+    # ── Aprendizaje continuo ─────────────────────────────────────────────────
+
+    def _aprender_de_vela(self, ts: str, precio: float,
+                           senal: str, confianza: float, sig_out: dict):
+        """Registra el estado del mercado en Obsidian en cada vela 1m nueva."""
+        try:
+            from core.atlas_profesor import ATLASProfesor
+            prof = ATLASProfesor()
+            if not prof.activo:
+                return
+            contexto = {
+                "regimen":            sig_out.get("regimen_actual", "?"),
+                "sesion":             sig_out.get("momento_sesion", "?"),
+                "volumen_relativo":   float(sig_out.get("volumen_relativo", 1.0)),
+                "tendencia_consenso": sig_out.get("tendencia_consenso", "?"),
+                "tendencia_1h":       sig_out.get("tendencia_1h", "?"),
+            }
+            prof.registrar_observacion_vela(ts, precio, senal, confianza, contexto)
+        except Exception as exc:
+            logger.debug("_aprender_de_vela: %s", exc)
+
+    def _aprender_online_lstm(self):
+        """Un paso de gradiente en el LSTM cuando llega una vela 1h nueva."""
+        try:
+            df = cargar_dataframe(N_VELAS + 10, interval="1h")
+            resultado = self._agentes["pred"].aprender_online(df)
+            if resultado.get("ok"):
+                flecha = "↑" if resultado["label"] else "↓"
+                logger.info(
+                    "[APRENDIZAJE] LSTM online %s | loss=%.6f",
+                    flecha, resultado["loss"],
+                )
+            else:
+                logger.debug("[APRENDIZAJE] LSTM online skip: %s", resultado.get("razon"))
+        except Exception as exc:
+            logger.debug("_aprender_online_lstm: %s", exc)
 
     # ── Arranque del scheduler ────────────────────────────────────────────────
 
