@@ -39,6 +39,7 @@ _state: dict = {
     "ultimo_ciclo":  None,
     "watchdog_ok":  True,
     "reinicios_watchdog": 0,
+    "fin_semana_banner": False,     # True tras mostrar el banner de mercado cerrado
 }
 
 
@@ -410,6 +411,23 @@ def format_line(raw: str) -> str | None:
             _state["ultimo_precio"] = precio
             _state["ultimo_ciclo"]  = _t()
 
+            # ── Fin de semana: mercado cerrado ────────────────────────────────
+            if senal == "HOLD" and conf == "0%" and datetime.now().weekday() >= 5:
+                if not _state["fin_semana_banner"]:
+                    _state["fin_semana_banner"] = True
+                    from datetime import timedelta as _td
+                    hoy = datetime.now()
+                    dias_lunes = (7 - hoy.weekday()) % 7 or 7
+                    lunes = (hoy + _td(days=dias_lunes)).strftime("%a %d %b")
+                    return (
+                        f"\n{DM}{'─'*45}{Z}\n"
+                        f"{R}{B}  [{t}] 🔴 MERCADO CERRADO — Fin de semana{Z}\n"
+                        f"{DM}  NQ último precio: {precio} (viernes){Z}\n"
+                        f"{DM}  Reabre: {lunes}, 9:30 AM ET  |  ATLAS en standby{Z}\n"
+                        f"{DM}{'─'*45}{Z}"
+                    )
+                return f"{DM}  [{t}] — standby (mercado cerrado){Z}"
+
             tend_part = ""
             m_tend = re.search(r"(Tend\w+: \w+)", sufijo_raw)
             if m_tend:
@@ -510,6 +528,7 @@ def format_line(raw: str) -> str | None:
         if "ATLAS iniciado" in msg:
             pid = re.search(r"PID (\d+)", msg)
             pid_s = f" (PID {pid.group(1)})" if pid else ""
+            _state["fin_semana_banner"] = False
             return f"{G}  [{t}] ✓ ATLAS iniciado{pid_s}{Z}"
 
         return None
