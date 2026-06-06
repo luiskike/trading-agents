@@ -11,6 +11,7 @@ import tensorflow as tf
 from tensorflow.keras.models import Sequential
 from tensorflow.keras.layers import LSTM, Dense, Dropout
 from tensorflow.keras.callbacks import EarlyStopping
+from sklearn.utils.class_weight import compute_class_weight
 
 from data.yfinance_loader import cargar_dataframe
 from data.features import calcular_features, WINDOW_LSTM, FEATURE_COLS
@@ -18,7 +19,7 @@ from data.db import connect
 
 MODEL_PATH  = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
 FUTURE_WIN  = 1       # períodos adelante para la etiqueta (1h = próxima vela)
-THRESHOLD   = 0.0     # dirección pura: 1=sube cualquier cantidad, 0=baja/plano
+THRESHOLD   = 0.002   # 0.2% = ~4 pts NQ: ignora ruido, solo etiqueta movimientos reales
 
 
 # ── Fuente de datos ───────────────────────────────────────────────────────────
@@ -121,20 +122,20 @@ def preparar_datos(csv_path: str | None = None):
 def construir_modelo(n_features):
     l2 = tf.keras.regularizers.l2(1e-4)
     model = Sequential([
-        LSTM(64, return_sequences=True,
+        LSTM(128, return_sequences=True,
              kernel_regularizer=l2,
              recurrent_regularizer=l2,
              input_shape=(WINDOW_LSTM, n_features)),
-        Dropout(0.35),
-        LSTM(32,
+        Dropout(0.3),
+        LSTM(64,
              kernel_regularizer=l2,
              recurrent_regularizer=l2),
-        Dropout(0.35),
-        Dense(16, activation="relu", kernel_regularizer=l2),
+        Dropout(0.3),
+        Dense(32, activation="relu", kernel_regularizer=l2),
         Dense(1,  activation="sigmoid"),
     ])
     model.compile(
-        optimizer="adam",
+        optimizer=tf.keras.optimizers.Adam(learning_rate=5e-4),
         loss="binary_crossentropy",
         metrics=["accuracy"],
     )
@@ -209,17 +210,23 @@ def main():
 
     early_stop = EarlyStopping(
         monitor="val_loss",
-        patience=15,
+        patience=20,
         restore_best_weights=True,
         verbose=1,
     )
 
-    print("\nEntrenando (max 100 epochs, EarlyStopping patience=15)...")
+    cw_vals = compute_class_weight("balanced", classes=np.array([0, 1]),
+                                    y=y_train.astype(int))
+    cw_dict = {0: float(cw_vals[0]), 1: float(cw_vals[1])}
+    print(f"\nClass weights: DOWN={cw_dict[0]:.3f}  UP={cw_dict[1]:.3f}")
+
+    print("Entrenando (max 150 epochs, EarlyStopping patience=20)...")
     model.fit(
         X_train, y_train,
         validation_data=(X_val, y_val),
-        epochs=100,
-        batch_size=64,
+        epochs=150,
+        batch_size=128,
+        class_weight=cw_dict,
         callbacks=[early_stop],
         verbose=1,
     )
