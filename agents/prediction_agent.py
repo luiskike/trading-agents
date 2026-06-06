@@ -71,6 +71,23 @@ class PredictionAgent(AgentBase):
         # Ventana de los últimos WINDOW_LSTM períodos
         ventana = feats.values[-WINDOW_LSTM:].astype(np.float32)
 
+        # Validar que el número de features coincide con el modelo (transición segura)
+        n_model = self.model.input_shape[-1]
+        if n_model != ventana.shape[-1]:
+            logger.warning(
+                "[PredictionAgent] Feature mismatch: modelo=%d features, actual=%d — "
+                "devolviendo neutral hasta reentrenamiento",
+                n_model, ventana.shape[-1])
+            output = {
+                "probabilidad_subida": 0.5,
+                "direccion_esperada":  "lateral",
+                "confianza":           0.0,
+                "modelo_activo":       False,
+                "explicacion":         f"Feature mismatch ({n_model} vs {ventana.shape[-1]}). Requiere reentrenamiento.",
+            }
+            self.guardar_output(output, 0.0)
+            return output
+
         # Validar NaN antes de predecir (lección OP#14: VWAP=NaN contamina la predicción)
         nan_count = int(np.isnan(ventana).sum())
         if nan_count > 0:
@@ -132,6 +149,8 @@ class PredictionAgent(AgentBase):
             X = feats.values[-(WINDOW_LSTM + 2):-2].astype(np.float32)
             if np.isnan(X).any():
                 return {"ok": False, "razon": "NaN en features"}
+            if self.model.input_shape[-1] != X.shape[-1]:
+                return {"ok": False, "razon": f"feature mismatch ({self.model.input_shape[-1]} vs {X.shape[-1]})"}
 
             # Etiqueta: ¿subió la última vela 1h confirmada?
             label = float(closes[-2] > closes[-3])

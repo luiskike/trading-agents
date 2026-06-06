@@ -63,6 +63,13 @@ def _construir_y_entrenar(X_train, y_train, X_val, y_val, n_features):
     from tensorflow.keras.models import Sequential
     from tensorflow.keras.layers import LSTM, Dense, Dropout
     from tensorflow.keras.callbacks import EarlyStopping
+    from sklearn.utils.class_weight import compute_class_weight
+
+    # Corregir bias hacia HOLD: ponderar clases inversamente a su frecuencia
+    cw_vals = compute_class_weight("balanced", classes=np.array([0, 1]),
+                                   y=y_train.astype(int))
+    cw_dict = {0: float(cw_vals[0]), 1: float(cw_vals[1])}
+    print(f"  Class weights: DOWN={cw_dict[0]:.3f}  UP={cw_dict[1]:.3f}")
 
     l2 = tf.keras.regularizers.l2(1e-4)
     model = Sequential([
@@ -85,6 +92,7 @@ def _construir_y_entrenar(X_train, y_train, X_val, y_val, n_features):
         validation_data=(X_val, y_val),
         epochs=100,
         batch_size=64,
+        class_weight=cw_dict,
         callbacks=[EarlyStopping(monitor="val_loss", patience=15,
                                  restore_best_weights=True, verbose=0)],
         verbose=0,

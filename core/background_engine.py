@@ -137,6 +137,27 @@ class BackgroundEngine:
         except Exception as exc:
             logger.warning("_inicializar_ib: %s — usando yfinance", exc)
 
+    def _reconectar_ib(self) -> None:
+        """Desconecta el IBConnector actual y lo reconecta en hilo separado.
+        No bloquea el ciclo — el cambio es visible a partir del siguiente ciclo."""
+        def _intento():
+            try:
+                if self._ib is not None:
+                    try:
+                        self._ib.desconectar()
+                    except Exception:
+                        pass
+                    self._ib = None
+                self._inicializar_ib()
+                if self._ib is not None and self._ib.conectado:
+                    logger.info("[FREEZE] IB reconectado — precio se actualizará próximo ciclo")
+                    self._precio_freeze_count = 0
+                else:
+                    logger.warning("[FREEZE] IB reconexión falló — yfinance como fallback")
+            except Exception as exc:
+                logger.error("[FREEZE] _reconectar_ib: %s", exc)
+        threading.Thread(target=_intento, daemon=True, name="IB-reconect").start()
+
     # ── Carga de agentes ──────────────────────────────────────────────────────
 
     def _cargar_agentes(self) -> dict:
@@ -263,12 +284,19 @@ class BackgroundEngine:
                                   f"Precio NQ congelado en {precio_actual:,.2f} — "
                                   f"{self._precio_freeze_count} ciclos sin cambio")
                 if self._precio_freeze_count >= 20 and _mercado:
-                    logger.error(
-                        "PRECIO CONGELADO %d ciclos en horario de mercado — operaciones suspendidas",
-                        self._precio_freeze_count)
-                    log_actividad("ERROR", "ATLAS",
-                                  f"Precio congelado {self._precio_freeze_count} ciclos "
-                                  f"en horario de mercado — operaciones bloqueadas")
+                    if self._precio_freeze_count == 20:
+                        logger.error(
+                            "PRECIO CONGELADO %d ciclos en horario de mercado — "
+                            "reconectando IB y suspendiendo operaciones",
+                            self._precio_freeze_count)
+                        log_actividad("ERROR", "ATLAS",
+                                      f"Precio congelado {self._precio_freeze_count} ciclos "
+                                      f"en horario de mercado — reconectando IB")
+                        self._reconectar_ib()
+                    else:
+                        logger.warning(
+                            "Precio aún congelado (%d ciclos) — operaciones suspendidas",
+                            self._precio_freeze_count)
                     return
 
             resultados = {}
