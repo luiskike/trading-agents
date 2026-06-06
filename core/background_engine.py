@@ -103,6 +103,8 @@ class BackgroundEngine:
         self._loss_streak: int = 0               # losses autónomos consecutivos
         self._circuit_breaker_hasta: datetime | None = None  # pausa por racha
         self._reentrenamiento_ejecutado: bool = False
+        self._ultimo_precio: float | None = None
+        self._precio_freeze_count: int = 0
         self._ultima_vela_1h_ts: str | None = None
         # cooldown post ObsidianContexto: (estrategia, direccion) → {hasta, precio_cierre}
         self._cooldown_obsidian: dict = {}
@@ -240,6 +242,34 @@ class BackgroundEngine:
             _p_ib = precio_actual_nq()
             if _p_ib:
                 precio_actual = _p_ib
+
+            # Detectar precio congelado (IB data freeze / yfinance colgado)
+            if self._ultimo_precio is not None and abs(precio_actual - self._ultimo_precio) < 0.01:
+                self._precio_freeze_count += 1
+            else:
+                self._precio_freeze_count = 0
+            self._ultimo_precio = precio_actual
+
+            if self._precio_freeze_count > 0:
+                _utc_now = datetime.now(timezone.utc)
+                _et_min  = (_utc_now.hour * 60 + _utc_now.minute - 240) % 1440  # EDT=UTC-4
+                _nocturno = 1080 <= _et_min <= 1410   # 18:00-23:30 ET
+                _mercado  = 570  <= _et_min <= 960    # 09:30-16:00 ET
+                if self._precio_freeze_count == 10 and not _nocturno:
+                    logger.warning(
+                        "PRECIO CONGELADO: NQ=%.2f sin cambio por %d ciclos consecutivos",
+                        precio_actual, self._precio_freeze_count)
+                    log_actividad("WARN", "ATLAS",
+                                  f"Precio NQ congelado en {precio_actual:,.2f} — "
+                                  f"{self._precio_freeze_count} ciclos sin cambio")
+                if self._precio_freeze_count >= 20 and _mercado:
+                    logger.error(
+                        "PRECIO CONGELADO %d ciclos en horario de mercado — operaciones suspendidas",
+                        self._precio_freeze_count)
+                    log_actividad("ERROR", "ATLAS",
+                                  f"Precio congelado {self._precio_freeze_count} ciclos "
+                                  f"en horario de mercado — operaciones bloqueadas")
+                    return
 
             resultados = {}
             for clave, agente in [
@@ -431,10 +461,10 @@ class BackgroundEngine:
         tamano = float(risk_out.get("tamano_posicion", 1))
 
         if senal == "BUY":
-            stop_loss   = round(precio - 2 * atr, 2)
+            stop_loss   = round(precio - 1.5 * atr, 2)
             take_profit = round(precio + 3 * atr, 2)
         else:  # SELL
-            stop_loss   = round(precio + 2 * atr, 2)
+            stop_loss   = round(precio + 1.5 * atr, 2)
             take_profit = round(precio - 3 * atr, 2)
 
         ts = _ahora()
@@ -825,13 +855,26 @@ class BackgroundEngine:
     def update_models_incrementally(self, resultado: str, pnl: float):
         try:
             ts = _ahora()
-            mejoro = 1 if resultado == "WIN" else 0
+            mejoro = 1 if pnl > 0 else 0
             with connect() as conn:
+                # Win rate antes/después: últimas 20 ops cerradas (el trade actual ya está en DB)
+                filas_raw = conn.execute(
+                    "SELECT pnl FROM trades WHERE fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
+                    "ORDER BY fecha_cierre DESC LIMIT 21"
+                ).fetchall()
+                filas_antes   = filas_raw[1:] if len(filas_raw) > 1 else []
+                filas_despues = filas_raw[:20]
+                acc_antes   = (sum(1 for r in filas_antes   if r[0] > 0) / len(filas_antes)
+                               if filas_antes   else 0.0)
+                acc_despues = (sum(1 for r in filas_despues if r[0] > 0) / len(filas_despues)
+                               if filas_despues else 0.0)
                 conn.execute(
                     "INSERT INTO model_performance "
                     "(timestamp, agent_name, accuracy_antes, accuracy_despues, "
                     " ops_usadas, mejoro) VALUES (?, ?, ?, ?, ?, ?)",
-                    (ts, "BackgroundEngine", 0.0, 0.0, 1, mejoro)
+                    (ts, "BackgroundEngine",
+                     round(acc_antes, 4), round(acc_despues, 4),
+                     len(filas_despues), mejoro)
                 )
                 n_cerrados = conn.execute(
                     "SELECT COUNT(*) FROM trades "

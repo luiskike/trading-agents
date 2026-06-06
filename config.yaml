@@ -50,6 +50,7 @@ sistema:
   modo_aprendizaje: true
   session_agent_activo: false
 trading:
+  atr_stop_mult: 1.5
   capital_inicial: 10000
   valor_tick_mnq: 0.5
 trailing_stop:
@@ -64,11 +65,11 @@ trailing_stop:
   ops_por_nivel: 3
   resultados:
     nivel_100:
-      ganancia_capturada_pct: 10.4
-      max_ganancia_total_pts: 310.0
-      ops: 5
-      pnl_promedio: 22.6
-      pnl_total: 113.0
+      ganancia_capturada_pct: 11.3
+      max_ganancia_total_pts: 349.5
+      ops: 6
+      pnl_promedio: 32.0
+      pnl_total: 192.0
     nivel_125:
       ganancia_capturada_pct: 45.0
       max_ganancia_total_pts: 176.75
