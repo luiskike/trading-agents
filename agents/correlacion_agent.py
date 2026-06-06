@@ -56,7 +56,7 @@ class CorrelacionAgent(AgentBase):
             sp500_df = yf_download_seguro("^GSPC",    timeout=7,
                                           period="1d", interval="5m",
                                           progress=False, auto_adjust=True)
-            dxy_df   = yf_download_seguro("DX-Y.NYB", timeout=7,
+            dxy_df   = yf_download_seguro("DX=F", timeout=7,
                                           period="1d", interval="5m",
                                           progress=False, auto_adjust=True)
             tnx_df   = yf_download_seguro("^TNX",     timeout=7,
