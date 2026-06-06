@@ -18,6 +18,11 @@ logger = logging.getLogger("ATLAS")
 
 _ib_connector = None
 
+# Semáforo: máximo 3 descargas yfinance simultáneas.
+# Threads daemon colgados (símbolo inválido, red caída) se acumulan sin este límite
+# y pueden agotar recursos hasta bloquear el scheduler por horas.
+_dl_sem = threading.Semaphore(3)
+
 
 def set_ib_connector(conector) -> None:
     """Registra el IBConnector activo. Llamar desde background_engine al init."""
@@ -65,41 +70,50 @@ def yf_download_seguro(ticker: str, timeout: int = 7, **kwargs):
     Intenta la descarga hasta 2 veces (espera 2s entre intentos).
     Si ambos intentos superan `timeout` segundos devuelve None.
     Evita que un cuelgue de red bloquee el scheduler durante horas.
+    El semáforo _dl_sem limita a 3 descargas concurrentes máximo.
     """
-    def _intento() -> tuple:
-        result     = [None]
-        exc_holder = [None]
+    if not _dl_sem.acquire(blocking=False):
+        logger.warning("yf_download_seguro: semáforo lleno (>3 activos) — omitiendo %s", ticker)
+        return None
 
-        def _target():
-            try:
-                result[0] = yf.download(ticker, **kwargs)
-            except Exception as e:
-                exc_holder[0] = e
+    try:
+        def _intento() -> tuple:
+            result     = [None]
+            exc_holder = [None]
 
-        t = threading.Thread(target=_target, daemon=True)
-        t.start()
-        t.join(timeout=timeout)
-        return result[0], exc_holder[0], t.is_alive()
+            def _target():
+                try:
+                    result[0] = yf.download(ticker, **kwargs)
+                except Exception as e:
+                    exc_holder[0] = e
 
-    for intento in range(1, 3):
-        data, exc, colgado = _intento()
+            t = threading.Thread(target=_target, daemon=True)
+            t.start()
+            t.join(timeout=timeout)
+            return result[0], exc_holder[0], t.is_alive()
 
-        if colgado:
-            logger.warning(
-                "yf_download_seguro: timeout %ds (intento %d/2) para %s interval=%s",
-                timeout, intento, ticker, kwargs.get("interval", "?"))
-            if intento < 2:
-                threading.Event().wait(2)  # pausa 2s antes del retry
-            continue
+        for intento in range(1, 3):
+            data, exc, colgado = _intento()
 
-        if exc:
-            raise exc
+            if colgado:
+                logger.warning(
+                    "yf_download_seguro: timeout %ds (intento %d/2) para %s interval=%s",
+                    timeout, intento, ticker, kwargs.get("interval", "?"))
+                if intento < 2:
+                    threading.Event().wait(2)  # pausa 2s antes del retry
+                continue
 
-        return data
+            if exc:
+                raise exc
 
-    logger.warning(
-        "yf_download_seguro: ambos intentos fallaron para %s — devolviendo None", ticker)
-    return None
+            return data
+
+        logger.warning(
+            "yf_download_seguro: ambos intentos fallaron para %s — devolviendo None", ticker)
+        return None
+
+    finally:
+        _dl_sem.release()
 
 
 def _flatten_columns(df):
