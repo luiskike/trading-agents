@@ -132,40 +132,104 @@ class PredictionAgent(AgentBase):
         self.guardar_output(output, confianza)
         return output
 
-    def aprender_online(self, df) -> dict:
-        """Un paso de gradiente sobre la última vela 1h confirmada."""
+    def _get_closes(self, df, feats):
+        """Extrae el array de closes alineado con feats.index (soporta close/Close)."""
+        col = "close" if "close" in df.columns else "Close"
+        return df[col].reindex(feats.index).values
+
+    def _compilar_online(self):
+        if not self._online_compilado:
+            self.model.compile(
+                optimizer=tf.keras.optimizers.Adam(learning_rate=1e-5),
+                loss="binary_crossentropy",
+            )
+            self._online_compilado = True
+
+    def aprender_online(self, df, n_pasos: int = 12) -> dict:
+        """Mini-batch de n_pasos velas 1h: gradientes más estables que 1 muestra."""
+        if self.model is None:
+            return {"ok": False, "razon": "modelo no cargado"}
+        try:
+            feats  = calcular_features(df).dropna()
+            closes = self._get_closes(df, feats)
+            needed = WINDOW_LSTM + n_pasos + 1
+
+            if len(feats) < needed or len(closes) < needed:
+                return {"ok": False, "razon": f"insuficientes ({len(feats)})"}
+            try:
+                n_model = self.model.input_shape[-1]
+            except Exception:
+                try:
+                    n_model = self.model.layers[0].output_shape[-1]
+                except Exception:
+                    n_model = None
+            if n_model is not None and n_model != feats.shape[-1]:
+                return {"ok": False, "razon": f"feature mismatch ({n_model} vs {feats.shape[-1]})"}
+
+            vals = feats.values
+            X_batch, y_batch = [], []
+            for offset in range(n_pasos, 0, -1):
+                end = len(vals) - offset
+                if end < WINDOW_LSTM:
+                    continue
+                x = vals[end - WINDOW_LSTM:end].astype(np.float32)
+                if np.isnan(x).any() or end >= len(closes):
+                    continue
+                label = float(closes[end] > closes[end - 1])
+                X_batch.append(x)
+                y_batch.append(label)
+
+            if not X_batch:
+                return {"ok": False, "razon": "sin muestras válidas"}
+
+            X = np.array(X_batch, dtype=np.float32)
+            y = np.array(y_batch, dtype=np.float32)
+
+            self._compilar_online()
+            raw  = self.model.train_on_batch(X, y)
+            loss = float(raw[0] if isinstance(raw, (list, tuple, np.ndarray)) else raw)
+            return {"ok": True, "loss": round(loss, 6),
+                    "n_muestras": len(X_batch), "label": y_batch[-1]}
+        except Exception as exc:
+            logger.warning("[PredictionAgent] aprender_online: %s", exc)
+            return {"ok": False, "razon": str(exc)}
+
+    def aprender_de_trade(self, df, label_subida: bool, n_refuerzo: int = 3) -> dict:
+        """Refuerzo dirigido: el resultado real del trade retroalimenta al modelo.
+
+        label_subida=True  → precio subió (BUY ganó / SELL perdió)
+        label_subida=False → precio bajó (SELL ganó / BUY perdió)
+        """
         if self.model is None:
             return {"ok": False, "razon": "modelo no cargado"}
         try:
             feats = calcular_features(df).dropna()
-            if len(feats) < WINDOW_LSTM + 2:
+            if len(feats) < WINDOW_LSTM + 1:
                 return {"ok": False, "razon": f"insuficientes ({len(feats)})"}
 
-            closes = df.loc[feats.index, "Close"].values
-            if len(closes) < WINDOW_LSTM + 2:
-                return {"ok": False, "razon": "closes insuficientes"}
-
-            # Ventana: WINDOW_LSTM pasos terminando antes de la vela recién confirmada
-            X = feats.values[-(WINDOW_LSTM + 2):-2].astype(np.float32)
-            if np.isnan(X).any():
+            x = feats.values[-WINDOW_LSTM - 1:-1].astype(np.float32)
+            if np.isnan(x).any():
                 return {"ok": False, "razon": "NaN en features"}
-            if self.model.input_shape[-1] != X.shape[-1]:
-                return {"ok": False, "razon": f"feature mismatch ({self.model.input_shape[-1]} vs {X.shape[-1]})"}
+            try:
+                n_model = self.model.input_shape[-1]
+            except Exception:
+                try:
+                    n_model = self.model.layers[0].output_shape[-1]
+                except Exception:
+                    n_model = None
+            if n_model is not None and n_model != x.shape[-1]:
+                return {"ok": False, "razon": f"feature mismatch ({n_model} vs {x.shape[-1]})"}
 
-            # Etiqueta: ¿subió la última vela 1h confirmada?
-            label = float(closes[-2] > closes[-3])
-            X = X.reshape(1, WINDOW_LSTM, -1)
-            y = np.array([[label]], dtype=np.float32)
+            X = x.reshape(1, WINDOW_LSTM, -1)
+            y = np.array([float(label_subida)], dtype=np.float32)
 
-            if not self._online_compilado:
-                self.model.compile(
-                    optimizer=tf.keras.optimizers.Adam(learning_rate=1e-5),
-                    loss="binary_crossentropy",
-                )
-                self._online_compilado = True
-
-            loss = float(self.model.train_on_batch(X, y))
-            return {"ok": True, "loss": round(loss, 6), "label": label}
+            self._compilar_online()
+            acum = 0.0
+            for _ in range(n_refuerzo):
+                raw = self.model.train_on_batch(X, y)
+                acum += float(raw[0] if isinstance(raw, (list, tuple, np.ndarray)) else raw)
+            return {"ok": True, "loss": round(acum / n_refuerzo, 6),
+                    "label_subida": label_subida, "n_refuerzo": n_refuerzo}
         except Exception as exc:
-            logger.warning("[PredictionAgent] aprender_online: %s", exc)
+            logger.warning("[PredictionAgent] aprender_de_trade: %s", exc)
             return {"ok": False, "razon": str(exc)}

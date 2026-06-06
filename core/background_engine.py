@@ -834,7 +834,7 @@ class BackgroundEngine:
                     log_actividad("TRADE_CLOSE", estrategia or "ATLAS", msg,
                                   {"trade_id": trade_id, "pnl": pnl, "motivo": motivo})
                     notify_trade_closed(pnl, motivo, trade_id, estrategia or "")
-                    self.update_models_incrementally(motivo, pnl)
+                    self.update_models_incrementally(motivo, pnl, direccion)
 
                     # Circuit breaker: contar losses consecutivos autónomos
                     if pnl < 0:
@@ -880,7 +880,8 @@ class BackgroundEngine:
 
     # ── Actualización incremental de modelos ──────────────────────────────────
 
-    def update_models_incrementally(self, resultado: str, pnl: float):
+    def update_models_incrementally(self, resultado: str, pnl: float,
+                                     direccion: str = ""):
         try:
             ts = _ahora()
             mejoro = 1 if pnl > 0 else 0
@@ -928,6 +929,15 @@ class BackgroundEngine:
                     target=self._reentrenar_en_hilo, daemon=True
                 )
                 t.start()
+
+            # Retroalimentar LSTM con el resultado real del trade
+            if direccion in ("BUY", "SELL"):
+                label_subida = (pnl > 0) == (direccion == "BUY")
+                threading.Thread(
+                    target=self._aprender_de_resultado_trade,
+                    args=(pnl, direccion, label_subida),
+                    daemon=True, name="LSTM-trade-feedback",
+                ).start()
         except Exception as exc:
             logger.error(f"update_models_incrementally error: {exc}")
 
@@ -970,20 +980,47 @@ class BackgroundEngine:
             logger.debug("_aprender_de_vela: %s", exc)
 
     def _aprender_online_lstm(self):
-        """Un paso de gradiente en el LSTM cuando llega una vela 1h nueva."""
+        """Mini-batch de 12 velas 1h en cada nueva vela horaria."""
         try:
             df = cargar_dataframe(N_VELAS + 10, interval="1h")
             resultado = self._agentes["pred"].aprender_online(df)
             if resultado.get("ok"):
                 flecha = "↑" if resultado["label"] else "↓"
                 logger.info(
-                    "[APRENDIZAJE] LSTM online %s | loss=%.6f",
-                    flecha, resultado["loss"],
+                    "[APRENDIZAJE] LSTM online %s | loss=%.6f | muestras=%d",
+                    flecha, resultado["loss"], resultado.get("n_muestras", 1),
                 )
             else:
                 logger.debug("[APRENDIZAJE] LSTM online skip: %s", resultado.get("razon"))
         except Exception as exc:
             logger.debug("_aprender_online_lstm: %s", exc)
+
+    def _aprender_de_resultado_trade(self, pnl: float, direccion: str, label_subida: bool):
+        """Retroalimenta el LSTM con el resultado concreto del trade recién cerrado."""
+        try:
+            df = cargar_dataframe(N_VELAS + 10, interval="1h")
+            resultado = self._agentes["pred"].aprender_de_trade(df, label_subida)
+            if resultado.get("ok"):
+                logger.info(
+                    "[APRENDIZAJE] Feedback trade: %s %s → label=%d | loss=%.4f (%dx)",
+                    direccion, "WIN" if pnl > 0 else "LOSS",
+                    int(label_subida), resultado["loss"], resultado["n_refuerzo"],
+                )
+            else:
+                logger.debug("[APRENDIZAJE] Feedback trade skip: %s", resultado.get("razon"))
+        except Exception as exc:
+            logger.debug("_aprender_de_resultado_trade: %s", exc)
+
+    def _generar_resumen_diario(self):
+        """Dispara el resumen diario de Obsidian al cierre del mercado."""
+        try:
+            from core.atlas_profesor import ATLASProfesor
+            prof = ATLASProfesor()
+            if prof.activo:
+                prof.generar_resumen_diario()
+                logger.info("[ATLAS] Resumen diario generado en Obsidian")
+        except Exception as exc:
+            logger.error("_generar_resumen_diario: %s", exc)
 
     # ── Arranque del scheduler ────────────────────────────────────────────────
 
@@ -1023,6 +1060,16 @@ class BackgroundEngine:
             id="actualizar_1h",
             coalesce=True,
             misfire_grace_time=120,
+        )
+        self._scheduler.add_job(
+            self._generar_resumen_diario,
+            trigger="cron",
+            hour=20, minute=10,      # 16:10 ET (EDT=UTC-4) — 5 min después del cierre
+            timezone="UTC",
+            id="resumen_diario",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=1800,
         )
         next_sun = _next_sunday_13utc()
         self._scheduler.add_job(

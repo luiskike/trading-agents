@@ -347,6 +347,9 @@ class ATLASProfesor:
         # ── Actualizar wiki de estrategias ────────────────────────────────────
         self._actualizar_wiki_estrategia(estrategia, resultado, pnl)
 
+        # ── Actualizar rendimiento acumulado por régimen ──────────────────────
+        self._actualizar_rendimiento_regimen(regimen, direccion, resultado, pnl)
+
         # ── Actualizar tabla de patrones en historial-operaciones.md ─────────
         self._actualizar_historial_patrones(
             trade, regimen, resultado, pnl, fecha_str, hora_ap)
@@ -600,6 +603,185 @@ class ATLASProfesor:
             logger.info("ATLASProfesor: patron registrado en historial-operaciones.md")
         except Exception as exc:
             logger.error("ATLASProfesor._actualizar_historial_patrones: %s", exc)
+
+    # ── resumen diario ────────────────────────────────────────────────────────
+
+    def generar_resumen_diario(self, fecha: str | None = None):
+        if not self._activo:
+            return
+        try:
+            self._resumen_diario(fecha)
+        except Exception as exc:
+            logger.error("generar_resumen_diario: %s", exc, exc_info=True)
+
+    def _resumen_diario(self, fecha: str | None = None):
+        hoy = fecha or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+        with self._db() as conn:
+            trades = conn.execute(
+                "SELECT id, direccion, precio_entrada, precio_salida, pnl, "
+                "motivo_cierre, estrategia_principal, fecha_apertura, fecha_cierre "
+                "FROM trades "
+                "WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
+                "AND fecha_apertura LIKE ?",
+                (hoy + "%",),
+            ).fetchall()
+
+        wins   = [t for t in trades if (t[4] or 0) > 0]
+        losses = [t for t in trades if (t[4] or 0) <= 0]
+        n      = len(trades)
+        pnl_total = sum(float(t[4] or 0) for t in trades)
+
+        if n == 0:
+            sin_ops = (
+                f"# Resumen {hoy}\n\n"
+                "_Sin operaciones registradas este día._\n"
+            )
+            ruta = self._vault / "Sesiones" / f"{hoy}-resumen-diario.md"
+            ruta.parent.mkdir(parents=True, exist_ok=True)
+            ruta.write_text(sin_ops, encoding="utf-8")
+            logger.info("ATLASProfesor: resumen diario (sin ops) → %s", ruta.name)
+            return
+
+        mejor = max(trades, key=lambda t: float(t[4] or 0))
+        peor  = min(trades, key=lambda t: float(t[4] or 0))
+
+        # Estrategia más rentable del día
+        from collections import defaultdict
+        pnl_est: dict = defaultdict(float)
+        cnt_est: dict = defaultdict(int)
+        for t in trades:
+            est = t[6] or "?"
+            pnl_est[est] += float(t[4] or 0)
+            cnt_est[est] += 1
+        est_top = max(pnl_est, key=lambda k: pnl_est[k])
+
+        # Motivo de cierre más frecuente
+        motivos: dict = defaultdict(int)
+        for t in trades:
+            motivos[t[5] or "?"] += 1
+        motivo_top = max(motivos, key=lambda k: motivos[k])
+
+        # Tabla de trades del día
+        filas_tabla = []
+        for t in trades:
+            resultado = "WIN" if (t[4] or 0) > 0 else "LOSS"
+            hora_ap   = str(t[7])[11:16] if t[7] else "?"
+            hora_ci   = str(t[8])[11:16] if t[8] else "?"
+            filas_tabla.append(
+                f"| {t[0]} | {t[1]} | {float(t[2] or 0):,.2f} | "
+                f"{float(t[3] or 0):,.2f} | {hora_ap}→{hora_ci} "
+                f"| **{resultado}** | ${float(t[4] or 0):+.2f} | {t[5] or '?'} |"
+            )
+
+        # Lección del día
+        if n > 0 and len(wins) / n > 0.75:
+            leccion = (
+                f"Día ganador: WR {len(wins)/n:.0%}. "
+                f"La estrategia {est_top} fue la más efectiva (${pnl_est[est_top]:+.2f}). "
+                f"Repetir condiciones de {est_top} en próximas sesiones."
+            )
+        elif len(losses) > len(wins):
+            leccion = (
+                f"Día difícil: {len(losses)} pérdidas vs {len(wins)} ganancias. "
+                f"Cierre más frecuente: '{motivo_top}' ({motivos[motivo_top]}x). "
+                f"Revisar filtros de entrada antes de sesión de mañana."
+            )
+        else:
+            leccion = (
+                f"Día mixto: WR {len(wins)/n:.0%}. "
+                f"PnL neto ${pnl_total:+.2f}. "
+                f"Seguir monitoreando {est_top}."
+            )
+
+        contenido = f"""# Resumen diario — {hoy}
+> Generado automáticamente al cierre del mercado (16:10 ET)
+
+## Estadísticas del día
+| Métrica | Valor |
+|---------|-------|
+| Operaciones | {n} |
+| Ganadoras | {len(wins)} |
+| Perdedoras | {len(losses)} |
+| Win Rate | {len(wins)/n:.0%} |
+| PnL total | ${pnl_total:+.2f} |
+| Mejor trade | OP#{mejor[0]} ${float(mejor[4] or 0):+.2f} ({mejor[1]}) |
+| Peor trade | OP#{peor[0]} ${float(peor[4] or 0):+.2f} ({peor[1]}) |
+
+## Estrategia del día
+- Más rentable: **{est_top}** (${pnl_est[est_top]:+.2f} en {cnt_est[est_top]} ops)
+- Cierre dominante: `{motivo_top}` × {motivos[motivo_top]}
+
+## Detalle operaciones
+| ID | Dir | Entrada | Salida | Horario | Resultado | PnL | Motivo |
+|----|-----|---------|--------|---------|-----------|-----|--------|
+{chr(10).join(filas_tabla)}
+
+## Lección del día
+{leccion}
+
+## Para mañana
+- Rango NQ hoy: {self._rango_dia(hoy)}
+- Próxima sesión: revisar régimen y volumen a la apertura (9:30 ET)
+
+[[Sesiones/{hoy}]]
+"""
+        ruta = self._vault / "Sesiones" / f"{hoy}-resumen-diario.md"
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(contenido, encoding="utf-8")
+        logger.info("ATLASProfesor: resumen diario → %s", ruta.name)
+
+    # ── rendimiento acumulado por régimen ─────────────────────────────────────
+
+    def _actualizar_rendimiento_regimen(self, regimen: str, direccion: str,
+                                         resultado: str, pnl: float):
+        """Mantiene Wiki/rendimiento-regimenes.md con estadísticas por régimen."""
+        if not regimen or regimen in ("?", "DESCONOCIDO"):
+            return
+        ruta = self._vault / "Wiki" / "rendimiento-regimenes.md"
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+
+        # Leer o inicializar el archivo de stats estructuradas
+        stats: dict = {}
+        if ruta.exists():
+            import json as _json
+            texto = ruta.read_text(encoding="utf-8")
+            m = __import__("re").search(r"<!--STATS:(.*?)-->", texto, __import__("re").DOTALL)
+            if m:
+                try:
+                    stats = _json.loads(m.group(1))
+                except Exception:
+                    stats = {}
+
+        clave = f"{regimen}|{direccion}"
+        if clave not in stats:
+            stats[clave] = {"wins": 0, "losses": 0, "pnl": 0.0}
+        stats[clave]["wins"]   += 1 if resultado == "WIN" else 0
+        stats[clave]["losses"] += 1 if resultado == "LOSS" else 0
+        stats[clave]["pnl"]    = round(stats[clave]["pnl"] + pnl, 2)
+
+        # Construir tabla markdown
+        lineas_tabla = [
+            "| Régimen | Dir | Wins | Losses | WR | PnL total |",
+            "|---------|-----|------|--------|----|-----------|",
+        ]
+        for k, v in sorted(stats.items()):
+            reg_k, dir_k = k.split("|", 1)
+            total = v["wins"] + v["losses"]
+            wr    = v["wins"] / total if total > 0 else 0
+            lineas_tabla.append(
+                f"| {reg_k} | {dir_k} | {v['wins']} | {v['losses']} "
+                f"| {wr:.0%} | ${v['pnl']:+.2f} |"
+            )
+
+        import json as _json2
+        stats_json = _json2.dumps(stats, ensure_ascii=False)
+        contenido = (
+            "# Rendimiento por régimen — actualizado automáticamente\n\n"
+            + "\n".join(lineas_tabla)
+            + f"\n\n<!--STATS:{stats_json}-->\n"
+        )
+        ruta.write_text(contenido, encoding="utf-8")
 
     # ── resumen semanal ───────────────────────────────────────────────────────
 
