@@ -724,16 +724,25 @@ class BackgroundEngine:
                                     f"(ganancia {ganancia_pts:.0f} pts)"
                                 )
 
-                # Cierre inteligente por contexto Obsidian (ganancia > 30 pts)
-                if not cerrar and ganancia_pts > 30:
+                # Cierre inteligente por contexto Obsidian (|resultado| > 15 pts)
+                # Antes solo cortaba ganadoras tempranas; ahora también corta
+                # perdedoras temprano cuando el contexto confirma que la operación
+                # va mal — evita que corran hasta el stop completo (ver bug
+                # "ratio avg_loss/avg_win invertido" del análisis 2026-06-08).
+                if not cerrar and abs(ganancia_pts) > 15:
                     try:
                         from core.obsidian_consultor import ObsidianConsultor
                         regimen_db = self._leer_regimen_actual()
                         if regimen_db:
                             ctx = ObsidianConsultor().contexto_regimen(regimen_db)
                             est_up = (estrategia or "").upper()
-                            if any(est_up in f or f in est_up
-                                   for f in [s.upper() for s in ctx["fallan"]]):
+                            # Comparación EXACTA — "in" causaba falsos positivos:
+                            # "EMA" es subcadena de "SUPPLYDEMAND" ("...D-EMA-ND"),
+                            # así que cualquier régimen que listara "EMA" como
+                            # estrategia que falla cerraba también posiciones de
+                            # SupplyDemand (que en ese mismo régimen suele estar
+                            # listada como estrategia que SÍ funciona).
+                            if est_up in [s.upper() for s in ctx["fallan"]]:
                                 cerrar = True
                                 motivo = "Auto-ObsidianContexto"
                                 razon_cierre = (
@@ -742,56 +751,56 @@ class BackgroundEngine:
                                 logger.info(
                                     "[%s] Trade #%s %s: Obsidian recomienda cerrar"
                                     " — régimen %s adverso para %s "
-                                    "(ganancia %.0f pts)",
+                                    "(resultado %+.0f pts)",
                                     ts_check, trade_id, direccion,
                                     regimen_db, estrategia, ganancia_pts)
                     except Exception as exc:
                         logger.debug("ObsidianConsultor check_open_trades: %s", exc)
 
-                # Cierre por cambio de tendencia 1h (ganancia > 30pts)
-                if not cerrar and ganancia_pts > 30:
+                # Cierre por cambio de tendencia 1h (|resultado| > 15 pts)
+                if not cerrar and abs(ganancia_pts) > 15:
                     tend_1h = tendencia_check.get("tendencia_1h", "NEUTRAL")
                     if (direccion == "BUY"  and tend_1h == "BAJISTA") or \
                        (direccion == "SELL" and tend_1h == "ALCISTA"):
                         cerrar = True
                         motivo = "Auto-CambioTendencia"
                         razon_cierre = (
-                            f"Tendencia 1h {tend_1h} con ganancia {ganancia_pts:.0f} pts"
+                            f"Tendencia 1h {tend_1h} con resultado {ganancia_pts:+.0f} pts"
                         )
                         logger.info(
                             "[%s] Trade #%s %s: tendencia 1h %s — "
-                            "cerrando con ganancia %.0f pts",
+                            "cerrando con resultado %+.0f pts",
                             ts_check, trade_id, direccion, tend_1h, ganancia_pts)
 
-                # Cierre por presión macro bajista (BUY con ganancia > 30pts)
-                if not cerrar and ganancia_pts > 30 and direccion == "BUY":
+                # Cierre por presión macro bajista (BUY, |resultado| > 15 pts)
+                if not cerrar and abs(ganancia_pts) > 15 and direccion == "BUY":
                     if correlacion_check.get("presion_bajista", 0) >= 3:
                         cerrar = True
                         motivo = "Auto-AlertaMacro"
                         razon_cierre = (
                             f"Presión macro bajista {correlacion_check['presion_bajista']}/4 "
                             f"SP500 {correlacion_check.get('sp500_cambio', 0):+.1f}% "
-                            f"con ganancia {ganancia_pts:.0f} pts"
+                            f"con resultado {ganancia_pts:+.0f} pts"
                         )
                         logger.info(
                             "[%s] Trade #%s %s: cierre por presión macro bajista "
-                            "(%d/4) — ganancia %.0f pts",
+                            "(%d/4) — resultado %+.0f pts",
                             ts_check, trade_id, direccion,
                             correlacion_check["presion_bajista"], ganancia_pts)
 
-                # Cierre por volumen bajista (BUY con ganancia > 30pts)
-                if not cerrar and ganancia_pts > 30 and direccion == "BUY":
+                # Cierre por volumen bajista (BUY, |resultado| > 15 pts)
+                if not cerrar and abs(ganancia_pts) > 15 and direccion == "BUY":
                     if volumen_check.get("no_comprar"):
                         cerrar = True
                         motivo = "Auto-VolumenBajista"
                         _vr = volumen_check.get("volumen_relativo", 0)
                         razon_cierre = (
                             f"Volumen confirma bajista (x{_vr:.1f}) "
-                            f"con ganancia {ganancia_pts:.0f} pts"
+                            f"con resultado {ganancia_pts:+.0f} pts"
                         )
                         logger.info(
                             "[%s] Trade #%s %s: volumen confirma bajista "
-                            "(x%.1f) — cerrando con ganancia %.0f pts",
+                            "(x%.1f) — cerrando con resultado %+.0f pts",
                             ts_check, trade_id, direccion, _vr, ganancia_pts)
 
                 # Cierre por señal contraria (solo si stop/take no se activó)
@@ -1153,6 +1162,16 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        self._scheduler.add_job(
+            self._ejecutar_validar_obsidian,
+            trigger="cron",
+            hour=8, minute=30,       # después de evaluar_modo, fuera de horario de mercado
+            timezone="UTC",
+            id="validar_obsidian_diario",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         next_sun = _next_sunday_13utc()
         self._scheduler.add_job(
             self._generar_reporte_semanal,
@@ -1205,6 +1224,17 @@ class BackgroundEngine:
             evaluar()
         except Exception as exc:
             logger.error("Error ejecutando evaluar_modo: %s", exc)
+
+    def _ejecutar_validar_obsidian(self):
+        """Valida que Auto-ObsidianContexto siga citando razones que el vault
+        realmente respalda, y que el contenido curado siga representando la
+        evidencia real — avisa por Telegram solo si encuentra algo nuevo.
+        Solo lectura: no modifica el vault ni config.yaml (ver tools/validar_obsidian.py)."""
+        try:
+            from tools.validar_obsidian import validar
+            validar()
+        except Exception as exc:
+            logger.error("Error ejecutando validar_obsidian: %s", exc)
 
     def stop(self):
         if self._scheduler.running:

@@ -158,10 +158,17 @@ class ObsidianConsultor:
                     return []
                 names = []
                 for line in m.group(1).split("\n"):
-                    name = line.strip().lstrip("- ").strip()
-                    name = re.sub(r"\*\*|←.*|—.*|\(.*", "", name).strip().upper()
-                    if name and not name.startswith("#"):
-                        names.append(name)
+                    raw = line.strip().lstrip("- ").strip()
+                    raw = re.sub(r"\*\*|←.*|—.*|\(.*", "", raw).strip()
+                    # Una línea puede listar varias estrategias separadas por
+                    # comas ("- EMA, FirstPullback, ORB") en vez de una por
+                    # bullet — sin este split quedaban como un solo nombre
+                    # garabateado y la comparación EXACTA nunca matcheaba
+                    # (encontrado el 2026-06-08 con validar_obsidian.py).
+                    for part in raw.split(","):
+                        name = part.strip().upper()
+                        if name and not name.startswith("#"):
+                            names.append(name)
                 return names
 
             out["funcionan"]   = _parse_list("Estrategias que funcionan")
