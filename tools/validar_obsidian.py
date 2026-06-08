@@ -28,6 +28,12 @@ datos estructurados, no razonamiento en lenguaje natural):
    sin parsear markdown de notas individuales (que demostró tener formatos
    inconsistentes entre operaciones antiguas y nuevas).
 
+   Cuando encuentra algo, agrega una línea "📝 Datos para la nota:" con un
+   resumen ya formateado (ops, win/loss, win rate, neto, IDs) — NO es prosa
+   generada por LLM (eso costaría API y podría alucinar), son los mismos
+   números verificados listos para copiar al redactar la corrección. La
+   redacción final y la decisión de editar el vault siguen siendo humanas.
+
 Avisa por Telegram solo los hallazgos NUEVOS respecto a la corrida anterior
 (estado en storage/validar_obsidian_state.json) — para no generar ruido.
 Es de SOLO LECTURA: no escribe en el vault ni en config.yaml. Las
@@ -118,29 +124,46 @@ def _verificar_contradicciones(conn, consultor: ObsidianConsultor) -> dict[str, 
 
 # ── Chequeo 2 — ¿el contenido curado sigue representando la evidencia real? ──
 
+def _propuesta_texto(estrategia: str, regimen: str, ops: list[tuple[int, float]],
+                     wins: int, losses: int, wr: float, neto: float) -> str:
+    """Resumen de datos verificados, listo para copiar al redactar la nota del
+    vault — NO es prosa generada (eso requeriría un LLM); son los mismos
+    números que ya verificó el chequeo, formateados para ahorrar el primer
+    borrador. La redacción final sigue siendo decisión humana."""
+    detalle = ", ".join(f"#{i} {p:+,.2f}" for i, p in ops)
+    return (
+        f'"{estrategia} en {regimen}: {len(ops)} ops cerradas → '
+        f"{wins}W/{losses}L (WR {wr:.0%}), neto ${neto:+,.2f} — "
+        f'{detalle}"'
+    )
+
+
 def _verificar_contenido_desactualizado(conn, consultor: ObsidianConsultor) -> dict[str, str]:
     hallazgos: dict[str, str] = {}
     rows = conn.execute(
-        "SELECT estrategia_principal, fecha_apertura, pnl FROM trades "
+        "SELECT id, estrategia_principal, fecha_apertura, pnl FROM trades "
         "WHERE autonoma=1 AND fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
         "AND estrategia_principal IS NOT NULL ORDER BY id"
     ).fetchall()
 
-    combos: dict[tuple[str, str], list[float]] = {}
-    for estrategia, fecha_apertura, pnl in rows:
+    combos: dict[tuple[str, str], list[tuple[int, float]]] = {}
+    for tid, estrategia, fecha_apertura, pnl in rows:
         regimen = _regimen_en_apertura(conn, fecha_apertura)
         if not regimen:
             continue
-        combos.setdefault((estrategia.upper(), regimen), []).append(float(pnl))
+        combos.setdefault((estrategia.upper(), regimen), []).append((tid, float(pnl)))
 
     contexto_cache: dict[str, dict] = {}
 
-    for (estrategia, regimen), pnls in combos.items():
-        if len(pnls) < MIN_OPS_PARA_EVALUAR:
+    for (estrategia, regimen), ops in combos.items():
+        if len(ops) < MIN_OPS_PARA_EVALUAR:
             continue
-        wins = sum(1 for p in pnls if p > 0)
-        wr = wins / len(pnls)
-        neto = sum(pnls)
+        pnls   = [p for _, p in ops]
+        wins   = sum(1 for p in pnls if p > 0)
+        losses = len(pnls) - wins
+        wr     = wins / len(pnls)
+        neto   = sum(pnls)
+        propuesta = _propuesta_texto(estrategia, regimen, ops, wins, losses, wr, neto)
 
         if regimen not in contexto_cache:
             contexto_cache[regimen] = consultor.contexto_regimen(regimen)
@@ -153,20 +176,23 @@ def _verificar_contenido_desactualizado(conn, consultor: ObsidianConsultor) -> d
             hallazgos[clave] = (
                 f"📉 {estrategia} en {regimen}: el vault dice que 'funciona', pero "
                 f"de {len(pnls)} operaciones reales el win rate es {wr:.0%} "
-                f"(neto ${neto:+,.2f}). Posible contenido desactualizado — revisar."
+                f"(neto ${neto:+,.2f}). Posible contenido desactualizado — revisar.\n"
+                f"   📝 Datos para la nota: {propuesta}"
             )
         elif falla and wr >= WIN_RATE_ALTO:
             hallazgos[clave] = (
                 f"📈 {estrategia} en {regimen}: el vault dice que 'falla', pero "
                 f"de {len(pnls)} operaciones reales el win rate es {wr:.0%} "
                 f"(neto ${neto:+,.2f}). Posible contenido desactualizado — "
-                f"¿se están cerrando posiciones ganadoras por una razón equivocada?"
+                f"¿se están cerrando posiciones ganadoras por una razón equivocada?\n"
+                f"   📝 Datos para la nota: {propuesta}"
             )
         elif not funciona and not falla and (wr <= WIN_RATE_BAJO or wr >= WIN_RATE_ALTO):
             hallazgos[clave] = (
                 f"❓ {estrategia} en {regimen}: no aparece clasificada en el vault "
                 f"({len(pnls)} operaciones, win rate {wr:.0%}, neto ${neto:+,.2f}) "
-                f"pese a tener un patrón claro — posible gap de contenido."
+                f"pese a tener un patrón claro — posible gap de contenido.\n"
+                f"   📝 Datos para la nota: {propuesta}"
             )
 
     return hallazgos
