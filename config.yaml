@@ -43,6 +43,8 @@ obsidian:
 proyecto:
   nombre: Trading Agents NQ
 telegram:
+  # bot_token / chat_id ahora viven en .env (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)
+  # — ver core/telegram_notifier.py. No poner secretos en este archivo (se commitea).
   bot_token: ""
   chat_id: ""
 sistema:

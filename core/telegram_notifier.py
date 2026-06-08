@@ -4,7 +4,7 @@ Canal adicional a los toasts de escritorio (core/notifier.py): mientras los toas
 solo se ven si hay sesión activa en el PC, Telegram llega al móvil del usuario en
 cualquier lugar — necesario para operar desatendido.
 
-Si `telegram.bot_token` / `telegram.chat_id` no están configurados en config.yaml,
+Si `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` no están configurados en .env,
 las funciones no hacen nada (no rompen el ciclo de ATLAS).
 """
 import logging
@@ -13,24 +13,31 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import requests
-import yaml
 
 logger = logging.getLogger("ATLAS")
 
-_CFG_PATH = Path(__file__).parent.parent / "config.yaml"
+_ENV_PATH = Path(__file__).parent.parent / ".env"
 _API_URL  = "https://api.telegram.org/bot{token}/sendMessage"
 _TIMEOUT  = 5
 
 
-def _credenciales() -> tuple[str, str] | None:
+def _leer_env(clave: str) -> str:
+    """Lee `clave=valor` de .env sin depender de python-dotenv (mismo patrón
+    que tools/descargar_datos_databento.py)."""
     try:
-        cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
-        tg = cfg.get("telegram", {}) or {}
-        token, chat_id = tg.get("bot_token", ""), tg.get("chat_id", "")
-        if token and chat_id:
-            return str(token), str(chat_id)
+        for line in _ENV_PATH.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith(clave):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
     except Exception as exc:
-        logger.debug("telegram_notifier: error leyendo config: %s", exc)
+        logger.debug("telegram_notifier: error leyendo .env: %s", exc)
+    return ""
+
+
+def _credenciales() -> tuple[str, str] | None:
+    token, chat_id = _leer_env("TELEGRAM_BOT_TOKEN"), _leer_env("TELEGRAM_CHAT_ID")
+    if token and chat_id:
+        return token, chat_id
     return None
 
 
@@ -101,4 +108,4 @@ def resumen_diario(ops: int, wins: int, pnl: float, wr: float):
 if __name__ == "__main__":
     print("Probando alerta Telegram...")
     ok = send_telegram("🤖 ATLAS — mensaje de prueba. Si lees esto, las alertas funcionan.")
-    print("Enviado correctamente." if ok else "No se pudo enviar — revisa bot_token/chat_id en config.yaml")
+    print("Enviado correctamente." if ok else "No se pudo enviar — revisa TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID en .env")
