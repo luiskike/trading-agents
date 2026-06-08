@@ -54,6 +54,15 @@ def _get_trades_por_estrategia():
         ).fetchall()
 
 
+def _get_motivos_cierre_autonomos():
+    with connect() as conn:
+        return conn.execute(
+            "SELECT motivo_cierre, pnl FROM trades "
+            "WHERE autonoma=1 AND fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
+            "AND motivo_cierre IS NOT NULL"
+        ).fetchall()
+
+
 def _win_rate_label(wr: float) -> str:
     if wr >= 55:
         return f":green[{wr:.1f}% — Excelente. Ganas más de la mitad de las veces.]"
@@ -276,6 +285,57 @@ def render_metrics():
         st.plotly_chart(fig2, use_container_width=True)
     else:
         st.info("Aún no hay operaciones autónomas de ATLAS para comparar.")
+
+    st.divider()
+
+    # ── Por qué cierra ATLAS sus operaciones (motivo_cierre) ──────────────
+    st.subheader("🔍 Por qué cierra ATLAS sus operaciones")
+    motivos_rows = _get_motivos_cierre_autonomos()
+    if motivos_rows:
+        df_mot = pd.DataFrame(motivos_rows, columns=["motivo", "pnl"])
+        df_mot["pnl"] = pd.to_numeric(df_mot["pnl"], errors="coerce").fillna(0.0)
+
+        resumen_mot = (
+            df_mot.groupby("motivo")["pnl"]
+            .agg(ops="count", pnl_total="sum", pnl_promedio="mean")
+            .reset_index()
+            .sort_values("ops", ascending=False)
+        )
+
+        fig3 = go.Figure(go.Bar(
+            x=resumen_mot["motivo"],
+            y=resumen_mot["ops"],
+            marker_color=["limegreen" if v >= 0 else "crimson"
+                          for v in resumen_mot["pnl_total"]],
+            text=resumen_mot["pnl_total"].apply(lambda x: f"${x:+,.0f}"),
+            textposition="outside",
+        ))
+        fig3.update_layout(
+            height=300, template="plotly_dark",
+            xaxis_title="Motivo de cierre", yaxis_title="Operaciones",
+            margin=dict(l=10, r=10, t=20, b=10),
+        )
+        st.plotly_chart(fig3, use_container_width=True)
+
+        st.caption(
+            "El color indica si ese motivo, en conjunto, dejó ganancia (verde) "
+            "o pérdida (rojo); la etiqueta muestra el PnL total acumulado por motivo. "
+            "Útil para verificar el fix de salidas del 2026-06-08: si funciona, el peso "
+            "de los cierres por 'LOSS' puro debería bajar frente a los cierres "
+            "inteligentes (Auto-ObsidianContexto, Auto-CambioTendencia, etc.)."
+        )
+
+        display_mot = resumen_mot.copy()
+        display_mot["PnL total"]    = display_mot["pnl_total"].apply(lambda x: f"${x:+,.2f}")
+        display_mot["PnL promedio"] = display_mot["pnl_promedio"].apply(lambda x: f"${x:+,.2f}")
+        st.dataframe(
+            display_mot[["motivo", "ops", "PnL total", "PnL promedio"]].rename(columns={
+                "motivo": "Motivo", "ops": "Operaciones",
+            }),
+            use_container_width=True, hide_index=True,
+        )
+    else:
+        st.info("Aún no hay operaciones autónomas cerradas con motivo registrado.")
 
     st.divider()
 
