@@ -32,8 +32,13 @@ from agents.signal_agent import SignalAgent
 from core.notifier import (
     notify_signal, notify_trade_closed, notify_model_updated
 )
+from core.telegram_notifier import alertar_circuit_breaker, alertar_drawdown_maximo
 
 logger = logging.getLogger("ATLAS")
+
+# Silenciar el ruido de "cancelMktData" de ib_insync — no aporta señal y dificulta
+# detectar problemas reales en el log (BUG-6, contexto-para-claude.md §16)
+logging.getLogger("ib_insync.ib").setLevel(logging.CRITICAL)
 
 MAX_OPS_DIA = 3
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
@@ -102,6 +107,7 @@ class BackgroundEngine:
         self._trailing_max: dict = {}    # trade_id → max ganancia en pts alcanzada
         self._loss_streak: int = 0               # losses autónomos consecutivos
         self._circuit_breaker_hasta: datetime | None = None  # pausa por racha
+        self._dia_alerta_drawdown: str | None = None  # fecha (YYYY-MM-DD) ya alertada — evita spam
         self._reentrenamiento_ejecutado: bool = False
         self._ultimo_precio: float | None = None
         self._precio_freeze_count: int = 0
@@ -377,9 +383,12 @@ class BackgroundEngine:
                     f"Razón: {razon}"
                 )
 
-            # Heartbeat — registrar que el motor está vivo
+            # Heartbeat — registrar que el motor está vivo (+ estado de IB para el watchdog)
             try:
-                actualizar_heartbeat(precio=precio_actual, timestamp_vela=ts)
+                estado_ib = "OK"
+                if self._ib is not None:
+                    estado_ib = "IB_OK" if self._ib.conectado else "IB_DESCONECTADO"
+                actualizar_heartbeat(precio=precio_actual, timestamp_vela=ts, estado=estado_ib)
                 timestamp_hb = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
                 logger.debug("[HEARTBEAT] Actualizado: %s", timestamp_hb)
             except Exception as exc:
@@ -479,6 +488,10 @@ class BackgroundEngine:
                     f"Confianza: {confianza:.0%} | Umbral: {umbral:.0%} → NO ENTRA  "
                     f"Razón: drawdown máximo alcanzado (${dd:.2f} / límite ${MAX_DRAWDOWN_DIA:.0f})"
                 )
+                hoy = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                if self._dia_alerta_drawdown != hoy:
+                    self._dia_alerta_drawdown = hoy
+                    alertar_drawdown_maximo(dd, MAX_DRAWDOWN_DIA)
                 return
 
         # Calcular stop y take desde el precio real de entrada + ATR por dirección
@@ -520,8 +533,12 @@ class BackgroundEngine:
             try:
                 order_id = self._ib.colocar_orden(senal, cantidad=1)
                 if order_id:
-                    time.sleep(2)
-                    fill = self._ib.verificar_fill(order_id)
+                    fill = None
+                    for _ in range(8):   # hasta ~8s — el commissionReport puede tardar
+                        time.sleep(1)
+                        fill = self._ib.verificar_fill(order_id)
+                        if fill:
+                            break
                     if fill:
                         with connect() as conn:
                             conn.execute(
@@ -533,7 +550,7 @@ class BackgroundEngine:
                             senal, fill["precio_fill"], fill["comision"], trade_id)
                     else:
                         logger.warning(
-                            "IB orden #%d sin fill confirmado en 2s", order_id)
+                            "IB orden #%d sin fill confirmado en 8s", order_id)
             except Exception as exc:
                 logger.error("IB colocar_orden: %s", exc)
 
@@ -817,6 +834,31 @@ class BackgroundEngine:
 
                 if cerrar:
                     cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon_cierre)
+
+                    # Cerrar la posición espejo en IB paper si está disponible
+                    if self._ib and self._ib.conectado:
+                        try:
+                            direccion_cierre = "SELL" if direccion == "BUY" else "BUY"
+                            order_id = self._ib.colocar_orden(direccion_cierre, cantidad=1)
+                            if order_id:
+                                fill = None
+                                for _ in range(8):
+                                    time.sleep(1)
+                                    fill = self._ib.verificar_fill(order_id)
+                                    if fill:
+                                        break
+                                if fill:
+                                    logger.info(
+                                        "IB cierre fill: %s @ %,.2f comision=$%.2f (op #%d)",
+                                        direccion_cierre, fill["precio_fill"],
+                                        fill["comision"], trade_id)
+                                else:
+                                    logger.warning(
+                                        "IB orden de cierre #%d sin fill confirmado en 8s",
+                                        order_id)
+                        except Exception as exc:
+                            logger.error("IB cierre de posición: %s", exc)
+
                     msg = (f"Op #{trade_id} cerrada | {motivo} | "
                            f"PnL: {pnl:+.2f} | {estrategia}")
                     logger.info(msg)
@@ -846,6 +888,9 @@ class BackgroundEngine:
                             logger.warning(
                                 "CIRCUIT BREAKER: %d losses consecutivos — "
                                 "pausando nuevas entradas 2 horas hasta %s UTC",
+                                self._loss_streak,
+                                self._circuit_breaker_hasta.strftime("%H:%M"))
+                            alertar_circuit_breaker(
                                 self._loss_streak,
                                 self._circuit_breaker_hasta.strftime("%H:%M"))
                     else:
@@ -1022,6 +1067,23 @@ class BackgroundEngine:
         except Exception as exc:
             logger.error("_generar_resumen_diario: %s", exc)
 
+        try:
+            from core.telegram_notifier import resumen_diario
+            hoy = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            with connect() as conn:
+                row = conn.execute(
+                    "SELECT COUNT(*), "
+                    "SUM(CASE WHEN pnl > 0 THEN 1 ELSE 0 END), "
+                    "SUM(pnl) "
+                    "FROM trades WHERE fecha_cierre LIKE ?",
+                    (hoy + "%",)
+                ).fetchone()
+            ops, wins, pnl = row[0] or 0, row[1] or 0, row[2] or 0.0
+            if ops:
+                resumen_diario(ops, wins, pnl, wins / ops * 100)
+        except Exception as exc:
+            logger.error("_generar_resumen_diario (telegram): %s", exc)
+
     # ── Arranque del scheduler ────────────────────────────────────────────────
 
     def start(self):
@@ -1071,6 +1133,26 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=1800,
         )
+        self._scheduler.add_job(
+            self._ejecutar_backup,
+            trigger="cron",
+            hour=8, minute=0,        # 04:00 ET — fuera de horario de mercado
+            timezone="UTC",
+            id="backup_diario",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
+        self._scheduler.add_job(
+            self._ejecutar_evaluar_modo,
+            trigger="cron",
+            hour=8, minute=15,       # justo después del backup
+            timezone="UTC",
+            id="evaluar_modo_diario",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         next_sun = _next_sunday_13utc()
         self._scheduler.add_job(
             self._generar_reporte_semanal,
@@ -1109,6 +1191,20 @@ class BackgroundEngine:
             ATLASProfesor().generar_resumen_semanal()
         except Exception as exc:
             logger.error("ATLASProfesor resumen semanal error: %s", exc)
+
+    def _ejecutar_backup(self):
+        try:
+            from tools.backup_atlas import ejecutar_backup
+            ejecutar_backup()
+        except Exception as exc:
+            logger.error("Error ejecutando backup diario: %s", exc)
+
+    def _ejecutar_evaluar_modo(self):
+        try:
+            from tools.evaluar_modo import evaluar
+            evaluar()
+        except Exception as exc:
+            logger.error("Error ejecutando evaluar_modo: %s", exc)
 
     def stop(self):
         if self._scheduler.running:

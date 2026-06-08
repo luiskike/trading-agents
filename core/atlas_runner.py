@@ -114,6 +114,9 @@ def main():
         engine.stop()
         log.info("Motor detenido.")
         print("Motor detenido. Hasta la próxima.")
+    except Exception:
+        log.exception("ATLAS terminó por una excepción no controlada en engine.start()")
+        raise
     finally:
         if pid_file.exists():
             pid_file.unlink(missing_ok=True)

@@ -20,6 +20,9 @@ import subprocess
 import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from core.telegram_notifier import alertar_reinicio, alertar_ib_desconectado
 
 # ── Rutas ─────────────────────────────────────────────────────────────────────
 BASE         = Path(__file__).parent.parent
@@ -34,6 +37,7 @@ DB_FILE      = BASE / "storage" / "trading.db"
 
 # ── Umbrales ──────────────────────────────────────────────────────────────────
 CHECK_INTERVAL_S      = 60    # chequear cada 60s
+IB_DISCONNECT_ALERT_S = 180   # 3 min de IB desconectado seguido → alertar (no reiniciar, IB reconecta solo)
 MAX_HEARTBEAT_AGE_S   = 300   # 5 min sin heartbeat = congelado
 INSTANCES_WINDOW_S    = 180   # ventana para contar warnings
 INSTANCES_THRESHOLD   = 3     # nº de warnings para detectar bloqueo
@@ -111,6 +115,19 @@ def _leer_heartbeat() -> datetime | None:
     except Exception:
         pass
     return None
+
+
+def _leer_estado_ib() -> str | None:
+    """Lee el campo `estado` del heartbeat — el motor reporta IB_OK / IB_DESCONECTADO."""
+    try:
+        conn = sqlite3.connect(str(DB_FILE))
+        row = conn.execute(
+            "SELECT estado FROM atlas_heartbeat WHERE id=1"
+        ).fetchone()
+        conn.close()
+        return row[0] if row else None
+    except Exception:
+        return None
 
 
 def _contar_warnings_instancias(ventana_s: int) -> int:
@@ -252,6 +269,7 @@ def _reiniciar(motivo: str, estado: dict) -> bool:
     estado["ultimo_reinicio"] = ahora_iso
     estado["ultimo_motivo"]   = motivo
     _guardar_estado(estado)
+    alertar_reinicio(motivo, intento=estado["total_reinicios"])
     log.info("Kill completado. El bat reiniciara ATLAS en ~10s.")
     return True
 
@@ -276,10 +294,32 @@ def main():
     log.info("=" * 60)
 
     estado = _cargar_estado()
-    ultimo_reinicio_ts = None
+    # Gracia inicial desde el arranque del propio watchdog — evita una carrera
+    # con un motor recién (re)lanzado: si el watchdog chequea antes de que el
+    # motor nuevo escriba su PID/heartbeat frescos, ve el PID viejo (muerto) y
+    # mata todo en cascada, incluyendo al motor recién arrancado.
+    ultimo_reinicio_ts = datetime.now(timezone.utc)
+    ib_desconectado_desde: datetime | None = None
+    ib_alerta_enviada = False
 
     while True:
         time.sleep(CHECK_INTERVAL_S)
+
+        # Chequeo de IB independiente del estado del motor — no reinicia, solo avisa
+        # (IBConnector tiene su propia lógica de reconexión automática)
+        estado_ib = _leer_estado_ib()
+        if estado_ib == "IB_DESCONECTADO":
+            if ib_desconectado_desde is None:
+                ib_desconectado_desde = datetime.now(timezone.utc)
+                ib_alerta_enviada = False
+            elapsed_ib = (datetime.now(timezone.utc) - ib_desconectado_desde).total_seconds()
+            if elapsed_ib >= IB_DISCONNECT_ALERT_S and not ib_alerta_enviada:
+                log.warning("IB desconectado hace %.0fs — alertando", elapsed_ib)
+                alertar_ib_desconectado(int(elapsed_ib // 60))
+                ib_alerta_enviada = True
+        else:
+            ib_desconectado_desde = None
+            ib_alerta_enviada = False
 
         # Período de gracia tras un reinicio
         if ultimo_reinicio_ts is not None:

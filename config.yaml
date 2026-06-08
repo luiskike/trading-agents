@@ -42,6 +42,9 @@ obsidian:
   vault_path: C:\\ATLAS-Knowledge
 proyecto:
   nombre: Trading Agents NQ
+telegram:
+  bot_token: ""
+  chat_id: ""
 sistema:
   confianza_minima: 0.45
   max_drawdown_dia: 0.1
