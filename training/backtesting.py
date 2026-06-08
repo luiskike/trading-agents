@@ -55,9 +55,30 @@ def _score_tecnico(window_df) -> float:
         return 0.0
 
 
-def run_backtest():
+def _tendencia_en(ts, ema9, ema21) -> str:
+    """Replica TendenciaAgent._classify (EMA9 vs EMA21) — único cierre
+    inteligente recalculable fielmente solo con OHLCV histórico."""
+    e9, e21 = float(ema9.loc[ts]), float(ema21.loc[ts])
+    if e21 == 0:
+        return "NEUTRAL"
+    diff_pct = (e9 - e21) / e21
+    if abs(diff_pct) < 0.001:
+        return "NEUTRAL"
+    return "ALCISTA" if diff_pct > 0 else "BAJISTA"
+
+
+def run_backtest(simetrico: bool = True):
+    """
+    simetrico=True  → lógica de salidas ACTUAL (fix 2026-06-08): el cierre por
+                      cambio de tendencia se evalúa con abs(ganancia_pts) > 15,
+                      es decir también puede cortar operaciones que van perdiendo.
+    simetrico=False → lógica VIEJA (pre-fix): solo recortaba ganadoras con
+                      ganancia_pts > 30; las perdedoras corrían hasta el stop.
+    Permite comparar el impacto real del fix contra datos históricos.
+    """
     print("=" * 55)
-    print("BACKTESTING — NQ Futures (último año, datos horarios)")
+    print(f"BACKTESTING — NQ Futures (último año, datos horarios) "
+          f"[{'simétrico (post-fix)' if simetrico else 'asimétrico (pre-fix)'}]")
     print("=" * 55)
 
     # ── Cargar datos ─────────────────────────────────────────────────────────
@@ -83,6 +104,10 @@ def run_backtest():
 
     vals = feats_clean.values.astype(np.float32)
     windows = _build_windows(vals)
+
+    # EMA9/21 sobre todo el histórico — para replicar TendenciaAgent (tendencia_1h)
+    ema9  = df_clean["close"].ewm(span=9,  adjust=False).mean()
+    ema21 = df_clean["close"].ewm(span=21, adjust=False).mean()
 
     # Cargar modelo
     try:
@@ -140,45 +165,64 @@ def run_backtest():
         if direccion is None:
             continue
 
-        # Simular el resultado en las siguientes velas
+        # Simular el resultado vela a vela — replica check_open_trades:
+        # stop/take, trailing stop, y cierre por cambio de tendencia 1h. Los
+        # demás cierres inteligentes (Obsidian, correlación, volumen) dependen
+        # de conocimiento/series que no existían en ese momento histórico y no
+        # se pueden recalcular fielmente — se omiten deliberadamente.
         stop_loss   = precio_actual - stop_pts if direccion == "BUY" else precio_actual + stop_pts
         take_profit = precio_actual + take_pts if direccion == "BUY" else precio_actual - take_pts
+        stop_actual = stop_loss
 
-        ganadora  = False
         pnl_pts   = 0.0
         resultado = "sin_cierre"
         j = i + 1
 
         while j < len(rows_list) and j < i + 24:
-            _, futura = rows_list[j]
-            h = float(futura["high"])
-            l = float(futura["low"])
+            ts_j, futura = rows_list[j]
+            h, l, c = float(futura["high"]), float(futura["low"]), float(futura["close"])
 
             if direccion == "BUY":
-                if l <= stop_loss:
-                    pnl_pts = -(stop_pts)
-                    resultado = "stop"
+                ganancia_pts = c - precio_actual
+                if l <= stop_actual:
+                    pnl_pts, resultado = stop_actual - precio_actual, "stop"
                     break
                 if h >= take_profit:
-                    pnl_pts = take_pts
-                    ganadora = True
-                    resultado = "take"
+                    pnl_pts, resultado = take_pts, "take"
                     break
             else:
-                if h >= stop_loss:
-                    pnl_pts = -(stop_pts)
-                    resultado = "stop"
+                ganancia_pts = precio_actual - c
+                if h >= stop_actual:
+                    pnl_pts, resultado = precio_actual - stop_actual, "stop"
                     break
                 if l <= take_profit:
-                    pnl_pts = take_pts
-                    ganadora = True
-                    resultado = "take"
+                    pnl_pts, resultado = take_pts, "take"
                     break
+
+            # Trailing stop — replica umbral default (100 pts) de TrailingExperimentador
+            if ganancia_pts >= 100:
+                if direccion == "BUY":
+                    stop_actual = max(stop_actual, precio_actual + ganancia_pts * 0.5)
+                else:
+                    stop_actual = min(stop_actual, precio_actual - ganancia_pts * 0.5)
+
+            # Cierre por cambio de tendencia 1h — el "gate" es justo lo que
+            # cambió en el fix de hoy: antes solo recortaba ganadoras (>30 pts),
+            # ahora también puede cortar perdedoras temprano (|resultado|>15 pts)
+            gate = (abs(ganancia_pts) > 15) if simetrico else (ganancia_pts > 30)
+            if gate:
+                tend = _tendencia_en(ts_j, ema9, ema21)
+                if (direccion == "BUY"  and tend == "BAJISTA") or \
+                   (direccion == "SELL" and tend == "ALCISTA"):
+                    pnl_pts, resultado = ganancia_pts, "cambio_tendencia"
+                    break
+
             j += 1
 
         if resultado == "sin_cierre":
             continue
 
+        ganadora = pnl_pts > 0
         last_trade_end_i = j  # no abrir nuevo trade hasta después de este índice
 
         pnl_usd = round((pnl_pts / TICK_SIZE) * TICK_VALUE * N_CONTRATOS, 2)
@@ -208,6 +252,9 @@ def run_backtest():
         sum_wins_usd = sum(t["pnl_usd"] for t in wins)
         sum_loss_usd = abs(sum(t["pnl_usd"] for t in losses))
         pf           = (sum_wins_usd / sum_loss_usd) if sum_loss_usd > 0 else float("inf")
+        avg_win      = (sum_wins_usd / len(wins)) if wins else 0.0
+        avg_loss     = (sum_loss_usd / len(losses)) if losses else 0.0
+        ratio_wl     = (avg_loss / avg_win) if avg_win > 0 else float("inf")
 
         # Drawdown máximo
         cum = 0.0
@@ -225,6 +272,8 @@ def run_backtest():
         print(f"  Ganadoras             : {len(wins)} | Perdedoras: {len(losses)}")
         print(f"  Win rate              : {win_rate:.1f}%")
         print(f"  Profit factor         : {pf:.2f}" if pf != float("inf") else f"  Profit factor         : ∞")
+        print(f"  Avg win / Avg loss    : ${avg_win:,.2f} / ${avg_loss:,.2f} "
+              f"(ratio {ratio_wl:.2f}x)" if avg_win > 0 else "  Avg win / Avg loss    : —")
         print(f"  PnL total simulado    : ${pnl_total:+,.2f}")
         print(f"  Drawdown máximo       : ${max_dd:,.2f}")
         print(f"{'='*55}\n")
@@ -235,6 +284,9 @@ def run_backtest():
             "perdedoras":    len(losses),
             "win_rate_pct":  round(win_rate, 2),
             "profit_factor": round(pf, 4) if pf != float("inf") else None,
+            "avg_win_usd":   round(avg_win, 2),
+            "avg_loss_usd":  round(avg_loss, 2),
+            "ratio_loss_win": round(ratio_wl, 4) if ratio_wl != float("inf") else None,
             "pnl_total_usd": round(pnl_total, 2),
             "max_drawdown_usd": round(max_dd, 2),
         }
@@ -247,11 +299,48 @@ def run_backtest():
     }
 
     RESULTS_PATH.parent.mkdir(exist_ok=True)
-    with open(RESULTS_PATH, "w") as f:
+    sufijo = "simetrico" if simetrico else "asimetrico"
+    out_path = RESULTS_PATH.with_name(f"{RESULTS_PATH.stem}_{sufijo}.json")
+    with open(out_path, "w") as f:
         json.dump(resultado_final, f, indent=2)
-    print(f"Resultados guardados en: {RESULTS_PATH}")
+    print(f"Resultados guardados en: {out_path}")
     return resultado_final
 
 
+def comparar_fix_salidas():
+    """Corre el backtest con la lógica de salidas VIEJA (asimétrica — el bug que
+    hacía avg_loss ≈ 3x avg_win) y la NUEVA (simétrica, fix 2026-06-08) sobre los
+    mismos datos históricos, para medir el impacto real del cambio antes de
+    confiar en él semanas en producción."""
+    print("\n" + "#" * 55)
+    print("# COMPARACIÓN: cierre por tendencia — antes vs después del fix")
+    print("#" * 55)
+    antes   = run_backtest(simetrico=False)
+    despues = run_backtest(simetrico=True)
+
+    sa, sd = antes["stats"], despues["stats"]
+    print("\n" + "=" * 55)
+    print("RESUMEN COMPARATIVO")
+    print("=" * 55)
+    print(f"{'Métrica':<22}{'Antes (asimétrico)':>18}{'Después (simétrico)':>20}")
+    print("-" * 60)
+    for label, key, fmt in [
+        ("Operaciones",        "n_ops",          "{:.0f}"),
+        ("Win rate %",         "win_rate_pct",   "{:.1f}"),
+        ("Profit factor",      "profit_factor",  "{:.2f}"),
+        ("Avg win $",          "avg_win_usd",    "{:.2f}"),
+        ("Avg loss $",         "avg_loss_usd",   "{:.2f}"),
+        ("Ratio loss/win",     "ratio_loss_win", "{:.2f}"),
+        ("PnL total $",        "pnl_total_usd",  "{:+.2f}"),
+        ("Drawdown máx $",     "max_drawdown_usd","{:.2f}"),
+    ]:
+        va, vd = sa.get(key), sd.get(key)
+        sva = fmt.format(va) if va is not None else "—"
+        svd = fmt.format(vd) if vd is not None else "—"
+        print(f"{label:<22}{sva:>18}{svd:>20}")
+    print("=" * 60 + "\n")
+    return antes, despues
+
+
 if __name__ == "__main__":
-    run_backtest()
+    comparar_fix_salidas()
