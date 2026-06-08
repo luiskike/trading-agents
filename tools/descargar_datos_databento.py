@@ -64,7 +64,7 @@ def descargar(start: str, end: str, preview: bool = False) -> None:
     print(f"  Dataset:  {DATASET}")
     print(f"  Símbolo:  {SYMBOL}")
     print(f"  Schema:   {SCHEMA}")
-    print(f"  Período:  {start} → {end}")
+    print(f"  Periodo:  {start} -> {end}")
     print()
 
     # Estimar costo siempre antes de descargar

@@ -46,6 +46,7 @@ class IBConnector:
         Si clientId está en uso (Error 326), reintenta hasta `reintentos` veces
         esperando `espera_retry` segundos — IB tarda ~15s en liberar la conexión."""
         import time
+        _ensure_event_loop()
         for intento in range(1, reintentos + 2):   # +2: intento base + reintentos
             try:
                 self._ib.connect(

@@ -11,7 +11,12 @@ logger = logging.getLogger(__name__)
 
 
 def connect():
-    return sqlite3.connect(DB_PATH, timeout=30)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    # WAL: lectores y escritores no se bloquean entre sí — mitiga
+    # "database is locked" con los 8+ agentes escribiendo concurrentemente.
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    return conn
 
 
 def crear_tablas():

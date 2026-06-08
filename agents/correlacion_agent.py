@@ -20,6 +20,22 @@ _DEFAULT = {
 }
 _CACHE_TTL = 300  # 5 minutos — evitar una descarga por ciclo
 
+# yfinance ha dado de baja el símbolo del USD dos veces sin aviso
+# (DX-Y.NYB → DX=F el 2026-06-05, y DX=F "possibly delisted" el 2026-06-08 —
+# típico de tickers "=F": apuntan a un contrato de futuros que expira y deja
+# de resolver). UUP es un ETF (no expira) que sigue al dólar como respaldo.
+_DXY_CANDIDATOS = ("DX-Y.NYB", "UUP")
+
+
+def _descargar_dxy():
+    """Prueba los símbolos del USD en orden hasta obtener datos válidos."""
+    for sym in _DXY_CANDIDATOS:
+        df = yf_download_seguro(sym, timeout=7, period="1d", interval="5m",
+                                progress=False, auto_adjust=True)
+        if df is not None and not df.empty:
+            return df
+    return None
+
 
 def _cambio_dia(df) -> float:
     """Retorna (último_close - primer_close) / primer_close × 100."""
@@ -56,9 +72,7 @@ class CorrelacionAgent(AgentBase):
             sp500_df = yf_download_seguro("^GSPC",    timeout=7,
                                           period="1d", interval="5m",
                                           progress=False, auto_adjust=True)
-            dxy_df   = yf_download_seguro("DX=F", timeout=7,
-                                          period="1d", interval="5m",
-                                          progress=False, auto_adjust=True)
+            dxy_df   = _descargar_dxy()
             tnx_df   = yf_download_seguro("^TNX",     timeout=7,
                                           period="1d", interval="5m",
                                           progress=False, auto_adjust=True)
