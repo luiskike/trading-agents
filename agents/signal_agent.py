@@ -514,18 +514,16 @@ class SignalAgent(AgentBase):
         elif candidato in ("BUY", "SELL") and _day_type == "LATERAL":
             umbral_minimo = min(0.95, umbral_minimo * 1.1)
 
-        # Veto consenso cero: ninguna estrategia apoya la dirección del candidato.
-        # (OP#14: consenso 0/3 — todas HOLD. OP#20: SupplyDemand SELL vs candidato BUY)
+        # Veto consenso cero desactivado — F3=0 ya penaliza la confianza cuando
+        # ninguna estrategia apoya la dirección; el umbral actúa como guardián.
         if candidato in ("BUY", "SELL"):
             votos_a_favor = [
                 v for v in votos_validos if v.get("signal") == candidato
             ]
             if not votos_a_favor:
                 logger.info(
-                    "Sin consenso de estrategias — HOLD forzado "
-                    "(0 votos a favor de %s, candidato=%s)",
-                    candidato, candidato)
-                candidato = "HOLD"
+                    "Sin consenso de estrategias (F3=0) — confianza=%.3f vs umbral=%.3f",
+                    confianza, umbral_minimo)
 
         if confianza > umbral_minimo and candidato == "BUY":
             senal_final = "BUY"

@@ -48,7 +48,7 @@ telegram:
   bot_token: ""
   chat_id: ""
 sistema:
-  confianza_minima: 0.45
+  confianza_minima: 0.35
   max_drawdown_dia: 0.1
   max_ops_dia: 999
   modo_actual: aprendizaje
