@@ -93,11 +93,24 @@ def _leer_pid() -> int | None:
 
 
 def _pid_vivo(pid: int) -> bool:
+    """Verifica si un PID está vivo. Usa OpenProcess (Windows API) porque
+    os.kill(pid, 0) lanza SystemError en algunos entornos Windows/Python 3.12."""
     try:
-        os.kill(pid, 0)
-        return True
-    except (OSError, SystemError):
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = ctypes.windll.kernel32.OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION, False, pid
+        )
+        if handle:
+            ctypes.windll.kernel32.CloseHandle(handle)
+            return True
         return False
+    except Exception:
+        try:
+            os.kill(pid, 0)
+            return True
+        except (OSError, SystemError):
+            return False
 
 
 def _leer_heartbeat() -> datetime | None:
