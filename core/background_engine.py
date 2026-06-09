@@ -222,6 +222,11 @@ class BackgroundEngine:
             if df_raw is None or df_raw.empty:
                 logger.warning("run_cycle: sin datos de yfinance.")
                 log_actividad("WARN", "ATLAS", "Sin datos de yfinance en este ciclo.")
+                try:
+                    actualizar_heartbeat(precio=self._ultimo_precio or 0.0,
+                                        timestamp_vela="sin_datos", estado="SIN_DATOS")
+                except Exception:
+                    pass
                 return
 
             df_raw = _flatten(df_raw)
@@ -1192,7 +1197,8 @@ class BackgroundEngine:
     def _generar_reporte_semanal(self):
         try:
             from core.report_generator import ReportGenerator
-            ruta = ReportGenerator().generate_weekly_report()
+            gen = ReportGenerator()
+            ruta = gen.generate_weekly_report()
             logger.info("Reporte semanal generado: %s", ruta)
             try:
                 from plyer import notification
@@ -1203,6 +1209,11 @@ class BackgroundEngine:
                 )
             except Exception:
                 pass
+            try:
+                from core.telegram_notifier import resumen_semanal
+                resumen_semanal(gen.resumen_telegram())
+            except Exception as exc:
+                logger.error("Reporte semanal (telegram): %s", exc)
         except Exception as exc:
             logger.error("Error generando reporte semanal: %s", exc)
         try:
