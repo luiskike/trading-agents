@@ -752,6 +752,34 @@ class ReportGenerator:
             historial.write_text(texto + tabla, encoding="utf-8")
         logger.info("[ReportGenerator] Obsidian historial-operaciones.md actualizado.")
 
+    # ── Resumen corto para Telegram (el reporte completo no cabe en un mensaje) ──
+
+    def resumen_telegram(self) -> dict:
+        """Métricas clave de la semana — versión condensada del reporte completo,
+        pensada para un único mensaje de Telegram (el .txt completo supera por
+        mucho el límite de 4096 caracteres de la API)."""
+        t7    = _trades_periodo(7,  autonomas=True)
+        t_all = _trades_periodo(None, autonomas=True)
+        m7    = _metricas(t7)
+        m_all = _metricas(t_all)
+        semanas   = _semanas_historico()
+        tendencia = _tendencia_4semanas(semanas)
+        _, errores, _ = _activity_semana()
+        c1 = _criterios_nivel1(m_all, semanas, errores)
+        c2 = _criterios_nivel2(m_all, semanas)
+        return {
+            "semana_n":   _semana_desde_inicio(),
+            "ops":        m7["total"],
+            "wins":       m7["wins"],
+            "wr":         m7["win_rate"],
+            "pf":         m7["pf"],
+            "pnl_semana": m7["pnl"],
+            "pnl_total":  m_all["pnl"],
+            "tendencia":  tendencia,
+            "n1": sum(1 for _, ok, _, _ in c1 if ok), "total1": len(c1),
+            "n2": sum(1 for _, ok, _, _ in c2 if ok), "total2": len(c2),
+        }
+
     # ── Reporte mensual ───────────────────────────────────────────────────────
 
     def generate_monthly_report(self) -> Path:

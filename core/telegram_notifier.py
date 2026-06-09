@@ -105,6 +105,26 @@ def resumen_diario(ops: int, wins: int, pnl: float, wr: float):
     )
 
 
+def resumen_semanal(d: dict):
+    """Versión condensada del reporte semanal completo (que se guarda en
+    storage/reports/ y Obsidian) — el .txt completo supera el límite de 4096
+    caracteres de Telegram, así que aquí solo van los datos clave. `d` es el
+    dict que retorna ReportGenerator.resumen_telegram()."""
+    icon = "📈" if d["pnl_semana"] >= 0 else "📉"
+    pf_str = f"{d['pf']:.2f}" if d["pf"] != float("inf") else "inf"
+    send_telegram(
+        f"{icon} <b>Reporte semanal — ATLAS (Semana #{d['semana_n']})</b>\n"
+        f"Operaciones: {d['ops']} ({d['wins']} wins, WR {d['wr']:.0f}%)\n"
+        f"Profit factor: {pf_str} | PnL semana: "
+        f"{'+' if d['pnl_semana'] >= 0 else ''}{d['pnl_semana']:,.2f}\n"
+        f"PnL acumulado: {'+' if d['pnl_total'] >= 0 else ''}{d['pnl_total']:,.2f}\n"
+        f"Tendencia: {d['tendencia']}\n"
+        f"Criterios demo (Nv1): {d['n1']}/{d['total1']} | "
+        f"real (Nv2): {d['n2']}/{d['total2']}\n"
+        f"<i>Reporte completo guardado en storage/reports/ y Obsidian.</i>"
+    )
+
+
 if __name__ == "__main__":
     print("Probando alerta Telegram...")
     ok = send_telegram("🤖 ATLAS — mensaje de prueba. Si lees esto, las alertas funcionan.")
