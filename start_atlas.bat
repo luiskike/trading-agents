@@ -1,6 +1,15 @@
 @echo off
 chcp 65001 >nul
 cd /d C:\trading-agents
+
+:: Salir si ya hay una instancia de ATLAS corriendo — evita que Task Scheduler
+:: o un doble clic maten el watchdog y el motor en ejecucion
+wmic process where "name='python.exe'" get commandline 2>nul | findstr /i "atlas_launcher" >nul 2>&1
+if not errorlevel 1 (
+    echo [ATLAS] ATLAS ya esta en ejecucion. Saliendo para evitar duplicados.
+    exit /b 0
+)
+
 echo [ATLAS] Matando procesos Python viejos...
 taskkill /F /IM python.exe /T 2>nul
 timeout /t 3 /nobreak >nul

@@ -269,7 +269,10 @@ def _reiniciar(motivo: str, estado: dict) -> bool:
     estado["ultimo_reinicio"] = ahora_iso
     estado["ultimo_motivo"]   = motivo
     _guardar_estado(estado)
-    alertar_reinicio(motivo, intento=estado["total_reinicios"])
+    try:
+        alertar_reinicio(motivo, intento=estado["total_reinicios"])
+    except Exception as exc:
+        log.warning("Telegram alertar_reinicio falló (watchdog sigue): %s", exc)
     log.info("Kill completado. El bat reiniciara ATLAS en ~10s.")
     return True
 
@@ -304,62 +307,68 @@ def main():
 
     while True:
         time.sleep(CHECK_INTERVAL_S)
-
-        # Chequeo de IB independiente del estado del motor — no reinicia, solo avisa
-        # (IBConnector tiene su propia lógica de reconexión automática)
-        estado_ib = _leer_estado_ib()
-        if estado_ib == "IB_DESCONECTADO":
-            if ib_desconectado_desde is None:
-                ib_desconectado_desde = datetime.now(timezone.utc)
+        try:
+            # Chequeo de IB independiente del estado del motor — no reinicia, solo avisa
+            # (IBConnector tiene su propia lógica de reconexión automática)
+            estado_ib = _leer_estado_ib()
+            if estado_ib == "IB_DESCONECTADO":
+                if ib_desconectado_desde is None:
+                    ib_desconectado_desde = datetime.now(timezone.utc)
+                    ib_alerta_enviada = False
+                elapsed_ib = (datetime.now(timezone.utc) - ib_desconectado_desde).total_seconds()
+                if elapsed_ib >= IB_DISCONNECT_ALERT_S and not ib_alerta_enviada:
+                    log.warning("IB desconectado hace %.0fs — alertando", elapsed_ib)
+                    try:
+                        alertar_ib_desconectado(int(elapsed_ib // 60))
+                    except Exception as exc:
+                        log.warning("Telegram alertar_ib_desconectado falló: %s", exc)
+                    ib_alerta_enviada = True
+            else:
+                ib_desconectado_desde = None
                 ib_alerta_enviada = False
-            elapsed_ib = (datetime.now(timezone.utc) - ib_desconectado_desde).total_seconds()
-            if elapsed_ib >= IB_DISCONNECT_ALERT_S and not ib_alerta_enviada:
-                log.warning("IB desconectado hace %.0fs — alertando", elapsed_ib)
-                alertar_ib_desconectado(int(elapsed_ib // 60))
-                ib_alerta_enviada = True
-        else:
-            ib_desconectado_desde = None
-            ib_alerta_enviada = False
 
-        # Período de gracia tras un reinicio
-        if ultimo_reinicio_ts is not None:
-            elapsed = (datetime.now(timezone.utc) - ultimo_reinicio_ts).total_seconds()
-            if elapsed < STARTUP_GRACE_S:
-                log.debug("Gracia post-reinicio: %.0fs / %ds", elapsed, STARTUP_GRACE_S)
-                _escribir_status(f"OK — gracia post-reinicio ({elapsed:.0f}s)")
+            # Período de gracia tras un reinicio
+            if ultimo_reinicio_ts is not None:
+                elapsed = (datetime.now(timezone.utc) - ultimo_reinicio_ts).total_seconds()
+                if elapsed < STARTUP_GRACE_S:
+                    log.debug("Gracia post-reinicio: %.0fs / %ds", elapsed, STARTUP_GRACE_S)
+                    _escribir_status(f"OK — gracia post-reinicio ({elapsed:.0f}s)")
+                    continue
+
+            saludable, motivo = check_health()
+
+            if saludable:
+                hb = _leer_heartbeat()
+                age = ""
+                if hb:
+                    age_s = (datetime.now(timezone.utc) - hb).total_seconds()
+                    age = f" | HB hace {age_s:.0f}s"
+                _escribir_status(f"OK{age} | reinicios_hora={_reinicios_ultima_hora(estado)}")
+                log.debug("Salud OK%s", age)
                 continue
 
-        saludable, motivo = check_health()
+            # ── ATLAS no está sano ────────────────────────────────────────────────
+            log.warning("Salud FALLIDA: %s", motivo)
 
-        if saludable:
-            hb = _leer_heartbeat()
-            age = ""
-            if hb:
-                age_s = (datetime.now(timezone.utc) - hb).total_seconds()
-                age = f" | HB hace {age_s:.0f}s"
-            _escribir_status(f"OK{age} | reinicios_hora={_reinicios_ultima_hora(estado)}")
-            log.debug("Salud OK%s", age)
-            continue
+            # Verificar límite de reinicios por hora
+            n_hora = _reinicios_ultima_hora(estado)
+            if n_hora >= MAX_RESTARTS_PER_HOUR:
+                alerta = (
+                    f"ALERTA: {n_hora} reinicios en la última hora "
+                    f"(límite {MAX_RESTARTS_PER_HOUR}). Esperando 1h antes de reintentar."
+                )
+                log.error(alerta)
+                _escribir_status(alerta)
+                time.sleep(3600)
+                continue
 
-        # ── ATLAS no está sano ────────────────────────────────────────────────
-        log.warning("Salud FALLIDA: %s", motivo)
+            _reiniciar(motivo, estado)
+            # El bat reiniciará en ~10s. Esperamos STARTUP_GRACE_S antes de
+            # volver a chequear para no detectar el proceso muerto como un nuevo fallo.
+            ultimo_reinicio_ts = datetime.now(timezone.utc)
 
-        # Verificar límite de reinicios por hora
-        n_hora = _reinicios_ultima_hora(estado)
-        if n_hora >= MAX_RESTARTS_PER_HOUR:
-            alerta = (
-                f"ALERTA: {n_hora} reinicios en la última hora "
-                f"(límite {MAX_RESTARTS_PER_HOUR}). Esperando 1h antes de reintentar."
-            )
-            log.error(alerta)
-            _escribir_status(alerta)
-            time.sleep(3600)
-            continue
-
-        _reiniciar(motivo, estado)
-        # El bat reiniciará en ~10s. Esperamos STARTUP_GRACE_S antes de
-        # volver a chequear para no detectar el proceso muerto como un nuevo fallo.
-        ultimo_reinicio_ts = datetime.now(timezone.utc)
+        except Exception as exc:
+            log.error("Excepción inesperada en watchdog tick: %s", exc, exc_info=True)
 
 
 if __name__ == "__main__":
