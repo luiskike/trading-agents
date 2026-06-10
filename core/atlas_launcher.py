@@ -281,6 +281,10 @@ def _leer_razon_hold(conf_str: str, umbral_str: str) -> str:
     if score < -0.3 and candidato == "BUY":
         return f"Score técnico bajista ({score:+.2f}) contradice BUY"
     if candidato is None:
+        if score < -0.3 and prob > 0.5:
+            return f"Score técnico bajista ({score:+.2f}) vs LSTM alcista ({prob:.0%}) — señales opuestas"
+        if score > 0.3 and prob < 0.5:
+            return f"Score técnico alcista ({score:+.2f}) vs LSTM bajista ({prob:.0%}) — señales opuestas"
         return "Score y LSTM neutros — sin dirección candidata"
     return f"Confianza {conf_str} (sin señal direccional)"
 

@@ -92,6 +92,18 @@ def _leer_pid() -> int | None:
         return None
 
 
+def _atlas_corriendo() -> bool:
+    """Verifica si hay un proceso atlas_launcher.py corriendo (vía wmic)."""
+    try:
+        result = subprocess.run(
+            ["wmic", "process", "where", "name='python.exe'", "get", "commandline"],
+            capture_output=True, text=True, timeout=5
+        )
+        return "atlas_launcher" in result.stdout.lower()
+    except Exception:
+        return False
+
+
 def _pid_vivo(pid: int) -> bool:
     """Verifica si un PID está vivo. Usa OpenProcess (Windows API) porque
     os.kill(pid, 0) lanza SystemError en algunos entornos Windows/Python 3.12."""
@@ -122,8 +134,10 @@ def _leer_heartbeat() -> datetime | None:
         conn.close()
         if row and row[0]:
             dt = datetime.fromisoformat(row[0])
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
+            # El heartbeat se almacena en hora local (naive). Retornar sin tzinfo
+            # para comparar con datetime.now() (también naive local).
+            if dt.tzinfo is not None:
+                dt = dt.replace(tzinfo=None)
             return dt
     except Exception:
         pass
@@ -150,7 +164,8 @@ def _contar_warnings_instancias(ventana_s: int) -> int:
         lineas = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
         count = 0
         for linea in reversed(lineas[-500:]):   # revisar últimas 500 líneas
-            if "maximum number of running instances" in linea:
+            # Solo contar run_cycle bloqueados; check_open_trades se bloquea normalmente durante trades
+            if "maximum number of running instances" in linea and "run_cycle" in linea:
                 # Extraer timestamp HH:MM:SS del inicio de línea
                 try:
                     ts_str = linea[:8]
@@ -182,7 +197,7 @@ def check_health() -> tuple[bool, str]:
         # Sin heartbeat puede significar arranque o BD vacía — no es error crítico solo
         pass
     else:
-        age_s = (datetime.now(timezone.utc) - hb).total_seconds()
+        age_s = (datetime.now() - hb).total_seconds()
         if age_s > MAX_HEARTBEAT_AGE_S:
             return False, (
                 f"Heartbeat con {age_s:.0f}s de antigüedad "
@@ -354,7 +369,7 @@ def main():
                 hb = _leer_heartbeat()
                 age = ""
                 if hb:
-                    age_s = (datetime.now(timezone.utc) - hb).total_seconds()
+                    age_s = (datetime.now() - hb).total_seconds()
                     age = f" | HB hace {age_s:.0f}s"
                 _escribir_status(f"OK{age} | reinicios_hora={_reinicios_ultima_hora(estado)}")
                 log.debug("Salud OK%s", age)
@@ -376,8 +391,19 @@ def main():
                 continue
 
             _reiniciar(motivo, estado)
-            # El bat reiniciará en ~10s. Esperamos STARTUP_GRACE_S antes de
-            # volver a chequear para no detectar el proceso muerto como un nuevo fallo.
+
+            # Respaldo: si start_atlas.bat no reinicia ATLAS en RESTART_WAIT_S
+            # (p.ej. su ventana cmd ya no existe), arrancarlo directamente para
+            # evitar que el motor quede caído indefinidamente.
+            time.sleep(RESTART_WAIT_S)
+            if not _atlas_corriendo():
+                log.warning(
+                    "start_atlas.bat no reinició ATLAS en %ds — arrancando directamente",
+                    RESTART_WAIT_S)
+                _arrancar_atlas()
+
+            # Esperamos STARTUP_GRACE_S antes de volver a chequear para no
+            # detectar el proceso recién (re)lanzado como un nuevo fallo.
             ultimo_reinicio_ts = datetime.now(timezone.utc)
 
         except Exception as exc:

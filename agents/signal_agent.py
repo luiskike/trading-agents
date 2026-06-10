@@ -338,9 +338,18 @@ class SignalAgent(AgentBase):
         # Prioridad 2: al menos una estrategia rentable (peso > 1.0) vota BUY/SELL.
         #   Peso > 1.0 ≡ profit_factor > 1 en backtesting → señal históricamente válida.
         #   Si varias estrategias rentables votan en distinta dirección, gana la de mayor peso.
-        if score_tecnico > 0 and prob_subida >= 0.5:
+
+        # En días BAJISTA con técnico negativo, el LSTM (12 muestras) tiende a
+        # sobrestimar prob alcista y bloquea el path SELL. Usar prob efectiva solo
+        # para la elección de candidato (F2 sigue usando prob_subida real).
+        _day_type_early = day_type_out.get("day_type", "LATERAL")
+        _prob_efectiva = prob_subida
+        if _day_type_early == "BAJISTA" and score_tecnico < -0.3:
+            _prob_efectiva = min(prob_subida, 0.5)
+
+        if score_tecnico > 0 and _prob_efectiva >= 0.5:
             candidato = "BUY"
-        elif score_tecnico < 0 and prob_subida <= 0.5:
+        elif score_tecnico < 0 and _prob_efectiva <= 0.5:
             candidato = "SELL"
         else:
             votos_rentables = [

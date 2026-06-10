@@ -88,6 +88,29 @@ def alertar_drawdown_maximo(dd: float, limite: float):
     )
 
 
+def alertar_trade_abierto(trade_id: int, direccion: str, confianza: float,
+                           estrategia: str, precio: float, stop: float, take: float):
+    icon = "🟢" if direccion == "BUY" else "🔴"
+    send_telegram(
+        f"{icon} <b>Op #{trade_id} abierta — {direccion}</b>\n"
+        f"Estrategia: {estrategia} | Confianza: {confianza:.0%}\n"
+        f"Entrada: {precio:,.2f}\n"
+        f"Stop: {stop:,.2f} | Take: {take:,.2f}"
+    )
+
+
+def alertar_trade_cerrado(trade_id: int, direccion: str, motivo: str,
+                           estrategia: str, precio_entrada: float,
+                           precio_salida: float, pnl: float):
+    icon = "✅" if pnl >= 0 else "❌"
+    send_telegram(
+        f"{icon} <b>Op #{trade_id} cerrada — {direccion}</b>\n"
+        f"Motivo: {motivo} | Estrategia: {estrategia}\n"
+        f"Entrada: {precio_entrada:,.2f} → Salida: {precio_salida:,.2f}\n"
+        f"PnL: {'+' if pnl >= 0 else ''}{pnl:,.2f} pts"
+    )
+
+
 def alertar_ib_desconectado(minutos: int):
     send_telegram(
         f"⚠️ <b>IB sigue desconectado</b>\n"

@@ -32,7 +32,10 @@ from agents.signal_agent import SignalAgent
 from core.notifier import (
     notify_signal, notify_trade_closed, notify_model_updated
 )
-from core.telegram_notifier import alertar_circuit_breaker, alertar_drawdown_maximo
+from core.telegram_notifier import (
+    alertar_circuit_breaker, alertar_drawdown_maximo,
+    alertar_trade_abierto, alertar_trade_cerrado,
+)
 
 logger = logging.getLogger("ATLAS")
 
@@ -577,6 +580,11 @@ class BackgroundEngine:
                       {"trade_id": trade_id, "senal": senal, "precio": precio})
 
         notify_signal(senal, confianza, estrategia, precio, stop_loss)
+        try:
+            alertar_trade_abierto(trade_id, senal, confianza, estrategia,
+                                   precio, stop_loss, take_profit)
+        except Exception as exc:
+            logger.warning("Telegram alertar_trade_abierto falló: %s", exc)
 
         # Guardar snapshot de agentes
         with connect() as conn:
@@ -890,6 +898,12 @@ class BackgroundEngine:
                     log_actividad("TRADE_CLOSE", estrategia or "ATLAS", msg,
                                   {"trade_id": trade_id, "pnl": pnl, "motivo": motivo})
                     notify_trade_closed(pnl, motivo, trade_id, estrategia or "")
+                    try:
+                        alertar_trade_cerrado(trade_id, direccion, motivo,
+                                               estrategia or "", precio_entrada,
+                                               precio_actual, pnl)
+                    except Exception as exc:
+                        logger.warning("Telegram alertar_trade_cerrado falló: %s", exc)
                     self.update_models_incrementally(motivo, pnl, direccion)
 
                     # Circuit breaker: contar losses consecutivos autónomos
