@@ -88,27 +88,56 @@ def alertar_drawdown_maximo(dd: float, limite: float):
     )
 
 
+# Motivos de cierre internos -> texto legible para la notificación
+_MOTIVOS_CIERRE = {
+    "WIN":                  "Take profit / stop alcanzado (ganancia)",
+    "LOSS":                 "Take profit / stop alcanzado (pérdida)",
+    "Auto-ObsidianContexto": "Contexto histórico (Obsidian) — régimen adverso para la estrategia",
+    "Auto-CambioTendencia":  "Cambio de tendencia 1h en contra de la posición",
+    "Auto-AlertaMacro":      "Presión macro bajista (correlación con índices)",
+    "Auto-VolumenBajista":   "Volumen confirma reversión bajista",
+    "Auto-SenalContraria":   "Señal contraria sostenida 3 ciclos seguidos",
+}
+
+
 def alertar_trade_abierto(trade_id: int, direccion: str, confianza: float,
-                           estrategia: str, precio: float, stop: float, take: float):
+                           estrategia: str, precio: float, stop: float, take: float,
+                           razon: str = "", regimen: str = "?", tamano: float = 1):
     icon = "🟢" if direccion == "BUY" else "🔴"
-    send_telegram(
+    msg = (
         f"{icon} <b>Op #{trade_id} abierta — {direccion}</b>\n"
         f"Estrategia: {estrategia} | Confianza: {confianza:.0%}\n"
+        f"Régimen: {regimen} | Tamaño: {tamano:g}\n"
         f"Entrada: {precio:,.2f}\n"
         f"Stop: {stop:,.2f} | Take: {take:,.2f}"
     )
+    if razon:
+        msg += f"\nRazón: {razon}"
+    send_telegram(msg)
 
 
 def alertar_trade_cerrado(trade_id: int, direccion: str, motivo: str,
                            estrategia: str, precio_entrada: float,
-                           precio_salida: float, pnl: float):
+                           precio_salida: float, pnl: float,
+                           razon_cierre: str = "", duracion_min: int = 0):
     icon = "✅" if pnl >= 0 else "❌"
-    send_telegram(
+    motivo_legible = _MOTIVOS_CIERRE.get(motivo, motivo)
+    msg = (
         f"{icon} <b>Op #{trade_id} cerrada — {direccion}</b>\n"
-        f"Motivo: {motivo} | Estrategia: {estrategia}\n"
-        f"Entrada: {precio_entrada:,.2f} → Salida: {precio_salida:,.2f}\n"
+        f"Motivo: {motivo_legible}\n"
+        f"Estrategia: {estrategia}"
+    )
+    if duracion_min:
+        horas, mins = divmod(duracion_min, 60)
+        dur_str = f"{horas}h {mins}min" if horas else f"{mins}min"
+        msg += f" | Duración: {dur_str}"
+    msg += (
+        f"\nEntrada: {precio_entrada:,.2f} → Salida: {precio_salida:,.2f}\n"
         f"PnL: {'+' if pnl >= 0 else ''}{pnl:,.2f} pts"
     )
+    if razon_cierre:
+        msg += f"\nDetalle: {razon_cierre}"
+    send_telegram(msg)
 
 
 def alertar_ib_desconectado(minutos: int):

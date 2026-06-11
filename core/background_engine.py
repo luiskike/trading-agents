@@ -85,6 +85,17 @@ def _ahora() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _minutos_desde(fecha_iso: str) -> int:
+    """Minutos transcurridos desde `fecha_iso` (ISO 8601, UTC) hasta ahora."""
+    try:
+        inicio = datetime.fromisoformat(fecha_iso)
+        if inicio.tzinfo is None:
+            inicio = inicio.replace(tzinfo=timezone.utc)
+        return max(0, int((datetime.now(timezone.utc) - inicio).total_seconds() / 60))
+    except Exception:
+        return 0
+
+
 def _leer_confianza_minima() -> float:
     try:
         cfg = yaml.safe_load(_CFG_PATH.read_text())
@@ -617,7 +628,10 @@ class BackgroundEngine:
         notify_signal(senal, confianza, estrategia, precio, stop_loss)
         try:
             alertar_trade_abierto(trade_id, senal, confianza, estrategia,
-                                   precio, stop_loss, take_profit)
+                                   precio, stop_loss, take_profit,
+                                   razon=razon,
+                                   regimen=signal_out.get("regimen_actual", "?"),
+                                   tamano=tamano)
         except Exception as exc:
             logger.warning("Telegram alertar_trade_abierto falló: %s", exc)
 
@@ -744,7 +758,7 @@ class BackgroundEngine:
             ts_check = datetime.now().strftime("%H:%M:%S")
 
             for row in abiertos:
-                trade_id, direccion, precio_entrada, stop, take, estrategia = row
+                trade_id, direccion, precio_entrada, stop, take, estrategia, fecha_apertura = row
                 precio_entrada = float(precio_entrada)
                 stop  = float(stop)
                 take  = float(take)
@@ -777,7 +791,9 @@ class BackgroundEngine:
                 try:
                     alertar_trade_cerrado(trade_id, direccion, motivo,
                                            estrategia or "", precio_entrada,
-                                           precio_actual, pnl)
+                                           precio_actual, pnl,
+                                           razon_cierre=razon_cierre,
+                                           duracion_min=_minutos_desde(fecha_apertura))
                 except Exception as exc:
                     logger.warning("Telegram alertar_trade_cerrado falló: %s", exc)
         except Exception as exc:
@@ -824,7 +840,7 @@ class BackgroundEngine:
                 volumen_check = {"no_comprar": False, "volumen_relativo": 1.0}
 
             for row in abiertos:
-                trade_id, direccion, precio_entrada, stop, take, estrategia = row
+                trade_id, direccion, precio_entrada, stop, take, estrategia, fecha_apertura = row
                 precio_entrada = float(precio_entrada)
                 stop  = float(stop)
                 take  = float(take)
@@ -1051,7 +1067,9 @@ class BackgroundEngine:
                     try:
                         alertar_trade_cerrado(trade_id, direccion, motivo,
                                                estrategia or "", precio_entrada,
-                                               precio_actual, pnl)
+                                               precio_actual, pnl,
+                                               razon_cierre=razon_cierre,
+                                               duracion_min=_minutos_desde(fecha_apertura))
                     except Exception as exc:
                         logger.warning("Telegram alertar_trade_cerrado falló: %s", exc)
                     self.update_models_incrementally(motivo, pnl, direccion)

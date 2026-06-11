@@ -255,7 +255,8 @@ def obtener_ultima_actividad():
 def obtener_trades_autonomos_abiertos():
     with connect() as conn:
         return conn.execute(
-            "SELECT id, direccion, precio_entrada, stop, take, estrategia_principal "
+            "SELECT id, direccion, precio_entrada, stop, take, estrategia_principal, "
+            "fecha_apertura "
             "FROM trades WHERE autonoma=1 AND fecha_cierre IS NULL"
         ).fetchall()
 
