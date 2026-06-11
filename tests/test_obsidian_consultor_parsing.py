@@ -211,31 +211,6 @@ def test_contexto_regimen_archivo_ausente(consultor):
     assert ctx == {"funcionan": [], "fallan": [], "descripcion": ""}
 
 
-# ── alerta_activa ─────────────────────────────────────────────────────────
-
-ALERTAS_MD = """# Alertas importantes
-
-## ALERTA 1 VOLATILIDAD
-Estado actual: monitoreando — sin acción requerida
-
-## ALERTA 2 MACRO
-Estado actual: NFP el viernes — reducir tamaño de posición
-"""
-
-
-def test_alerta_activa_extrae_titulo_y_estado(consultor, tmp_path):
-    _escribir(tmp_path, "Lecciones/alertas-importantes.md", ALERTAS_MD)
-    alertas = consultor._alerta_activa_impl()
-    assert alertas == [
-        "ALERTA 1 VOLATILIDAD: monitoreando — sin acción requerida",
-        "ALERTA 2 MACRO: NFP el viernes — reducir tamaño de posición",
-    ]
-
-
-def test_alerta_activa_sin_archivo(consultor):
-    assert consultor._alerta_activa_impl() == []
-
-
 # ── leccion_estrategia ────────────────────────────────────────────────────
 
 ESTRATEGIAS_MD = """# Estrategias

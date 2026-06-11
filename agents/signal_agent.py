@@ -504,6 +504,24 @@ class SignalAgent(AgentBase):
             except Exception as exc:
                 logger.debug("ObsidianConsultor contexto_regimen signal_agent: %s", exc)
 
+        # Ajuste Obsidian: profit factor de la estrategia líder (Wiki/estrategias-atlas.md).
+        # Mismo patrón que el ajuste por régimen de arriba — si el backtesting
+        # documentado para esta estrategia tiene PF < 1.0 (perdedora a largo
+        # plazo), endurecer el umbral en vez de ignorar ese dato.
+        if candidato in ("BUY", "SELL") and estrategia_lider:
+            try:
+                from core.obsidian_consultor import ObsidianConsultor
+                leccion = ObsidianConsultor().leccion_estrategia(estrategia_lider)
+                pf = leccion.get("profit_factor")
+                if pf is not None and pf < 1.0:
+                    umbral_minimo = min(0.95, umbral_minimo * 1.3)
+                    logger.info(
+                        "Obsidian: estrategia líder %s con PF %.2f < 1.0 "
+                        "→ umbral +30%% (%.2f)",
+                        estrategia_lider, pf, umbral_minimo)
+            except Exception as exc:
+                logger.debug("ObsidianConsultor leccion_estrategia signal_agent: %s", exc)
+
         # ── Filtro de tendencia multi-timeframe ──────────────────────────────
         if candidato in ("BUY", "SELL"):
             _cons   = tendencia_out.get("consenso", "NEUTRAL")

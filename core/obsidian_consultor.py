@@ -104,12 +104,27 @@ class ObsidianConsultor:
         # Aplicar ventana de recencia: solo las últimas RECENCY_WINDOW ops
         recientes = ops_matches[-self.RECENCY_WINDOW:]
 
-        # Sin muestra suficiente → neutro (sin ajuste de umbral en signal_agent)
+        # Sin muestra suficiente en notas recientes → usar stats acumuladas de
+        # Wiki/rendimiento-regimenes.md (todo el histórico, sin ventana de
+        # recencia) como mejor estimación disponible antes de caer a neutro.
         if len(recientes) < self.RECENCY_MIN:
             resultado["total_ops"] = len(recientes)
             resultado["win_rate"]  = 0.5
             if recientes and recientes[-1]["leccion"]:
                 resultado["leccion"] = recientes[-1]["leccion"]
+
+            acumulado = self.rendimiento_regimen(regimen, direccion)
+            if acumulado["total_ops"] >= self.RECENCY_MIN:
+                resultado["total_ops"] = acumulado["total_ops"]
+                resultado["wins"]      = acumulado["wins"]
+                resultado["losses"]    = acumulado["losses"]
+                resultado["win_rate"]  = acumulado["win_rate"]
+                logger.debug(
+                    "ObsidianConsultor.patron_similar: pocas notas recientes "
+                    "(%d), usando rendimiento-regimenes.md acumulado "
+                    "(%d ops, WR %.0f%%)",
+                    len(recientes), acumulado["total_ops"], acumulado["win_rate"] * 100)
+
             return resultado
 
         for op in recientes:
@@ -123,6 +138,46 @@ class ObsidianConsultor:
 
         resultado["win_rate"] = resultado["wins"] / resultado["total_ops"]
         return resultado
+
+    # ── rendimiento_regimen ───────────────────────────────────────────────────
+
+    def rendimiento_regimen(self, regimen: str, direccion: str) -> dict:
+        """Stats acumuladas (todo el histórico) de Wiki/rendimiento-regimenes.md
+        para (régimen, dirección) — mantenidas automáticamente por
+        ATLASProfesor en cada cierre de operación."""
+        return self._cached(
+            f"rendimiento:{regimen}:{direccion}",
+            lambda: self._rendimiento_regimen_impl(regimen, direccion))
+
+    def _rendimiento_regimen_impl(self, regimen: str, direccion: str) -> dict:
+        out = {"total_ops": 0, "wins": 0, "losses": 0, "win_rate": 0.0, "pnl": 0.0}
+        if not self.disponible:
+            return out
+
+        ruta = self._vault / "Wiki" / "rendimiento-regimenes.md"
+        if not ruta.exists():
+            return out
+
+        try:
+            import json
+            texto = ruta.read_text(encoding="utf-8")
+            m = re.search(r"<!--STATS:(.*?)-->", texto, re.DOTALL)
+            if not m:
+                return out
+            stats = json.loads(m.group(1))
+            v = stats.get(f"{regimen}|{direccion}")
+            if not v:
+                return out
+            out["wins"]     = v.get("wins", 0)
+            out["losses"]   = v.get("losses", 0)
+            out["pnl"]      = v.get("pnl", 0.0)
+            out["total_ops"] = out["wins"] + out["losses"]
+            if out["total_ops"] > 0:
+                out["win_rate"] = out["wins"] / out["total_ops"]
+        except Exception as exc:
+            logger.debug("ObsidianConsultor.rendimiento_regimen: %s", exc)
+
+        return out
 
     # ── contexto_regimen ──────────────────────────────────────────────────────
 
@@ -184,35 +239,6 @@ class ObsidianConsultor:
             logger.debug("ObsidianConsultor.contexto_regimen: %s", exc)
 
         return out
-
-    # ── alerta_activa ─────────────────────────────────────────────────────────
-
-    def alerta_activa(self) -> list[str]:
-        """Lista de alertas desde Lecciones/alertas-importantes.md."""
-        return self._cached("alertas", self._alerta_activa_impl)
-
-    def _alerta_activa_impl(self) -> list[str]:
-        alertas = []
-        if not self.disponible:
-            return alertas
-
-        ruta = self._vault / "Lecciones" / "alertas-importantes.md"
-        if not ruta.exists():
-            return alertas
-
-        try:
-            texto = ruta.read_text(encoding="utf-8")
-            for m in re.finditer(
-                    r"## (ALERTA \d+ \w+)\s*\n(.*?)(?=\n## |\Z)",
-                    texto, re.DOTALL):
-                titulo = m.group(1).strip()
-                estado = re.search(r"Estado actual: (.+)", m.group(2))
-                alertas.append(
-                    f"{titulo}: {estado.group(1).strip()}" if estado else titulo)
-        except Exception as exc:
-            logger.debug("ObsidianConsultor.alerta_activa: %s", exc)
-
-        return alertas
 
     # ── contexto_modo ─────────────────────────────────────────────────────────
 

@@ -331,7 +331,7 @@ class ATLASProfesor:
 
 ## Conexiones
 [[Sesiones/{fecha_str}]]
-[[Patrones/{regimen}]]
+[[Wiki/regimenes-de-mercado#{regimen}]]
 """
 
         # ── Guardar nota de operación ─────────────────────────────────────────
@@ -405,23 +405,57 @@ class ATLASProfesor:
 
     def _actualizar_wiki_estrategia(self, estrategia: str,
                                      resultado: str, pnl: float):
+        """Mantiene Wiki/rendimiento-estrategias.md con estadísticas en vivo
+        por estrategia (mismo patrón STATS-JSON que
+        _actualizar_rendimiento_regimen)."""
+        if not estrategia:
+            return
         wiki_dir = self._vault / "Wiki"
         wiki_dir.mkdir(parents=True, exist_ok=True)
-        ruta = wiki_dir / "estrategias.md"
+        ruta = wiki_dir / "rendimiento-estrategias.md"
 
-        if not ruta.exists():
-            ruta.write_text(
-                "# Estrategias activas — Rendimiento\n\n"
-                "| Estrategia | PF Backtesting | Estado | Wins | Losses | PnL total |\n"
-                "|------------|---------------|--------|------|--------|----------|\n",
-                encoding="utf-8",
+        stats: dict = {}
+        if ruta.exists():
+            import json as _json
+            texto = ruta.read_text(encoding="utf-8")
+            m = __import__("re").search(r"<!--STATS:(.*?)-->", texto, __import__("re").DOTALL)
+            if m:
+                try:
+                    stats = _json.loads(m.group(1))
+                except Exception:
+                    stats = {}
+
+        if estrategia not in stats:
+            stats[estrategia] = {"wins": 0, "losses": 0, "ganancia_bruta": 0.0, "perdida_bruta": 0.0}
+        stats[estrategia]["wins"]   += 1 if resultado == "WIN" else 0
+        stats[estrategia]["losses"] += 1 if resultado == "LOSS" else 0
+        if pnl >= 0:
+            stats[estrategia]["ganancia_bruta"] = round(stats[estrategia]["ganancia_bruta"] + pnl, 2)
+        else:
+            stats[estrategia]["perdida_bruta"] = round(stats[estrategia]["perdida_bruta"] + abs(pnl), 2)
+
+        lineas_tabla = [
+            "| Estrategia | Wins | Losses | WR | Profit Factor | PnL total |",
+            "|------------|------|--------|----|--------------:|----------:|",
+        ]
+        for k, v in sorted(stats.items()):
+            total = v["wins"] + v["losses"]
+            wr    = v["wins"] / total if total > 0 else 0
+            pnl_total = round(v["ganancia_bruta"] - v["perdida_bruta"], 2)
+            pf = (v["ganancia_bruta"] / v["perdida_bruta"]) if v["perdida_bruta"] > 0 else float("inf")
+            pf_str = f"{pf:.2f}" if pf != float("inf") else "inf"
+            lineas_tabla.append(
+                f"| {k} | {v['wins']} | {v['losses']} | {wr:.0%} | {pf_str} | ${pnl_total:+.2f} |"
             )
 
-        texto = ruta.read_text(encoding="utf-8")
-        fecha = datetime.now().strftime("%Y-%m-%d %H:%M")
-        linea = f"| {estrategia} | — | — | {resultado} | ${pnl:+.2f} | {fecha} |"
-        texto += f"\n{linea}"
-        ruta.write_text(texto, encoding="utf-8")
+        import json as _json2
+        stats_json = _json2.dumps(stats, ensure_ascii=False)
+        contenido = (
+            "# Rendimiento por estrategia — actualizado automáticamente\n\n"
+            + "\n".join(lineas_tabla)
+            + f"\n\n<!--STATS:{stats_json}-->\n"
+        )
+        ruta.write_text(contenido, encoding="utf-8")
 
     # ── momentos críticos ─────────────────────────────────────────────────────
 
