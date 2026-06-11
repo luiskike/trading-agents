@@ -89,10 +89,12 @@ class RegimeAgent(AgentBase):
         elif (precio > s20 > s50 and 50 < rsi_val < 75 and cambio_3h > 0.5):
             regimen    = "TENDENCIA_ALCISTA_FUERTE"
             confianza  = min(0.5 + cambio_3h / 4 + (rsi_val - 50) / 100, 1.0)
-            ajuste     = 1.0
+            ajuste     = 0.5
             explicacion = (
                 f"Tendencia alcista fuerte: precio {precio:,.0f} sobre SMA20 {s20:,.0f} "
-                f"y SMA50 {s50:,.0f}. RSI {rsi_val:.1f}. Subida {cambio_3h:+.2f}% en 3 velas."
+                f"y SMA50 {s50:,.0f}. RSI {rsi_val:.1f}. Subida {cambio_3h:+.2f}% en 3 velas. "
+                f"Reduciendo tamaño a la mitad: el backtest extendido 2019-2026 muestra que "
+                f"este régimen es el peor (-$6,699 en 119 ops, 42.9% win rate)."
             )
 
         # TENDENCIA_BAJISTA_FUERTE

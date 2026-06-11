@@ -513,6 +513,18 @@ class BackgroundEngine:
         atr    = float(risk_out["atr"])
         tamano = float(risk_out.get("tamano_posicion", 1))
 
+        # Ajuste de tamaño por régimen de mercado (RegimeAgent.ajuste_tamanio,
+        # ej. 0.5 en TENDENCIA_ALCISTA_FUERTE / ALTA_VOLATILIDAD según backtest extendido)
+        ajuste_regimen = float(signal_out.get("ajuste_tamanio", 1.0))
+        if ajuste_regimen != 1.0:
+            tamano_ajustado = max(1, round(tamano * ajuste_regimen))
+            if tamano_ajustado != tamano:
+                logger.info(
+                    "auto_trade: tamaño ajustado por régimen %s: %.0f -> %.0f (factor %.2f)",
+                    signal_out.get("regimen_actual"), tamano, tamano_ajustado, ajuste_regimen
+                )
+            tamano = tamano_ajustado
+
         if senal == "BUY":
             stop_loss   = round(precio - 1.5 * atr, 2)
             take_profit = round(precio + 3 * atr, 2)
