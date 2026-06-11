@@ -562,11 +562,22 @@ class BackgroundEngine:
             stop_loss   = round(precio + 1.5 * atr, 2)
             take_profit = round(precio - 3 * atr, 2)
 
+        # Entrada contra la tendencia 1h ya alertada (mismo criterio que el
+        # sufijo "← alerta" del log de Ciclo) — se guarda para que
+        # check_open_trades corte pérdidas más rápido en estas operaciones,
+        # ya que el riesgo de Auto-CambioTendencia era conocido al entrar.
+        tend_1h_entrada = signal_out.get("tendencia_1h", "")
+        contra_tendencia_1h = (
+            (senal == "BUY"  and tend_1h_entrada == "BAJISTA") or
+            (senal == "SELL" and tend_1h_entrada == "ALCISTA")
+        )
+
         ts = _ahora()
         contexto = json.dumps({
             "votos":      signal_out.get("votos", {}),
             "consenso":   signal_out.get("consenso", 0),
             "confianza":  confianza,
+            "contra_tendencia_1h": contra_tendencia_1h,
         })
         razon = signal_out.get("explicacion", "")
 
@@ -758,7 +769,7 @@ class BackgroundEngine:
             ts_check = datetime.now().strftime("%H:%M:%S")
 
             for row in abiertos:
-                trade_id, direccion, precio_entrada, stop, take, estrategia, fecha_apertura = row
+                trade_id, direccion, precio_entrada, stop, take, estrategia, fecha_apertura, _ctx = row
                 precio_entrada = float(precio_entrada)
                 stop  = float(stop)
                 take  = float(take)
@@ -840,10 +851,17 @@ class BackgroundEngine:
                 volumen_check = {"no_comprar": False, "volumen_relativo": 1.0}
 
             for row in abiertos:
-                trade_id, direccion, precio_entrada, stop, take, estrategia, fecha_apertura = row
+                trade_id, direccion, precio_entrada, stop, take, estrategia, fecha_apertura, contexto_raw = row
                 precio_entrada = float(precio_entrada)
                 stop  = float(stop)
                 take  = float(take)
+
+                contra_tendencia_1h = False
+                if contexto_raw:
+                    try:
+                        contra_tendencia_1h = bool(json.loads(contexto_raw).get("contra_tendencia_1h", False))
+                    except Exception:
+                        pass
 
                 if direccion == "BUY":
                     pnl = (precio_actual - precio_entrada) * 2.0  # MNQ ~$2/punto
@@ -936,8 +954,14 @@ class BackgroundEngine:
                     except Exception as exc:
                         logger.debug("ObsidianConsultor check_open_trades: %s", exc)
 
-                # Cierre por cambio de tendencia 1h (|resultado| > 15 pts)
-                if not cerrar and abs(ganancia_pts) > 15:
+                # Cierre por cambio de tendencia 1h: 15 pts normalmente, pero
+                # si la entrada ya iba contra Tend1h al abrir
+                # (contra_tendencia_1h) y está perdiendo, cortar antes (8 pts)
+                # — el riesgo ya era conocido al entrar.
+                umbral_cambio_tendencia = 15
+                if contra_tendencia_1h and ganancia_pts < 0:
+                    umbral_cambio_tendencia = 8
+                if not cerrar and abs(ganancia_pts) > umbral_cambio_tendencia:
                     tend_1h = tendencia_check.get("tendencia_1h", "NEUTRAL")
                     if (direccion == "BUY"  and tend_1h == "BAJISTA") or \
                        (direccion == "SELL" and tend_1h == "ALCISTA"):
