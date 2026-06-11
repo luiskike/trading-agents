@@ -1,10 +1,13 @@
 import sys
 import json
+import glob
 from pathlib import Path
 from datetime import datetime, timedelta
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
+import pandas as pd
+import pandas_ta as ta
 
 from data.yfinance_loader import cargar_dataframe
 from data.features import calcular_features, WINDOW_LSTM, FEATURE_COLS
@@ -22,6 +25,10 @@ SCORE_TEC_MIN = 0.2
 PROB_BUY_MIN  = 0.55
 PROB_SELL_MAX = 0.45
 
+# Regimenes — replica de agents/regime_agent.py (solo la etiqueta, sin
+# confianza/explicacion, que no se usan en el backtest)
+REGIMEN_DEFAULT = "RANGO_LATERAL"
+
 
 def _build_windows(vals):
     X = []
@@ -30,86 +37,151 @@ def _build_windows(vals):
     return np.array(X, dtype=np.float32)
 
 
-def _score_tecnico(window_df) -> float:
-    """Replica simplificada del TechnicalAgent usando últimas velas."""
-    try:
-        import pandas_ta as ta
-        close = window_df["close"]
-        rsi   = ta.rsi(close, length=14).iloc[-1]
-        macd  = ta.macd(close, fast=12, slow=26, signal=9)["MACD_12_26_9"].iloc[-1]
-        sma20 = ta.sma(close, length=20).iloc[-1]
-        sma50 = ta.sma(close, length=50).iloc[-1]
+def _cargar_csvs_databento(csv_paths: list[str]) -> pd.DataFrame:
+    """Carga uno o mas CSVs de Databento (1m), los concatena y resamplea a 1h
+    (mismo criterio que train_lstm.py::_cargar_desde_csv, para que el modelo
+    LSTM reciba el mismo tipo de vela con el que fue entrenado)."""
+    dfs = []
+    for p in csv_paths:
+        ruta = Path(p)
+        if not ruta.exists():
+            print(f"  AVISO: no existe {p}, se omite")
+            continue
+        d = pd.read_csv(ruta)
+        d["timestamp"] = pd.to_datetime(d["timestamp"], utc=True)
+        d = d.set_index("timestamp").sort_index()
+        print(f"  {ruta.name}: {len(d):,} velas 1m")
+        dfs.append(d)
 
-        score = 0.0
-        if not np.isnan(rsi):
-            if rsi > 60:
-                score += 0.15
-            elif rsi < 40:
-                score -= 0.15
-        if not np.isnan(macd):
-            score += np.clip(macd / 50, -0.3, 0.3)
-        if not (np.isnan(sma20) or np.isnan(sma50)):
-            score += 0.1 if sma20 > sma50 else -0.1
-        return float(score)
-    except Exception:
-        return 0.0
+    if not dfs:
+        print("ERROR: no se pudo cargar ningun CSV.")
+        sys.exit(1)
+
+    df = pd.concat(dfs).sort_index()
+    df = df[~df.index.duplicated(keep="first")]
+    print(f"  Total velas 1m combinadas: {len(df):,}")
+
+    df_1h = df.resample("1h").agg({
+        "open":   "first",
+        "high":   "max",
+        "low":    "min",
+        "close":  "last",
+        "volume": "sum",
+    }).dropna()
+    df_1h = df_1h[df_1h["volume"] > 0]
+    print(f"  Velas 1h tras resample: {len(df_1h):,} "
+          f"({df_1h.index[0].date()} -> {df_1h.index[-1].date()})")
+    return df_1h
 
 
-def _tendencia_en(ts, ema9, ema21) -> str:
-    """Replica TendenciaAgent._classify (EMA9 vs EMA21) — único cierre
-    inteligente recalculable fielmente solo con OHLCV histórico."""
-    e9, e21 = float(ema9.loc[ts]), float(ema21.loc[ts])
-    if e21 == 0:
-        return "NEUTRAL"
-    diff_pct = (e9 - e21) / e21
-    if abs(diff_pct) < 0.001:
-        return "NEUTRAL"
-    return "ALCISTA" if diff_pct > 0 else "BAJISTA"
+def _clasificar_regimenes(close, rsi14, sma20, sma50, atr14, atr_avg20, cambio_3h) -> pd.Series:
+    """Replica vectorizada de RegimeAgent.analizar() — solo la etiqueta de
+    regimen (la confianza/explicacion no se usan para agrupar el backtest).
+    El "else" del agente original (mixto) tambien etiqueta RANGO_LATERAL,
+    igual que el caso explicito de baja volatilidad — por eso ambos colapsan
+    en el mismo default aqui."""
+    regimen = pd.Series(REGIMEN_DEFAULT, index=close.index)
+
+    alta_vol = (atr_avg20 > 0) & (atr14 > 2.0 * atr_avg20)
+    sobre    = (~alta_vol) & ((rsi14 > 70) | (rsi14 < 30))
+    alcista  = (~alta_vol) & (~sobre) & (close > sma20) & (sma20 > sma50) \
+               & (rsi14 > 50) & (rsi14 < 75) & (cambio_3h > 0.5)
+    bajista  = (~alta_vol) & (~sobre) & (close < sma20) & (sma20 < sma50) \
+               & (rsi14 > 25) & (rsi14 < 50) & (cambio_3h < -0.5)
+
+    regimen[alta_vol] = "ALTA_VOLATILIDAD"
+    regimen[sobre]    = "SOBREEXTENDIDO"
+    regimen[alcista]  = "TENDENCIA_ALCISTA_FUERTE"
+    regimen[bajista]  = "TENDENCIA_BAJISTA_FUERTE"
+    return regimen
 
 
-def run_backtest(simetrico: bool = True):
+def _preparar_dataframe(df_1h: pd.DataFrame):
+    """Calcula features para el LSTM + indicadores auxiliares (score tecnico,
+    ATR, EMAs, regimen de mercado) precalculados de forma vectorizada sobre
+    toda la serie — evita recalcular indicadores en cada iteracion del loop
+    de simulacion (necesario para que 8 anios de datos terminen en minutos,
+    no horas)."""
+    feats = calcular_features(df_1h)
+    valid_idx   = feats.dropna().index
+    feats_clean = feats.loc[valid_idx]
+    df_clean    = df_1h.loc[valid_idx].copy()
+
+    close, high, low = df_clean["close"], df_clean["high"], df_clean["low"]
+
+    rsi14     = ta.rsi(close, length=14)
+    macd_raw  = ta.macd(close, fast=12, slow=26, signal=9)
+    macd_line = macd_raw["MACD_12_26_9"]
+    sma20     = ta.sma(close, length=20)
+    sma50     = ta.sma(close, length=50)
+    atr14     = ta.atr(high, low, close, length=14)
+    atr_avg20 = atr14.rolling(20).mean()
+    cambio_3h = (close - close.shift(3)) / close.shift(3) * 100
+
+    # Score tecnico — replica de _score_tecnico (TechnicalAgent simplificado)
+    score_tec  = pd.Series(0.0, index=df_clean.index)
+    score_tec += np.where(rsi14 > 60, 0.15, np.where(rsi14 < 40, -0.15, 0.0))
+    score_tec += np.clip((macd_line / 50).fillna(0.0), -0.3, 0.3)
+    score_tec += np.where(sma20 > sma50, 0.1, -0.1)
+
+    df_clean["score_tec"] = score_tec
+    df_clean["atr14"]     = atr14.fillna(20.0)
+    df_clean["ema9"]      = close.ewm(span=9,  adjust=False).mean()
+    df_clean["ema21"]     = close.ewm(span=21, adjust=False).mean()
+    df_clean["regimen"]   = _clasificar_regimenes(
+        close, rsi14, sma20, sma50, atr14, atr_avg20, cambio_3h
+    )
+
+    return feats_clean, df_clean
+
+
+def run_backtest(simetrico: bool = True, csv_paths: list[str] | None = None,
+                 nombre: str = ""):
     """
-    simetrico=True  → lógica de salidas ACTUAL (fix 2026-06-08): el cierre por
-                      cambio de tendencia se evalúa con abs(ganancia_pts) > 15,
-                      es decir también puede cortar operaciones que van perdiendo.
-    simetrico=False → lógica VIEJA (pre-fix): solo recortaba ganadoras con
-                      ganancia_pts > 30; las perdedoras corrían hasta el stop.
-    Permite comparar el impacto real del fix contra datos históricos.
+    simetrico=True  → logica de salidas ACTUAL (fix 2026-06-08): el cierre por
+                      cambio de tendencia se evalua con abs(ganancia_pts) > 15,
+                      es decir tambien puede cortar operaciones que van perdiendo.
+    simetrico=False → logica VIEJA (pre-fix): solo recortaba ganadoras con
+                      ganancia_pts > 30; las perdedoras corrian hasta el stop.
+
+    csv_paths=None  → carga el ultimo anio de velas horarias desde SQLite
+                      (comportamiento original, ~2024-2026).
+    csv_paths=[...] → carga uno o mas CSVs Databento 1m, resampleados a 1h
+                      (permite backtests multi-anio, ej. 2019-2026).
     """
     print("=" * 55)
-    print(f"BACKTESTING — NQ Futures (último año, datos horarios) "
-          f"[{'simétrico (post-fix)' if simetrico else 'asimétrico (pre-fix)'}]")
+    titulo = nombre or ("ultimo anio (SQLite)" if csv_paths is None else "extendido (Databento)")
+    print(f"BACKTESTING — NQ Futures [{titulo}] "
+          f"[{'simetrico (post-fix)' if simetrico else 'asimetrico (pre-fix)'}]")
     print("=" * 55)
 
     # ── Cargar datos ─────────────────────────────────────────────────────────
-    print("\nCargando velas horarias...")
-    df = cargar_dataframe(12000, interval="1h")
-    print(f"  Total velas cargadas: {len(df)}")
-
-    # Filtrar último año
-    cutoff = df.index[-1] - timedelta(days=365)
-    df = df[df.index >= cutoff]
-    print(f"  Velas del último año: {len(df)}")
+    if csv_paths is not None:
+        print("\nCargando CSVs Databento...")
+        df = _cargar_csvs_databento(csv_paths)
+        periodo_str = f"{df.index[0].date()} -> {df.index[-1].date()}"
+    else:
+        print("\nCargando velas horarias (SQLite)...")
+        df = cargar_dataframe(12000, interval="1h")
+        print(f"  Total velas cargadas: {len(df)}")
+        cutoff = df.index[-1] - timedelta(days=365)
+        df = df[df.index >= cutoff]
+        print(f"  Velas del ultimo anio: {len(df)}")
+        periodo_str = f"ultimo anio ({cutoff.date()} -> {df.index[-1].date()})"
 
     if len(df) < WINDOW_LSTM + 50:
         print("  ERROR: Datos insuficientes para backtest.")
         return
 
-    # ── Features + predicciones LSTM ─────────────────────────────────────────
-    print("\nCalculando features y predicciones LSTM...")
-    feats = calcular_features(df)
-    valid_idx = feats.dropna().index
-    feats_clean = feats.loc[valid_idx]
-    df_clean    = df.loc[valid_idx]
+    # ── Features + indicadores precalculados ──────────────────────────────────
+    print("\nCalculando features, indicadores y regimenes de mercado...")
+    feats_clean, df_clean = _preparar_dataframe(df)
 
-    vals = feats_clean.values.astype(np.float32)
+    vals    = feats_clean.values.astype(np.float32)
     windows = _build_windows(vals)
 
-    # EMA9/21 sobre todo el histórico — para replicar TendenciaAgent (tendencia_1h)
-    ema9  = df_clean["close"].ewm(span=9,  adjust=False).mean()
-    ema21 = df_clean["close"].ewm(span=21, adjust=False).mean()
-
-    # Cargar modelo
+    # ── Predicciones LSTM ──────────────────────────────────────────────────────
+    print("\nCalculando predicciones LSTM...")
     try:
         import tensorflow as tf
         model = tf.keras.models.load_model(str(MODEL_PATH))
@@ -119,39 +191,25 @@ def run_backtest(simetrico: bool = True):
         print("  Usando probabilidad neutra (0.5) para todas las velas.")
         probs = np.full(len(windows), 0.5, dtype=np.float32)
 
-    # El índice de predicciones corresponde a las filas desde WINDOW_LSTM en adelante
-    pred_index = df_clean.index[WINDOW_LSTM:]
-    df_pred    = df_clean.iloc[WINDOW_LSTM:].copy()
+    df_pred = df_clean.iloc[WINDOW_LSTM:].copy()
     df_pred["prob_subida"] = probs
 
-    # ── Simulación de operaciones ─────────────────────────────────────────────
+    # ── Simulacion de operaciones ─────────────────────────────────────────────
     print("\nSimulando operaciones...")
 
     trades_sim = []
-    rows_list = list(df_pred.iterrows())  # construir una sola vez (O(n) no O(n²))
-    last_trade_end_i = -1  # índice donde cerró el último trade
+    rows_list = list(df_pred.iterrows())  # construir una sola vez (O(n) no O(n^2))
+    last_trade_end_i = -1  # indice donde cerro el ultimo trade
 
     for i, (ts, row) in enumerate(rows_list):
         if i <= last_trade_end_i:
-            continue  # todavía dentro del trade anterior
+            continue  # todavia dentro del trade anterior
 
-        # Ventana para score técnico
-        loc = df_clean.index.get_loc(ts)
-        if loc < 60:
-            continue
-        ventana_df = df_clean.iloc[loc - 60: loc + 1]
-        score_tec  = _score_tecnico(ventana_df)
-
-        prob = float(row["prob_subida"])
+        score_tec     = float(row["score_tec"])
+        prob          = float(row["prob_subida"])
         precio_actual = float(row["close"])
-
-        # Replicar RiskAgent simplificado
-        try:
-            import pandas_ta as ta
-            atr_s = ta.atr(ventana_df["high"], ventana_df["low"], ventana_df["close"], 14)
-            atr   = float(atr_s.iloc[-1]) if not np.isnan(atr_s.iloc[-1]) else 20.0
-        except Exception:
-            atr = 20.0
+        atr           = float(row["atr14"])
+        regimen       = str(row["regimen"])
 
         stop_pts  = 2 * atr
         take_pts  = 3 * atr
@@ -167,8 +225,8 @@ def run_backtest(simetrico: bool = True):
 
         # Simular el resultado vela a vela — replica check_open_trades:
         # stop/take, trailing stop, y cierre por cambio de tendencia 1h. Los
-        # demás cierres inteligentes (Obsidian, correlación, volumen) dependen
-        # de conocimiento/series que no existían en ese momento histórico y no
+        # demas cierres inteligentes (Obsidian, correlacion, volumen) dependen
+        # de conocimiento/series que no existian en ese momento historico y no
         # se pueden recalcular fielmente — se omiten deliberadamente.
         stop_loss   = precio_actual - stop_pts if direccion == "BUY" else precio_actual + stop_pts
         take_profit = precio_actual + take_pts if direccion == "BUY" else precio_actual - take_pts
@@ -207,11 +265,18 @@ def run_backtest(simetrico: bool = True):
                     stop_actual = min(stop_actual, precio_actual - ganancia_pts * 0.5)
 
             # Cierre por cambio de tendencia 1h — el "gate" es justo lo que
-            # cambió en el fix de hoy: antes solo recortaba ganadoras (>30 pts),
-            # ahora también puede cortar perdedoras temprano (|resultado|>15 pts)
+            # cambio en el fix de 2026-06-08: antes solo recortaba ganadoras
+            # (>30 pts), ahora tambien puede cortar perdedoras temprano
+            # (|resultado|>15 pts)
             gate = (abs(ganancia_pts) > 15) if simetrico else (ganancia_pts > 30)
             if gate:
-                tend = _tendencia_en(ts_j, ema9, ema21)
+                e9, e21 = float(df_clean["ema9"].loc[ts_j]), float(df_clean["ema21"].loc[ts_j])
+                if e21 != 0:
+                    diff_pct = (e9 - e21) / e21
+                    tend = "NEUTRAL" if abs(diff_pct) < 0.001 else \
+                           ("ALCISTA" if diff_pct > 0 else "BAJISTA")
+                else:
+                    tend = "NEUTRAL"
                 if (direccion == "BUY"  and tend == "BAJISTA") or \
                    (direccion == "SELL" and tend == "ALCISTA"):
                     pnl_pts, resultado = ganancia_pts, "cambio_tendencia"
@@ -223,11 +288,13 @@ def run_backtest(simetrico: bool = True):
             continue
 
         ganadora = pnl_pts > 0
-        last_trade_end_i = j  # no abrir nuevo trade hasta después de este índice
+        last_trade_end_i = j  # no abrir nuevo trade hasta despues de este indice
 
         pnl_usd = round((pnl_pts / TICK_SIZE) * TICK_VALUE * N_CONTRATOS, 2)
         trades_sim.append({
             "timestamp":  ts.isoformat(),
+            "anio":       ts.year,
+            "regimen":    regimen,
             "direccion":  direccion,
             "entrada":    round(precio_actual, 2),
             "score_tec":  round(score_tec, 4),
@@ -238,11 +305,11 @@ def run_backtest(simetrico: bool = True):
             "ganadora":   ganadora,
         })
 
-    # ── Estadísticas finales ──────────────────────────────────────────────────
+    # ── Estadisticas finales ──────────────────────────────────────────────────
     print(f"\n{'='*55}")
     n_ops = len(trades_sim)
     if n_ops == 0:
-        print("  No se generaron señales en el período analizado.")
+        print("  No se generaron senales en el periodo analizado.")
         stats = {"n_ops": 0}
     else:
         wins         = [t for t in trades_sim if t["ganadora"]]
@@ -256,7 +323,7 @@ def run_backtest(simetrico: bool = True):
         avg_loss     = (sum_loss_usd / len(losses)) if losses else 0.0
         ratio_wl     = (avg_loss / avg_win) if avg_win > 0 else float("inf")
 
-        # Drawdown máximo
+        # Drawdown maximo
         cum = 0.0
         peak = 0.0
         max_dd = 0.0
@@ -271,11 +338,42 @@ def run_backtest(simetrico: bool = True):
         print(f"  Operaciones simuladas : {n_ops}")
         print(f"  Ganadoras             : {len(wins)} | Perdedoras: {len(losses)}")
         print(f"  Win rate              : {win_rate:.1f}%")
-        print(f"  Profit factor         : {pf:.2f}" if pf != float("inf") else f"  Profit factor         : ∞")
+        print(f"  Profit factor         : {pf:.2f}" if pf != float("inf") else f"  Profit factor         : inf")
         print(f"  Avg win / Avg loss    : ${avg_win:,.2f} / ${avg_loss:,.2f} "
-              f"(ratio {ratio_wl:.2f}x)" if avg_win > 0 else "  Avg win / Avg loss    : —")
+              f"(ratio {ratio_wl:.2f}x)" if avg_win > 0 else "  Avg win / Avg loss    : -")
         print(f"  PnL total simulado    : ${pnl_total:+,.2f}")
-        print(f"  Drawdown máximo       : ${max_dd:,.2f}")
+        print(f"  Drawdown maximo       : ${max_dd:,.2f}")
+
+        # ── Desglose por regimen de mercado ───────────────────────────────────
+        por_regimen = {}
+        for t in trades_sim:
+            r = por_regimen.setdefault(t["regimen"], {"n": 0, "wins": 0, "pnl": 0.0})
+            r["n"] += 1
+            r["wins"] += int(t["ganadora"])
+            r["pnl"] += t["pnl_usd"]
+        print(f"\n  Por regimen de mercado:")
+        print(f"  {'Regimen':<26}{'Ops':>6}{'WinRate':>10}{'PnL':>14}")
+        for r, d in sorted(por_regimen.items(), key=lambda kv: -kv[1]["n"]):
+            wr = d["wins"] / d["n"] * 100
+            print(f"  {r:<26}{d['n']:>6}{wr:>9.1f}%{d['pnl']:>+14,.2f}")
+            d["win_rate_pct"] = round(wr, 2)
+            d["pnl"] = round(d["pnl"], 2)
+
+        # ── Desglose por anio ──────────────────────────────────────────────────
+        por_anio = {}
+        for t in trades_sim:
+            a = por_anio.setdefault(t["anio"], {"n": 0, "wins": 0, "pnl": 0.0})
+            a["n"] += 1
+            a["wins"] += int(t["ganadora"])
+            a["pnl"] += t["pnl_usd"]
+        print(f"\n  Por anio:")
+        print(f"  {'Anio':<8}{'Ops':>6}{'WinRate':>10}{'PnL':>14}")
+        for a, d in sorted(por_anio.items()):
+            wr = d["wins"] / d["n"] * 100
+            print(f"  {a:<8}{d['n']:>6}{wr:>9.1f}%{d['pnl']:>+14,.2f}")
+            d["win_rate_pct"] = round(wr, 2)
+            d["pnl"] = round(d["pnl"], 2)
+
         print(f"{'='*55}\n")
 
         stats = {
@@ -289,17 +387,20 @@ def run_backtest(simetrico: bool = True):
             "ratio_loss_win": round(ratio_wl, 4) if ratio_wl != float("inf") else None,
             "pnl_total_usd": round(pnl_total, 2),
             "max_drawdown_usd": round(max_dd, 2),
+            "por_regimen":   por_regimen,
+            "por_anio":      por_anio,
         }
 
     resultado_final = {
         "generado":  datetime.utcnow().isoformat(),
-        "periodo":   f"último año ({cutoff.date()} → {df.index[-1].date()})",
+        "periodo":   periodo_str,
         "stats":     stats,
         "trades":    trades_sim,
     }
 
     RESULTS_PATH.parent.mkdir(exist_ok=True)
-    sufijo = "simetrico" if simetrico else "asimetrico"
+    sufijo = nombre.lower().replace(" ", "_") if nombre else \
+             ("simetrico" if simetrico else "asimetrico")
     out_path = RESULTS_PATH.with_name(f"{RESULTS_PATH.stem}_{sufijo}.json")
     with open(out_path, "w") as f:
         json.dump(resultado_final, f, indent=2)
@@ -308,12 +409,12 @@ def run_backtest(simetrico: bool = True):
 
 
 def comparar_fix_salidas():
-    """Corre el backtest con la lógica de salidas VIEJA (asimétrica — el bug que
-    hacía avg_loss ≈ 3x avg_win) y la NUEVA (simétrica, fix 2026-06-08) sobre los
-    mismos datos históricos, para medir el impacto real del cambio antes de
-    confiar en él semanas en producción."""
+    """Corre el backtest con la logica de salidas VIEJA (asimetrica — el bug que
+    hacia avg_loss ~ 3x avg_win) y la NUEVA (simetrica, fix 2026-06-08) sobre los
+    mismos datos historicos, para medir el impacto real del cambio antes de
+    confiar en el semanas en produccion."""
     print("\n" + "#" * 55)
-    print("# COMPARACIÓN: cierre por tendencia — antes vs después del fix")
+    print("# COMPARACION: cierre por tendencia — antes vs despues del fix")
     print("#" * 55)
     antes   = run_backtest(simetrico=False)
     despues = run_backtest(simetrico=True)
@@ -322,7 +423,7 @@ def comparar_fix_salidas():
     print("\n" + "=" * 55)
     print("RESUMEN COMPARATIVO")
     print("=" * 55)
-    print(f"{'Métrica':<22}{'Antes (asimétrico)':>18}{'Después (simétrico)':>20}")
+    print(f"{'Metrica':<22}{'Antes (asimetrico)':>18}{'Despues (simetrico)':>20}")
     print("-" * 60)
     for label, key, fmt in [
         ("Operaciones",        "n_ops",          "{:.0f}"),
@@ -332,15 +433,29 @@ def comparar_fix_salidas():
         ("Avg loss $",         "avg_loss_usd",   "{:.2f}"),
         ("Ratio loss/win",     "ratio_loss_win", "{:.2f}"),
         ("PnL total $",        "pnl_total_usd",  "{:+.2f}"),
-        ("Drawdown máx $",     "max_drawdown_usd","{:.2f}"),
+        ("Drawdown max $",     "max_drawdown_usd","{:.2f}"),
     ]:
         va, vd = sa.get(key), sd.get(key)
-        sva = fmt.format(va) if va is not None else "—"
-        svd = fmt.format(vd) if vd is not None else "—"
+        sva = fmt.format(va) if va is not None else "-"
+        svd = fmt.format(vd) if vd is not None else "-"
         print(f"{label:<22}{sva:>18}{svd:>20}")
     print("=" * 60 + "\n")
     return antes, despues
 
 
 if __name__ == "__main__":
-    comparar_fix_salidas()
+    import argparse
+    parser = argparse.ArgumentParser(description="Backtesting del pipeline ATLAS")
+    parser.add_argument("--csv", nargs="+", default=None,
+                         help="CSVs Databento 1m a usar (resampleados a 1h)")
+    parser.add_argument("--todos-los-anios", action="store_true",
+                         help="usa storage/nq_databento_*.csv (todos los anios disponibles)")
+    args = parser.parse_args()
+
+    if args.todos_los_anios:
+        csvs = sorted(glob.glob(str(Path(__file__).parent.parent / "storage" / "nq_databento_*.csv")))
+        run_backtest(simetrico=True, csv_paths=csvs, nombre="extendido_2019_2026")
+    elif args.csv:
+        run_backtest(simetrico=True, csv_paths=args.csv, nombre="extendido")
+    else:
+        comparar_fix_salidas()
