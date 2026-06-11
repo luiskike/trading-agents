@@ -226,31 +226,43 @@ class BackgroundEngine:
     def run_cycle(self):
         try:
             df_raw = yf_download_seguro(TICKER, timeout=10, period="1d", interval="1m", progress=False)
-            if df_raw is None or df_raw.empty:
-                logger.warning("run_cycle: sin datos de yfinance.")
-                log_actividad("WARN", "ATLAS", "Sin datos de yfinance en este ciclo.")
-                try:
-                    actualizar_heartbeat(precio=self._ultimo_precio or 0.0,
-                                        timestamp_vela="sin_datos", estado="SIN_DATOS")
-                except Exception:
-                    pass
-                return
 
-            df_raw = _flatten(df_raw)
-            ultima_fila = df_raw.iloc[-1].copy()
-            ultima_fila.name = df_raw.index[-1]
-            ts = str(ultima_fila.name)
+            precio_actual = None
+            ts = None
 
-            precio_actual = float(ultima_fila["Close"])
+            if df_raw is not None and not df_raw.empty:
+                df_raw = _flatten(df_raw)
+                ultima_fila = df_raw.iloc[-1].copy()
+                ultima_fila.name = df_raw.index[-1]
+                ts = str(ultima_fila.name)
 
-            # Detectar vela nueva
-            es_nueva = ts != self._ultima_vela_ts
-            if es_nueva:
-                insertar_vela(ultima_fila, interval="1m")
-                self._ultima_vela_ts = ts
-                logger.info(f"Vela nueva | NQ: {precio_actual:,.2f} | {ts}")
+                precio_actual = float(ultima_fila["Close"])
+
+                # Detectar vela nueva
+                es_nueva = ts != self._ultima_vela_ts
+                if es_nueva:
+                    insertar_vela(ultima_fila, interval="1m")
+                    self._ultima_vela_ts = ts
+                    logger.info(f"Vela nueva | NQ: {precio_actual:,.2f} | {ts}")
+                else:
+                    logger.debug(f"Vela ya vista: {ts}")
             else:
-                logger.debug(f"Vela ya vista: {ts}")
+                # yfinance sin datos (caida/roll de contrato de futuros) — usar
+                # el precio de IB si esta conectado en vez de perder el ciclo
+                # completo. Sin vela 1m nueva que insertar, pero el analisis
+                # sigue corriendo sobre las velas 1h ya guardadas en SQLite.
+                _p_ib = precio_actual_nq()
+                if _p_ib is None:
+                    logger.warning("run_cycle: sin datos de yfinance ni IB.")
+                    log_actividad("WARN", "ATLAS", "Sin datos de yfinance ni IB en este ciclo.")
+                    try:
+                        actualizar_heartbeat(precio=self._ultimo_precio or 0.0,
+                                            timestamp_vela="sin_datos", estado="SIN_DATOS")
+                    except Exception:
+                        pass
+                    return
+                precio_actual = _p_ib
+                logger.warning("run_cycle: sin datos 1m de yfinance, usando precio IB (%.2f)", precio_actual)
 
             # Cargar historial — preferir 1h si tiene menos de 90 min de antigüedad
             df = cargar_dataframe(N_VELAS, interval="1h")
@@ -276,6 +288,9 @@ class BackgroundEngine:
             if len(df) < 60:
                 log_actividad("WARN", "ATLAS", f"Pocas velas en DB: {len(df)}")
                 return
+
+            if ts is None:
+                ts = str(df.index[-1])
 
             # Precio final: IB si está conectado (más actualizado), yfinance como fallback
             _p_ib = precio_actual_nq()
