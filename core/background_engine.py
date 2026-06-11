@@ -217,7 +217,11 @@ class BackgroundEngine:
             logger.info(f"[{ts_log}] Velas 1h actualizadas: última = {ultima} | nuevas={nuevas}")
             if nuevas > 0 and ultima != self._ultima_vela_1h_ts:
                 self._ultima_vela_1h_ts = ultima
-                threading.Thread(target=self._aprender_online_lstm, daemon=True).start()
+                # Aprendizaje online del LSTM desactivado (2026-06-11): el loss
+                # de estas actualizaciones venia siendo >0.69 (peor que azar) y
+                # las predicciones convergian hacia ~0.71 alcista de forma casi
+                # constante, sin aportar señal real. El modelo se actualiza solo
+                # via reentrenamiento champion/challenger (con validacion).
         except Exception as exc:
             logger.error(f"actualizar_velas_1h error: {exc}")
 
@@ -1149,14 +1153,10 @@ class BackgroundEngine:
                 )
                 t.start()
 
-            # Retroalimentar LSTM con el resultado real del trade
-            if direccion in ("BUY", "SELL"):
-                label_subida = (pnl > 0) == (direccion == "BUY")
-                threading.Thread(
-                    target=self._aprender_de_resultado_trade,
-                    args=(pnl, direccion, label_subida),
-                    daemon=True, name="LSTM-trade-feedback",
-                ).start()
+            # Refuerzo del LSTM por resultado de trade desactivado (2026-06-11):
+            # mismo motivo que el aprendizaje online horario — 3 pasos de
+            # gradiente sobre una sola muestra empeoraban la calibracion del
+            # modelo (loss>0.69) sin señal real que aprender.
         except Exception as exc:
             logger.error(f"update_models_incrementally error: {exc}")
 
@@ -1197,38 +1197,6 @@ class BackgroundEngine:
             prof.registrar_observacion_vela(ts, precio, senal, confianza, contexto)
         except Exception as exc:
             logger.debug("_aprender_de_vela: %s", exc)
-
-    def _aprender_online_lstm(self):
-        """Mini-batch de 12 velas 1h en cada nueva vela horaria."""
-        try:
-            df = cargar_dataframe(N_VELAS + 10, interval="1h")
-            resultado = self._agentes["pred"].aprender_online(df)
-            if resultado.get("ok"):
-                flecha = "↑" if resultado["label"] else "↓"
-                logger.info(
-                    "[APRENDIZAJE] LSTM online %s | loss=%.6f | muestras=%d",
-                    flecha, resultado["loss"], resultado.get("n_muestras", 1),
-                )
-            else:
-                logger.debug("[APRENDIZAJE] LSTM online skip: %s", resultado.get("razon"))
-        except Exception as exc:
-            logger.debug("_aprender_online_lstm: %s", exc)
-
-    def _aprender_de_resultado_trade(self, pnl: float, direccion: str, label_subida: bool):
-        """Retroalimenta el LSTM con el resultado concreto del trade recién cerrado."""
-        try:
-            df = cargar_dataframe(N_VELAS + 10, interval="1h")
-            resultado = self._agentes["pred"].aprender_de_trade(df, label_subida)
-            if resultado.get("ok"):
-                logger.info(
-                    "[APRENDIZAJE] Feedback trade: %s %s → label=%d | loss=%.4f (%dx)",
-                    direccion, "WIN" if pnl > 0 else "LOSS",
-                    int(label_subida), resultado["loss"], resultado["n_refuerzo"],
-                )
-            else:
-                logger.debug("[APRENDIZAJE] Feedback trade skip: %s", resultado.get("razon"))
-        except Exception as exc:
-            logger.debug("_aprender_de_resultado_trade: %s", exc)
 
     def _generar_resumen_diario(self):
         """Dispara el resumen diario de Obsidian al cierre del mercado."""
