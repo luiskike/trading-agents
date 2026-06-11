@@ -123,7 +123,6 @@ class BackgroundEngine:
         self._contra_ciclos: dict = {}   # trade_id → ciclos consecutivos con señal contraria
         self._trailing_nivel: dict = {}  # trade_id → nivel pts usado al abrir
         self._trailing_max: dict = {}    # trade_id → max ganancia en pts alcanzada
-        self._cb_racha_alertada: str | None = None  # fecha_cierre del loss ya alertado — evita spam Telegram
         self._dia_alerta_drawdown: str | None = None  # fecha (YYYY-MM-DD) ya alertada — evita spam
         self._reentrenamiento_ejecutado: bool = False
         self._ultimo_precio: float | None = None
@@ -504,18 +503,32 @@ class BackgroundEngine:
                     "[%s] Circuit breaker activo — %d losses consecutivos. "
                     "Pausa: %d min restantes.",
                     ts_eval, racha, 120 - mins_desde_loss)
-                if self._cb_racha_alertada != ultima_fc:
-                    self._cb_racha_alertada = ultima_fc
-                    hasta = (datetime.now(timezone.utc)
-                             + timedelta(minutes=120 - mins_desde_loss))
-                    logger.warning(
-                        "CIRCUIT BREAKER: %d losses consecutivos — pausando "
-                        "nuevas entradas hasta %s UTC",
-                        racha, hasta.strftime("%H:%M"))
-                    try:
+                # Dedupe PERSISTENTE de la alerta Telegram (clave: fecha del
+                # último loss, registrada en activity_log) — un flag en
+                # memoria se resetea con cada reinicio del watchdog y
+                # reenviaba la misma alerta una vez por reinicio.
+                try:
+                    with connect() as conn:
+                        ya_alertado = conn.execute(
+                            "SELECT 1 FROM activity_log "
+                            "WHERE tipo='CIRCUIT_BREAKER' AND datos_json LIKE ? "
+                            "LIMIT 1", (f'%{ultima_fc}%',)
+                        ).fetchone()
+                    if not ya_alertado:
+                        hasta = (datetime.now(timezone.utc)
+                                 + timedelta(minutes=120 - mins_desde_loss))
+                        logger.warning(
+                            "CIRCUIT BREAKER: %d losses consecutivos — pausando "
+                            "nuevas entradas hasta %s UTC",
+                            racha, hasta.strftime("%H:%M"))
+                        log_actividad(
+                            "CIRCUIT_BREAKER", "ATLAS",
+                            f"{racha} losses consecutivos — pausa hasta "
+                            f"{hasta.strftime('%H:%M')} UTC",
+                            {"ultima_fc": ultima_fc, "racha": racha})
                         alertar_circuit_breaker(racha, hasta.strftime("%H:%M"))
-                    except Exception as exc:
-                        logger.warning("Telegram alertar_circuit_breaker: %s", exc)
+                except Exception as exc:
+                    logger.warning("Telegram alertar_circuit_breaker: %s", exc)
                 return
 
         # Cooldown post ObsidianContexto: bloquea misma estrategia+dirección
