@@ -1546,6 +1546,16 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        self._scheduler.add_job(
+            self._ejecutar_descubridor_patrones,
+            trigger="cron",
+            hour=9, minute=0,        # después de sentiment, fuera de mercado
+            timezone="UTC",
+            id="descubridor_patrones",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         next_sun = _next_sunday_13utc()
         self._scheduler.add_job(
             self._generar_reporte_semanal,
@@ -1604,6 +1614,16 @@ class BackgroundEngine:
             evaluar()
         except Exception as exc:
             logger.error("Error ejecutando evaluar_modo: %s", exc)
+
+    def _ejecutar_descubridor_patrones(self):
+        """Extrae reglas candidatas de las señales contrafactuales etiquetadas
+        y las escribe al vault (Patrones/patrones-descubiertos.md). Sale en
+        silencio mientras no haya >=500 muestras etiquetadas."""
+        try:
+            from tools.descubridor_patrones import descubrir
+            descubrir()
+        except Exception as exc:
+            logger.warning("descubridor_patrones: %s", exc)
 
     def _ejecutar_etiquetado_contrafactuales(self):
         """Rellena el precio a 15/30/60 min de las señales contrafactuales
