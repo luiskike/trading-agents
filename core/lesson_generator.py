@@ -16,8 +16,12 @@ def _hoy_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
-def _trades_hoy(autonomas: bool | None = None) -> list:
-    hoy = _hoy_utc()
+def _ayer_utc() -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def _trades_hoy(autonomas: bool | None = None, fecha: str | None = None) -> list:
+    fecha = fecha or _hoy_utc()
     with connect() as conn:
         if autonomas is True:
             rows = conn.execute(
@@ -25,7 +29,7 @@ def _trades_hoy(autonomas: bool | None = None) -> list:
                 "precio_salida, pnl, motivo_cierre, estrategia_principal, contexto_mercado "
                 "FROM trades WHERE autonoma=1 AND fecha_apertura LIKE ? "
                 "AND fecha_cierre IS NOT NULL",
-                (hoy + "%",)
+                (fecha + "%",)
             ).fetchall()
         elif autonomas is False:
             rows = conn.execute(
@@ -34,25 +38,25 @@ def _trades_hoy(autonomas: bool | None = None) -> list:
                 "FROM trades WHERE (autonoma IS NULL OR autonoma=0) "
                 "AND (simulado IS NULL OR simulado=0) "
                 "AND fecha_apertura LIKE ? AND fecha_cierre IS NOT NULL",
-                (hoy + "%",)
+                (fecha + "%",)
             ).fetchall()
         else:
             rows = conn.execute(
                 "SELECT id, fecha_apertura, fecha_cierre, direccion, precio_entrada, "
                 "precio_salida, pnl, motivo_cierre, estrategia_principal, contexto_mercado "
                 "FROM trades WHERE fecha_apertura LIKE ? AND fecha_cierre IS NOT NULL",
-                (hoy + "%",)
+                (fecha + "%",)
             ).fetchall()
     return rows
 
 
-def _activity_hoy() -> list:
-    hoy = _hoy_utc()
+def _activity_hoy(fecha: str | None = None) -> list:
+    fecha = fecha or _hoy_utc()
     with connect() as conn:
         return conn.execute(
             "SELECT timestamp, tipo, agente, mensaje FROM activity_log "
             "WHERE timestamp LIKE ? ORDER BY timestamp ASC",
-            (hoy + "%",)
+            (fecha + "%",)
         ).fetchall()
 
 
@@ -126,12 +130,12 @@ def _detectar_patron_horario(dias: int = 20) -> str:
     return ""
 
 
-def generate_daily_lesson() -> dict:
-    """Genera la lección del día y la guarda en SQLite."""
+def generate_daily_lesson(fecha: str | None = None) -> dict:
+    """Genera la lección del día (o de `fecha`, YYYY-MM-DD) y la guarda en SQLite."""
     crear_tablas()
-    hoy      = _hoy_utc()
-    trades   = _trades_hoy()
-    actividad = _activity_hoy()
+    hoy      = fecha or _hoy_utc()
+    trades   = _trades_hoy(fecha=hoy)
+    actividad = _activity_hoy(fecha=hoy)
 
     regimen    = _detectar_regimen(trades)
     estrategia = _estrategia_dominante(trades)
@@ -185,15 +189,13 @@ def generate_daily_lesson() -> dict:
 
 
 def analyze_trader_profile() -> dict:
-    """Analiza todas las operaciones manuales y guarda el perfil en SQLite."""
+    """Analiza todas las operaciones cerradas (manuales y autónomas) y guarda el perfil en SQLite."""
     crear_tablas()
     with connect() as conn:
         rows = conn.execute(
             "SELECT id, fecha_apertura, fecha_cierre, direccion, precio_entrada, "
             "precio_salida, pnl, motivo_cierre, estrategia_principal, stop, take "
-            "FROM trades WHERE (autonoma IS NULL OR autonoma=0) "
-            "AND (simulado IS NULL OR simulado=0) "
-            "AND fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
+            "FROM trades WHERE fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
             "ORDER BY fecha_apertura ASC"
         ).fetchall()
 

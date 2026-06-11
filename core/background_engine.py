@@ -1319,6 +1319,16 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        self._scheduler.add_job(
+            self._ejecutar_lesson_diaria,
+            trigger="cron",
+            hour=8, minute=45,       # después de validar_obsidian, fuera de horario de mercado
+            timezone="UTC",
+            id="lesson_diaria",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         next_sun = _next_sunday_13utc()
         self._scheduler.add_job(
             self._generar_reporte_semanal,
@@ -1388,6 +1398,21 @@ class BackgroundEngine:
             validar()
         except Exception as exc:
             logger.error("Error ejecutando validar_obsidian: %s", exc)
+
+    def _ejecutar_lesson_diaria(self):
+        """Genera la lección del día anterior y actualiza el perfil de trader
+        con TODAS las operaciones cerradas (incluye autonomas/simuladas), para
+        que ATLAS aprenda dia a dia de sus propios trades."""
+        try:
+            from core.lesson_generator import generate_daily_lesson, _ayer_utc
+            generate_daily_lesson(fecha=_ayer_utc())
+        except Exception as exc:
+            logger.error("Error generando lección diaria: %s", exc)
+        try:
+            from core.lesson_generator import analyze_trader_profile
+            analyze_trader_profile()
+        except Exception as exc:
+            logger.error("Error analizando perfil de trader: %s", exc)
 
     def stop(self):
         if self._scheduler.running:
