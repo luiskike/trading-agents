@@ -1341,6 +1341,16 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        self._scheduler.add_job(
+            self._ejecutar_sentiment_diario,
+            trigger="cron",
+            hour=8, minute=50,       # después de lesson_diaria
+            timezone="UTC",
+            id="sentiment_diario",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         next_sun = _next_sunday_13utc()
         self._scheduler.add_job(
             self._generar_reporte_semanal,
@@ -1425,6 +1435,16 @@ class BackgroundEngine:
             analyze_trader_profile()
         except Exception as exc:
             logger.error("Error analizando perfil de trader: %s", exc)
+
+    def _ejecutar_sentiment_diario(self):
+        """Recolecta sentiment de mercado (titulares yfinance, gratis) y lo
+        guarda en market_sentiment para análisis futuro. Solo recopilación
+        de datos: todavía no influye en las decisiones de SignalAgent."""
+        try:
+            from tools.sentiment_collector import recolectar
+            recolectar()
+        except Exception as exc:
+            logger.error("Error recolectando sentiment de mercado: %s", exc)
 
     def stop(self):
         if self._scheduler.running:

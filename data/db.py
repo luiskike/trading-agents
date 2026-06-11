@@ -144,6 +144,14 @@ def crear_tablas():
                 estrategia_recomendada TEXT,
                 horario_recomendado   TEXT
             );
+            CREATE TABLE IF NOT EXISTS market_sentiment (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp    TEXT,
+                fuente       TEXT,
+                score        REAL,
+                n_titulares  INTEGER,
+                detalle_json TEXT
+            );
             CREATE TABLE IF NOT EXISTS atlas_heartbeat (
                 id                 INTEGER PRIMARY KEY,
                 ultimo_ciclo       TEXT,
@@ -298,6 +306,16 @@ def drawdown_autonomo_hoy(precio_actual: float | None = None) -> float:
                 )
 
     return pnl_cerrado + pnl_flotante
+
+
+def guardar_sentiment(fuente: str, score: float, n_titulares: int, detalle: list):
+    ts = datetime.utcnow().isoformat()
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO market_sentiment (timestamp, fuente, score, n_titulares, detalle_json) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (ts, fuente, score, n_titulares, json.dumps(detalle, ensure_ascii=False))
+        )
 
 
 def guardar_daily_lesson(fecha: str, regimen: str, estrategia: str,
