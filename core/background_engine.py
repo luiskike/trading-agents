@@ -20,6 +20,7 @@ from data.db import (
     obtener_trades_autonomos_abiertos, cerrar_trade_autonomo,
     contar_trades_autonomos_hoy, drawdown_autonomo_hoy,
     actualizar_heartbeat, actualizar_stop_trade,
+    racha_perdidas_consecutivas,
 )
 from data.yfinance_loader import (
     cargar_dataframe, descargar_historico_intradiario,
@@ -120,8 +121,7 @@ class BackgroundEngine:
         self._contra_ciclos: dict = {}   # trade_id → ciclos consecutivos con señal contraria
         self._trailing_nivel: dict = {}  # trade_id → nivel pts usado al abrir
         self._trailing_max: dict = {}    # trade_id → max ganancia en pts alcanzada
-        self._loss_streak: int = 0               # losses autónomos consecutivos
-        self._circuit_breaker_hasta: datetime | None = None  # pausa por racha
+        self._cb_racha_alertada: str | None = None  # fecha_cierre del loss ya alertado — evita spam Telegram
         self._dia_alerta_drawdown: str | None = None  # fecha (YYYY-MM-DD) ya alertada — evita spam
         self._reentrenamiento_ejecutado: bool = False
         self._ultimo_precio: float | None = None
@@ -456,20 +456,36 @@ class BackgroundEngine:
         ts_eval = datetime.now().strftime("%H:%M")
         umbral = float(signal_out.get("umbral_usado", _leer_confianza_minima()))
 
-        # Circuit breaker: pausar si hubo 3 losses consecutivos
-        if self._circuit_breaker_hasta is not None:
-            ahora = datetime.now(timezone.utc)
-            if ahora < self._circuit_breaker_hasta:
-                mins_resta = int((self._circuit_breaker_hasta - ahora).total_seconds() / 60)
+        # Circuit breaker: pausar 2h si hay 3+ losses consecutivos. La racha
+        # se lee de la DB en cada evaluación — así cuenta TODOS los caminos
+        # de cierre (incluido el Guardia de 20s, que antes no sumaba) y
+        # sobrevive a los reinicios del watchdog (el contador en memoria se
+        # perdía; ver gap #59-64 del 2026-06-11: 6 losses sin pausa).
+        try:
+            racha, ultima_fc = racha_perdidas_consecutivas()
+        except Exception as exc:
+            logger.warning("auto_trade: racha_perdidas_consecutivas: %s", exc)
+            racha, ultima_fc = 0, None
+        if racha >= 3 and ultima_fc:
+            mins_desde_loss = _minutos_desde(ultima_fc)
+            if mins_desde_loss < 120:
                 logger.info(
                     "[%s] Circuit breaker activo — %d losses consecutivos. "
                     "Pausa: %d min restantes.",
-                    ts_eval, self._loss_streak, mins_resta)
+                    ts_eval, racha, 120 - mins_desde_loss)
+                if self._cb_racha_alertada != ultima_fc:
+                    self._cb_racha_alertada = ultima_fc
+                    hasta = (datetime.now(timezone.utc)
+                             + timedelta(minutes=120 - mins_desde_loss))
+                    logger.warning(
+                        "CIRCUIT BREAKER: %d losses consecutivos — pausando "
+                        "nuevas entradas hasta %s UTC",
+                        racha, hasta.strftime("%H:%M"))
+                    try:
+                        alertar_circuit_breaker(racha, hasta.strftime("%H:%M"))
+                    except Exception as exc:
+                        logger.warning("Telegram alertar_circuit_breaker: %s", exc)
                 return
-            else:
-                logger.info("[%s] Circuit breaker liberado. Reanudando entradas.", ts_eval)
-                self._circuit_breaker_hasta = None
-                self._loss_streak = 0
 
         # Cooldown post ObsidianContexto: bloquea misma estrategia+dirección
         # hasta que pasen 15 min O el precio se mueva >25 pts desde el cierre
@@ -1198,23 +1214,9 @@ class BackgroundEngine:
                         logger.warning("Telegram alertar_trade_cerrado falló: %s", exc)
                     self.update_models_incrementally(motivo, pnl, direccion)
 
-                    # Circuit breaker: contar losses consecutivos autónomos
-                    if pnl < 0:
-                        self._loss_streak += 1
-                        if self._loss_streak >= 3:
-                            self._circuit_breaker_hasta = (
-                                datetime.now(timezone.utc) + timedelta(hours=2)
-                            )
-                            logger.warning(
-                                "CIRCUIT BREAKER: %d losses consecutivos — "
-                                "pausando nuevas entradas 2 horas hasta %s UTC",
-                                self._loss_streak,
-                                self._circuit_breaker_hasta.strftime("%H:%M"))
-                            alertar_circuit_breaker(
-                                self._loss_streak,
-                                self._circuit_breaker_hasta.strftime("%H:%M"))
-                    else:
-                        self._loss_streak = 0  # WIN resetea la racha
+                    # Circuit breaker: la racha de losses ahora se lee de DB
+                    # en auto_trade (racha_perdidas_consecutivas) — cubre
+                    # también los cierres del Guardia y sobrevive reinicios.
 
                     # Registrar resultado en el experimentador
                     try:

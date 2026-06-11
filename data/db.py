@@ -261,6 +261,29 @@ def obtener_trades_autonomos_abiertos():
         ).fetchall()
 
 
+def racha_perdidas_consecutivas() -> tuple[int, str | None]:
+    """Trades autónomos consecutivos con pnl<0, contados desde el cierre más
+    reciente hacia atrás. Devuelve (racha, fecha_cierre del loss más reciente).
+    Leído de DB para que el circuit breaker cubra TODOS los caminos de cierre
+    (incluido check_stops_basico/Guardia) y sobreviva reinicios del watchdog."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT pnl, fecha_cierre FROM trades "
+            "WHERE autonoma=1 AND fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
+            "ORDER BY fecha_cierre DESC LIMIT 10"
+        ).fetchall()
+    racha = 0
+    ultima_fecha = None
+    for pnl, fecha_cierre in rows:
+        if float(pnl) < 0:
+            racha += 1
+            if ultima_fecha is None:
+                ultima_fecha = fecha_cierre
+        else:
+            break
+    return racha, ultima_fecha
+
+
 def actualizar_stop_trade(trade_id: int, nuevo_stop: float):
     with connect() as conn:
         conn.execute(
