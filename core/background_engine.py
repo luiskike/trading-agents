@@ -1023,28 +1023,52 @@ class BackgroundEngine:
                 if cerrar:
                     cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon_cierre)
 
-                    # Cerrar la posición espejo en IB paper si está disponible
+                    # Cerrar la posición espejo en IB paper si está disponible.
+                    # Las llamadas a self._ib.* desde este hilo (check-open-trades)
+                    # pueden colgarse indefinidamente: ib_insync queda esperando
+                    # respuestas en el event loop del hilo donde se conectó
+                    # (el principal), no en el de este hilo. Por eso se ejecutan
+                    # en un sub-hilo daemon con timeout duro — si no responde en
+                    # IB_CIERRE_TIMEOUT_S, se sigue sin bloquear check_open_trades
+                    # (ver bug 2026-06-11: cuelgue permanente de check_open_trades).
                     if self._ib and self._ib.conectado:
-                        try:
-                            direccion_cierre = "SELL" if direccion == "BUY" else "BUY"
-                            order_id = self._ib.colocar_orden(direccion_cierre, cantidad=1)
-                            if order_id:
-                                fill = None
-                                for _ in range(8):
-                                    time.sleep(1)
-                                    fill = self._ib.verificar_fill(order_id)
+                        IB_CIERRE_TIMEOUT_S = 10
+                        resultado_ib: dict = {}
+
+                        def _cerrar_en_ib(direccion=direccion, trade_id=trade_id):
+                            try:
+                                direccion_cierre = "SELL" if direccion == "BUY" else "BUY"
+                                order_id = self._ib.colocar_orden(direccion_cierre, cantidad=1)
+                                if order_id:
+                                    fill = None
+                                    for _ in range(8):
+                                        time.sleep(1)
+                                        fill = self._ib.verificar_fill(order_id)
+                                        if fill:
+                                            break
                                     if fill:
-                                        break
-                                if fill:
-                                    logger.info(
-                                        "IB cierre fill: %s @ %,.2f comision=$%.2f (op #%d)",
-                                        direccion_cierre, fill["precio_fill"],
-                                        fill["comision"], trade_id)
-                                else:
-                                    logger.warning(
-                                        "IB orden de cierre #%d sin fill confirmado en 8s",
-                                        order_id)
-                        except Exception as exc:
+                                        logger.info(
+                                            "IB cierre fill: %s @ %,.2f comision=$%.2f (op #%d)",
+                                            direccion_cierre, fill["precio_fill"],
+                                            fill["comision"], trade_id)
+                                    else:
+                                        logger.warning(
+                                            "IB orden de cierre #%d sin fill confirmado en 8s",
+                                            order_id)
+                            except Exception as exc:
+                                resultado_ib["error"] = exc
+
+                        t_ib = threading.Thread(target=_cerrar_en_ib, daemon=True,
+                                                 name=f"ib-cierre-{trade_id}")
+                        t_ib.start()
+                        t_ib.join(timeout=IB_CIERRE_TIMEOUT_S)
+                        if t_ib.is_alive():
+                            logger.warning(
+                                "IB cierre de posición op #%d: sin respuesta en %ds — "
+                                "se continúa sin confirmar el espejo IB", trade_id,
+                                IB_CIERRE_TIMEOUT_S)
+                        elif "error" in resultado_ib:
+                            exc = resultado_ib["error"]
                             logger.error("IB cierre de posición: %s", exc)
 
                     msg = (f"Op #{trade_id} cerrada | {motivo} | "
