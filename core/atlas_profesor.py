@@ -44,7 +44,8 @@ class ATLASProfesor:
             row = conn.execute(
                 "SELECT id, direccion, precio_entrada, precio_salida, "
                 "stop, take, pnl, fecha_apertura, fecha_cierre, motivo_cierre, "
-                "estrategia_principal, contexto_mercado "
+                "estrategia_principal, contexto_mercado, "
+                "slippage_pts, post_veredicto, razon_salida "
                 "FROM trades WHERE id=?",
                 (trade_id,),
             ).fetchone()
@@ -57,6 +58,8 @@ class ATLASProfesor:
             "fecha_apertura": row[7], "fecha_cierre": row[8],
             "motivo_cierre": row[9], "estrategia_principal": row[10],
             "contexto_mercado": row[11],
+            "slippage_pts": row[12], "post_veredicto": row[13],
+            "razon_salida": row[14],
         }
 
     def _leer_outputs_agentes(self, fecha_apertura: str) -> dict:
@@ -137,11 +140,42 @@ class ATLASProfesor:
         regimen    = reg.get("regimen", "DESCONOCIDO")
         estrategia = trade.get("estrategia_principal", "?")
 
+        # Contexto guardado al abrir (contra_tendencia_1h, consenso, etc.)
+        ctx = {}
+        try:
+            import json as _json
+            ctx = _json.loads(trade.get("contexto_mercado") or "{}")
+        except Exception:
+            pass
+        contra_tend = bool(ctx.get("contra_tendencia_1h"))
+        veredicto = trade.get("post_veredicto")
+        slippage = trade.get("slippage_pts")
+
+        # Post-mortem (precio 15/30/60 min después del cierre)
+        post = ""
+        if veredicto == "recuperaba":
+            post = (" Post-mortem: el precio volvió a cruzar la entrada en "
+                    "<60 min — el cierre fue PREMATURO, la operación se "
+                    "habría recuperado.")
+        elif veredicto == "seguia_mal":
+            post = (" Post-mortem: el precio siguió en contra tras el cierre "
+                    "— cortar la pérdida fue CORRECTO.")
+        elif veredicto == "seguia_bien":
+            post = (" Post-mortem: el precio siguió a favor tras el cierre — "
+                    "la salida fue TEMPRANA, dejó ganancia en la mesa.")
+        elif veredicto == "reversion":
+            post = (" Post-mortem: el precio se dio la vuelta tras el cierre "
+                    "— la salida fue OPORTUNA.")
+        if slippage is not None and float(slippage) > 5:
+            post += (f" Slippage de ejecución: {float(slippage):.1f} pts peor "
+                     f"que el nivel teórico (guardia de 20s, no decisión).")
+
         if pnl > 0:
             return (
                 f"La señal fue correcta. Condiciones ganadoras: "
                 f"régimen={regimen}, score_técnico={score_tec:+.2f}, "
                 f"prob_subida={prob_subida:.0%}, estrategia={estrategia}."
+                + post
             )
 
         # Operación perdedora — detectar contradicciones
@@ -165,13 +199,18 @@ class ATLASProfesor:
                 contradicciones.append(
                     f"Régimen {regimen} indica tendencia bajista — señal BUY contraria"
                 )
+        if contra_tend:
+            contradicciones.append(
+                "La entrada iba CONTRA la tendencia 1h ya alertada al abrir "
+                "(contra_tendencia_1h=true) — riesgo conocido de antemano"
+            )
         if not contradicciones:
             contradicciones.append(
                 "No se detectaron contradicciones evidentes en los indicadores. "
                 "El mercado se movió en contra sin señales previas claras."
             )
 
-        return "Contradicciones detectadas: " + "; ".join(contradicciones) + "."
+        return "Contradicciones detectadas: " + "; ".join(contradicciones) + "." + post
 
     # ── tabla de votos ────────────────────────────────────────────────────────
 
@@ -199,6 +238,38 @@ class ATLASProfesor:
             self._registrar(trade_id)
         except Exception as exc:
             logger.error(f"ATLASProfesor.registrar_operacion error: {exc}", exc_info=True)
+
+    def registrar_pendientes(self) -> int:
+        """Barrido desde DB: genera la nota de toda operación cerrada que no
+        la tenga aún. Espera a post_etiquetado=1 para que la lección incluya
+        el veredicto del post-mortem (~60-75 min tras el cierre). Idempotente
+        (clave: existencia del archivo) — cubre TODOS los caminos de cierre,
+        incluido el Guardia, y sobrevive reinicios."""
+        if not self._activo:
+            return 0
+        try:
+            with self._db() as conn:
+                rows = conn.execute(
+                    "SELECT id, direccion, fecha_apertura FROM trades "
+                    "WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
+                    "AND pnl IS NOT NULL AND post_etiquetado=1 "
+                    "ORDER BY id DESC LIMIT 100"
+                ).fetchall()
+        except Exception as exc:
+            logger.warning(f"ATLASProfesor.registrar_pendientes query: {exc}")
+            return 0
+        ops_dir = self._vault / "Operaciones"
+        generadas = 0
+        for tid, direccion, apertura in rows:
+            nombre = f"{(apertura or '')[:10]}-OP{tid:03d}-{direccion}.md"
+            if (ops_dir / nombre).exists():
+                continue
+            try:
+                self._registrar(tid)
+                generadas += 1
+            except Exception as exc:
+                logger.warning(f"ATLASProfesor pendiente #{tid}: {exc}")
+        return generadas
 
     def _registrar(self, trade_id: int):
         trade = self._leer_trade(trade_id)

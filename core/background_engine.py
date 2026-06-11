@@ -1296,11 +1296,11 @@ class BackgroundEngine:
                     except Exception as exc_exp:
                         logger.debug("TrailingExperimentador al cerrar: %s", exc_exp)
 
-                    try:
-                        from core.atlas_profesor import ATLASProfesor
-                        ATLASProfesor().registrar_operacion(trade_id)
-                    except Exception as exc_obs:
-                        logger.warning(f"ATLASProfesor error: {exc_obs}")
+                    # Nota Obsidian: ya no se genera aquí — el barrido
+                    # ATLASProfesor.registrar_pendientes() (job de 10 min)
+                    # la genera cuando el post-mortem está etiquetado, para
+                    # que la lección incluya el veredicto y cubra también
+                    # los cierres del Guardia.
 
         except Exception as exc:
             logger.error(f"check_open_trades error: {exc}", exc_info=True)
@@ -1621,6 +1621,13 @@ class BackgroundEngine:
                 logger.info("Post-mortem: %d trades etiquetados", n)
         except Exception as exc:
             logger.warning("etiquetar_postmortem: %s", exc)
+        try:
+            from core.atlas_profesor import ATLASProfesor
+            n = ATLASProfesor().registrar_pendientes()
+            if n:
+                logger.info("ATLASProfesor: %d notas de operación generadas", n)
+        except Exception as exc:
+            logger.warning("ATLASProfesor.registrar_pendientes: %s", exc)
 
     def _ejecutar_validar_obsidian(self):
         """Valida que Auto-ObsidianContexto siga citando razones que el vault
