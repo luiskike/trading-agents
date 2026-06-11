@@ -1556,6 +1556,16 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        self._scheduler.add_job(
+            self._ejecutar_estudio_mercado,
+            trigger="cron",
+            hour=9, minute=5,        # después del descubridor
+            timezone="UTC",
+            id="estudio_mercado",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         next_sun = _next_sunday_13utc()
         self._scheduler.add_job(
             self._generar_reporte_semanal,
@@ -1624,6 +1634,15 @@ class BackgroundEngine:
             descubrir()
         except Exception as exc:
             logger.warning("descubridor_patrones: %s", exc)
+
+    def _ejecutar_estudio_mercado(self):
+        """Actualiza el estudio diario de comportamiento del mercado
+        (Wiki/comportamiento-mercado.md + storage/comportamiento_mercado.json)."""
+        try:
+            from tools.estudio_mercado import estudiar
+            estudiar()
+        except Exception as exc:
+            logger.warning("estudio_mercado: %s", exc)
 
     def _ejecutar_etiquetado_contrafactuales(self):
         """Rellena el precio a 15/30/60 min de las señales contrafactuales
