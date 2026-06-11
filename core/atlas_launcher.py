@@ -466,7 +466,10 @@ def format_line(raw: str) -> str | None:
             return linea
 
         # ── Trade cerrado ──────────────────────────────────────────────────────
-        if "cerrada" in msg:
+        # "Op #" descarta mensajes como "[APRENDIZAJE] N operaciones cerradas —
+        # iniciando reentrenamiento..." (cerrada ⊂ cerradas) que no son cierres
+        # de trade individuales y generaban un panel "LOSS — Op #? | PnL: ?".
+        if "cerrada" in msg and "Op #" in msg:
             n = re.search(r"#(\d+)", msg)
             trade_id = n.group(1) if n else "?"
             pnl = re.search(r"PnL: ([+-][\d.]+)", msg)
