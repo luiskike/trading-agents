@@ -202,6 +202,15 @@ def crear_tablas():
             # pts adversos entre el nivel teórico (stop/take) y el precio real
             # de salida — separa "pérdida por decisión" de "pérdida por ejecución"
             conn.execute("ALTER TABLE trades ADD COLUMN slippage_pts REAL")
+        if "post_precio_15m" not in cols:
+            # post-mortem: precio 15/30/60 min DESPUÉS del cierre + veredicto
+            # ("recuperaba"/"seguia_mal" en losses, "seguia_bien"/"reversion"
+            # en wins) — etiqueta si el cierre fue correcto o prematuro
+            conn.execute("ALTER TABLE trades ADD COLUMN post_precio_15m REAL")
+            conn.execute("ALTER TABLE trades ADD COLUMN post_precio_30m REAL")
+            conn.execute("ALTER TABLE trades ADD COLUMN post_precio_60m REAL")
+            conn.execute("ALTER TABLE trades ADD COLUMN post_veredicto TEXT")
+            conn.execute("ALTER TABLE trades ADD COLUMN post_etiquetado INTEGER DEFAULT 0")
     _tablas_creadas = True
     logger.debug("Tablas OK en: %s", DB_PATH)
 
@@ -297,6 +306,31 @@ def insertar_senal_contrafactual(candidato: str, senal_final: str,
         )
 
 
+def _serie_close_1m():
+    """Serie pandas de closes 1m (índice datetime UTC) o None si no hay velas."""
+    import pandas as pd
+    with connect() as conn:
+        velas = conn.execute(
+            "SELECT timestamp, close FROM market_data WHERE interval='1m' "
+            "ORDER BY timestamp DESC LIMIT 1500"
+        ).fetchall()
+    if not velas:
+        return None
+    idx = pd.to_datetime([v[0] for v in velas], utc=True)
+    return pd.Series([float(v[1]) for v in velas], index=idx).sort_index()
+
+
+def _precio_en(serie, objetivo, ahora):
+    """Close de la primera vela 1m >= objetivo, o None si aún no existe."""
+    import pandas as pd
+    if ahora < objetivo + pd.Timedelta(minutes=1):
+        return None
+    pos = serie.index.searchsorted(objetivo)
+    if pos >= len(serie):
+        return None
+    return float(serie.iloc[pos])
+
+
 def etiquetar_contrafactuales() -> int:
     """Rellena precio_15m/30m/60m de las señales contrafactuales pendientes
     usando las velas 1m de market_data. Devuelve filas actualizadas."""
@@ -306,16 +340,11 @@ def etiquetar_contrafactuales() -> int:
             "SELECT id, timestamp, precio_15m, precio_30m, precio_60m "
             "FROM senales_contrafactuales WHERE etiquetado=0"
         ).fetchall()
-        if not pend:
-            return 0
-        velas = conn.execute(
-            "SELECT timestamp, close FROM market_data WHERE interval='1m' "
-            "ORDER BY timestamp DESC LIMIT 1500"
-        ).fetchall()
-    if not velas:
+    if not pend:
         return 0
-    idx = pd.to_datetime([v[0] for v in velas], utc=True)
-    serie = pd.Series([float(v[1]) for v in velas], index=idx).sort_index()
+    serie = _serie_close_1m()
+    if serie is None:
+        return 0
     ahora = pd.Timestamp.now(tz="UTC")
     actualizadas = 0
     with connect() as conn:
@@ -326,11 +355,9 @@ def etiquetar_contrafactuales() -> int:
                                       ("precio_30m", 30, p30),
                                       ("precio_60m", 60, p60)):
                 if actual is None:
-                    objetivo = t0 + pd.Timedelta(minutes=mins)
-                    if ahora >= objetivo + pd.Timedelta(minutes=1):
-                        pos = serie.index.searchsorted(objetivo)
-                        if pos < len(serie):
-                            vals[col] = float(serie.iloc[pos])
+                    p = _precio_en(serie, t0 + pd.Timedelta(minutes=mins), ahora)
+                    if p is not None:
+                        vals[col] = p
             if vals:
                 completo = all(
                     vals.get(c, v) is not None
@@ -353,6 +380,79 @@ def etiquetar_contrafactuales() -> int:
             "WHERE etiquetado=0 AND timestamp < ?", (limite,)
         )
     return actualizadas
+
+
+def etiquetar_postmortem() -> int:
+    """Post-mortem de trades cerrados: rellena el precio 15/30/60 min después
+    del cierre y un veredicto sobre si el cierre fue correcto o prematuro.
+    Veredictos:
+      - losses: 'recuperaba' (el precio volvió a cruzar la entrada → cierre
+        prematuro) o 'seguia_mal' (cierre correcto, no se recuperó).
+      - wins:   'seguia_bien' (el precio siguió a favor → salida temprana) o
+        'reversion' (salida correcta, el precio se dio la vuelta).
+    Devuelve trades actualizados."""
+    import pandas as pd
+    with connect() as conn:
+        pend = conn.execute(
+            "SELECT id, fecha_cierre, direccion, precio_entrada, precio_salida, "
+            "pnl, post_precio_15m, post_precio_30m, post_precio_60m "
+            "FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
+            "AND pnl IS NOT NULL AND post_etiquetado=0"
+        ).fetchall()
+    if not pend:
+        return 0
+    serie = _serie_close_1m()
+    if serie is None:
+        return 0
+    ahora = pd.Timestamp.now(tz="UTC")
+    actualizados = 0
+    with connect() as conn:
+        for (tid, fc, direccion, entrada, salida, pnl,
+             p15, p30, p60) in pend:
+            t0 = pd.to_datetime(fc, utc=True)
+            vals = {}
+            for col, mins, actual in (("post_precio_15m", 15, p15),
+                                      ("post_precio_30m", 30, p30),
+                                      ("post_precio_60m", 60, p60)):
+                if actual is None:
+                    p = _precio_en(serie, t0 + pd.Timedelta(minutes=mins), ahora)
+                    if p is not None:
+                        vals[col] = p
+            if not vals:
+                continue
+            f15 = vals.get("post_precio_15m", p15)
+            f30 = vals.get("post_precio_30m", p30)
+            f60 = vals.get("post_precio_60m", p60)
+            completo = all(v is not None for v in (f15, f30, f60))
+            sets = ", ".join(f"{c}=?" for c in vals)
+            args = list(vals.values())
+            if completo:
+                entrada = float(entrada)
+                salida = float(salida)
+                if float(pnl) < 0:
+                    if direccion == "BUY":
+                        recupero = any(p >= entrada for p in (f15, f30, f60))
+                    else:
+                        recupero = any(p <= entrada for p in (f15, f30, f60))
+                    veredicto = "recuperaba" if recupero else "seguia_mal"
+                else:
+                    if direccion == "BUY":
+                        seguia = f60 > salida
+                    else:
+                        seguia = f60 < salida
+                    veredicto = "seguia_bien" if seguia else "reversion"
+                sets += ", post_veredicto=?, post_etiquetado=1"
+                args.append(veredicto)
+            conn.execute(f"UPDATE trades SET {sets} WHERE id=?", args + [tid])
+            actualizados += 1
+        # Higiene: cierres >24h sin velas disponibles quedan marcados
+        limite = (datetime.utcnow() - timedelta(hours=24)).isoformat()
+        conn.execute(
+            "UPDATE trades SET post_etiquetado=1 "
+            "WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
+            "AND post_etiquetado=0 AND fecha_cierre < ?", (limite,)
+        )
+    return actualizados
 
 
 def racha_perdidas_consecutivas() -> tuple[int, str | None]:

@@ -22,6 +22,7 @@ from data.db import (
     actualizar_heartbeat, actualizar_stop_trade,
     racha_perdidas_consecutivas,
     insertar_senal_contrafactual, etiquetar_contrafactuales,
+    etiquetar_postmortem,
 )
 from data.yfinance_loader import (
     cargar_dataframe, descargar_historico_intradiario,
@@ -1593,13 +1594,20 @@ class BackgroundEngine:
 
     def _ejecutar_etiquetado_contrafactuales(self):
         """Rellena el precio a 15/30/60 min de las señales contrafactuales
-        pendientes (ver insertar_senal_contrafactual en run_cycle)."""
+        pendientes y el post-mortem de trades cerrados (cierre correcto
+        vs prematuro)."""
         try:
             n = etiquetar_contrafactuales()
             if n:
                 logger.info("Contrafactuales: %d señales etiquetadas", n)
         except Exception as exc:
             logger.warning("etiquetar_contrafactuales: %s", exc)
+        try:
+            n = etiquetar_postmortem()
+            if n:
+                logger.info("Post-mortem: %d trades etiquetados", n)
+        except Exception as exc:
+            logger.warning("etiquetar_postmortem: %s", exc)
 
     def _ejecutar_validar_obsidian(self):
         """Valida que Auto-ObsidianContexto siga citando razones que el vault
