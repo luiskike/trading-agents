@@ -29,6 +29,18 @@ PROB_SELL_MAX = 0.45
 # confianza/explicacion, que no se usan en el backtest)
 REGIMEN_DEFAULT = "RANGO_LATERAL"
 
+# Replica de RiskAgent.analizar(): riesgo_max = capital * 1%
+CAPITAL = 10000.0
+
+# Replica de regime_agent.REGIMENES[*]["ajuste_tamanio"] (2026-06-10)
+AJUSTE_TAMANIO = {
+    "ALTA_VOLATILIDAD":         0.5,
+    "SOBREEXTENDIDO":           1.0,
+    "TENDENCIA_ALCISTA_FUERTE": 0.5,
+    "TENDENCIA_BAJISTA_FUERTE": 1.0,
+    "RANGO_LATERAL":            1.0,
+}
+
 
 def _build_windows(vals):
     X = []
@@ -136,7 +148,7 @@ def _preparar_dataframe(df_1h: pd.DataFrame):
 
 
 def run_backtest(simetrico: bool = True, csv_paths: list[str] | None = None,
-                 nombre: str = ""):
+                 nombre: str = "", position_sizing: bool = False):
     """
     simetrico=True  → logica de salidas ACTUAL (fix 2026-06-08): el cierre por
                       cambio de tendencia se evalua con abs(ganancia_pts) > 15,
@@ -148,6 +160,12 @@ def run_backtest(simetrico: bool = True, csv_paths: list[str] | None = None,
                       (comportamiento original, ~2024-2026).
     csv_paths=[...] → carga uno o mas CSVs Databento 1m, resampleados a 1h
                       (permite backtests multi-anio, ej. 2019-2026).
+
+    position_sizing=False → tamano fijo N_CONTRATOS=1 (comportamiento original).
+    position_sizing=True  → replica RiskAgent.analizar() (tamano = riesgo_max /
+                      (stop_ticks * valor_tick), riesgo_max = 1% del capital) y
+                      aplica el ajuste por regimen (AJUSTE_TAMANIO, agregado
+                      2026-06-10) sobre ese tamano.
     """
     print("=" * 55)
     titulo = nombre or ("ultimo anio (SQLite)" if csv_paths is None else "extendido (Databento)")
@@ -290,7 +308,16 @@ def run_backtest(simetrico: bool = True, csv_paths: list[str] | None = None,
         ganadora = pnl_pts > 0
         last_trade_end_i = j  # no abrir nuevo trade hasta despues de este indice
 
-        pnl_usd = round((pnl_pts / TICK_SIZE) * TICK_VALUE * N_CONTRATOS, 2)
+        if position_sizing:
+            riesgo_max = CAPITAL * 0.01
+            stop_ticks = stop_pts / TICK_SIZE
+            tamano = max(1, round(riesgo_max / (stop_ticks * TICK_VALUE)))
+            ajuste = AJUSTE_TAMANIO.get(regimen, 1.0)
+            n_contratos = max(1, round(tamano * ajuste))
+        else:
+            n_contratos = N_CONTRATOS
+
+        pnl_usd = round((pnl_pts / TICK_SIZE) * TICK_VALUE * n_contratos, 2)
         trades_sim.append({
             "timestamp":  ts.isoformat(),
             "anio":       ts.year,
@@ -301,6 +328,7 @@ def run_backtest(simetrico: bool = True, csv_paths: list[str] | None = None,
             "prob":       round(prob, 4),
             "pnl_pts":    round(pnl_pts, 2),
             "pnl_usd":    pnl_usd,
+            "n_contratos": n_contratos,
             "resultado":  resultado,
             "ganadora":   ganadora,
         })
@@ -443,6 +471,44 @@ def comparar_fix_salidas():
     return antes, despues
 
 
+def comparar_position_sizing(csv_paths: list[str] | None = None, nombre: str = ""):
+    """Corre el backtest con tamano fijo (N_CONTRATOS=1) vs con position sizing
+    dinamico (RiskAgent + ajuste por regimen, agregado 2026-06-10), sobre los
+    mismos datos, para medir el impacto del cambio antes de seguir acumulando
+    semanas de operacion en vivo."""
+    print("\n" + "#" * 55)
+    print("# COMPARACION: tamano fijo vs position sizing por regimen")
+    print("#" * 55)
+    fijo     = run_backtest(simetrico=True, csv_paths=csv_paths,
+                             nombre=(nombre + "_fijo") if nombre else "fijo",
+                             position_sizing=False)
+    dinamico = run_backtest(simetrico=True, csv_paths=csv_paths,
+                             nombre=(nombre + "_dinamico") if nombre else "dinamico",
+                             position_sizing=True)
+
+    sf, sd = fijo["stats"], dinamico["stats"]
+    print("\n" + "=" * 60)
+    print("RESUMEN COMPARATIVO")
+    print("=" * 60)
+    print(f"{'Metrica':<22}{'Tamano fijo (1)':>18}{'Sizing dinamico':>20}")
+    print("-" * 60)
+    for label, key, fmt in [
+        ("Operaciones",        "n_ops",          "{:.0f}"),
+        ("Win rate %",         "win_rate_pct",   "{:.1f}"),
+        ("Profit factor",      "profit_factor",  "{:.2f}"),
+        ("Avg win $",          "avg_win_usd",    "{:.2f}"),
+        ("Avg loss $",         "avg_loss_usd",   "{:.2f}"),
+        ("PnL total $",        "pnl_total_usd",  "{:+.2f}"),
+        ("Drawdown max $",     "max_drawdown_usd","{:.2f}"),
+    ]:
+        vf, vd = sf.get(key), sd.get(key)
+        svf = fmt.format(vf) if vf is not None else "-"
+        svd = fmt.format(vd) if vd is not None else "-"
+        print(f"{label:<22}{svf:>18}{svd:>20}")
+    print("=" * 60 + "\n")
+    return fijo, dinamico
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Backtesting del pipeline ATLAS")
@@ -450,12 +516,24 @@ if __name__ == "__main__":
                          help="CSVs Databento 1m a usar (resampleados a 1h)")
     parser.add_argument("--todos-los-anios", action="store_true",
                          help="usa storage/nq_databento_*.csv (todos los anios disponibles)")
+    parser.add_argument("--position-sizing", action="store_true",
+                         help="aplica el sizing dinamico por regimen (RiskAgent + ajuste_tamanio)")
+    parser.add_argument("--comparar-sizing", action="store_true",
+                         help="compara tamano fijo vs sizing dinamico sobre los mismos datos")
     args = parser.parse_args()
 
     if args.todos_los_anios:
         csvs = sorted(glob.glob(str(Path(__file__).parent.parent / "storage" / "nq_databento_*.csv")))
-        run_backtest(simetrico=True, csv_paths=csvs, nombre="extendido_2019_2026")
+        if args.comparar_sizing:
+            comparar_position_sizing(csv_paths=csvs, nombre="extendido_2019_2026")
+        else:
+            run_backtest(simetrico=True, csv_paths=csvs, nombre="extendido_2019_2026",
+                          position_sizing=args.position_sizing)
     elif args.csv:
-        run_backtest(simetrico=True, csv_paths=args.csv, nombre="extendido")
+        if args.comparar_sizing:
+            comparar_position_sizing(csv_paths=args.csv, nombre="extendido")
+        else:
+            run_backtest(simetrico=True, csv_paths=args.csv, nombre="extendido",
+                          position_sizing=args.position_sizing)
     else:
         comparar_fix_salidas()
