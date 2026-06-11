@@ -543,6 +543,14 @@ class SignalAgent(AgentBase):
                 if _fuerza > 0.7:
                     candidato = "HOLD"
                     logger.info("TendenciaAgent: alcista fuerte (%.1f) — SELL bloqueado", _fuerza)
+                elif _fuerza > 0.5:
+                    umbral_minimo = min(0.95, umbral_minimo * 1.3)
+                    logger.info("TendenciaAgent: alcista moderado (%.1f) — umbral → %.2f",
+                                _fuerza, umbral_minimo)
+            elif candidato == "SELL" and _t1h == "ALCISTA" and _fuerza >= 0.3:
+                umbral_minimo = min(0.95, umbral_minimo * 1.2)
+                logger.info("TendenciaAgent: 1h alcista (f=%.1f) — umbral endurecido → %.2f",
+                            _fuerza, umbral_minimo)
 
         # ── Filtro de correlación macro ───────────────────────────────────────
         if candidato == "BUY" and correlacion_out.get("alerta_macro"):

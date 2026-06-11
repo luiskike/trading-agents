@@ -261,6 +261,14 @@ def obtener_trades_autonomos_abiertos():
         ).fetchall()
 
 
+def actualizar_stop_trade(trade_id: int, nuevo_stop: float):
+    with connect() as conn:
+        conn.execute(
+            "UPDATE trades SET stop=? WHERE id=?",
+            (nuevo_stop, trade_id)
+        )
+
+
 def cerrar_trade_autonomo(trade_id: int, precio_salida: float, pnl: float,
                           motivo: str, razon_salida: str):
     ts = datetime.utcnow().isoformat()

@@ -19,7 +19,7 @@ from data.db import (
     log_actividad, obtener_ultima_actividad,
     obtener_trades_autonomos_abiertos, cerrar_trade_autonomo,
     contar_trades_autonomos_hoy, drawdown_autonomo_hoy,
-    actualizar_heartbeat,
+    actualizar_heartbeat, actualizar_stop_trade,
 )
 from data.yfinance_loader import (
     cargar_dataframe, descargar_historico_intradiario,
@@ -506,6 +506,31 @@ class BackgroundEngine:
             )
             return
 
+        # Cooldown contra-tendencia: si el último trade autónomo cerró en
+        # pérdida, era contra_tendencia_1h y va en la misma dirección hace
+        # <30 min, no reabrir igual — corta el reciclado de stop-outs
+        # (patrón #59-64 del 2026-06-11: 6 SELL idénticos en 17 min).
+        try:
+            with connect() as conn:
+                ultimo = conn.execute(
+                    "SELECT direccion, pnl, fecha_cierre, contexto_mercado "
+                    "FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
+                    "ORDER BY fecha_cierre DESC LIMIT 1"
+                ).fetchone()
+            if ultimo and ultimo[0] == senal and (ultimo[1] or 0) < 0:
+                _ctx_u = json.loads(ultimo[3]) if ultimo[3] else {}
+                if _ctx_u.get("contra_tendencia_1h"):
+                    mins_cierre = _minutos_desde(ultimo[2])
+                    if mins_cierre < 30:
+                        logger.info(
+                            "[%s] Cooldown contra-tendencia: último %s cerró en "
+                            "pérdida hace %d min (contra_tendencia_1h) — "
+                            "esperando 30 min antes de reabrir misma dirección",
+                            ts_eval, senal, mins_cierre)
+                        return
+        except Exception as exc:
+            logger.debug("auto_trade cooldown contra-tendencia: %s", exc)
+
         # Verificar límites del día (saltados en modo aprendizaje)
         if _es_modo_aprendizaje():
             logger.debug("[Aprendizaje] Sin restricciones de ops/drawdown activas")
@@ -555,13 +580,6 @@ class BackgroundEngine:
                 )
             tamano = tamano_ajustado
 
-        if senal == "BUY":
-            stop_loss   = round(precio - 1.5 * atr, 2)
-            take_profit = round(precio + 3 * atr, 2)
-        else:  # SELL
-            stop_loss   = round(precio + 1.5 * atr, 2)
-            take_profit = round(precio - 3 * atr, 2)
-
         # Entrada contra la tendencia 1h ya alertada (mismo criterio que el
         # sufijo "← alerta" del log de Ciclo) — se guarda para que
         # check_open_trades corte pérdidas más rápido en estas operaciones,
@@ -572,12 +590,41 @@ class BackgroundEngine:
             (senal == "SELL" and tend_1h_entrada == "ALCISTA")
         )
 
+        # Stop más ajustado (1.0xATR en vez de 1.5xATR) si la entrada ya va
+        # contra la tendencia 1h — limita la pérdida máxima conocida desde
+        # el inicio en estas operaciones de mayor riesgo.
+        mult_stop = 1.0 if contra_tendencia_1h else 1.5
+        if senal == "BUY":
+            stop_loss   = round(precio - mult_stop * atr, 2)
+            take_profit = round(precio + 3 * atr, 2)
+        else:  # SELL
+            stop_loss   = round(precio + mult_stop * atr, 2)
+            take_profit = round(precio - 3 * atr, 2)
+
+        # Antigüedad de la última vela 1h en DB (para etiquetar qué tan
+        # "fresca" estaba la tendencia 1h usada en esta entrada)
+        antiguedad_vela_1h_min = None
+        try:
+            with connect() as conn:
+                row_1h = conn.execute(
+                    "SELECT timestamp FROM market_data WHERE interval='1h' "
+                    "ORDER BY timestamp DESC LIMIT 1"
+                ).fetchone()
+            if row_1h:
+                antiguedad_vela_1h_min = _minutos_desde(row_1h[0])
+        except Exception as exc:
+            logger.debug("auto_trade: antiguedad vela 1h: %s", exc)
+
         ts = _ahora()
         contexto = json.dumps({
             "votos":      signal_out.get("votos", {}),
             "consenso":   signal_out.get("consenso", 0),
             "confianza":  confianza,
             "contra_tendencia_1h": contra_tendencia_1h,
+            "tendencia_1m":  signal_out.get("tendencia_1m", "NEUTRAL"),
+            "tendencia_15m": signal_out.get("tendencia_15m", "NEUTRAL"),
+            "tendencia_fuerza": signal_out.get("tendencia_fuerza", 0.0),
+            "antiguedad_vela_1h_min": antiguedad_vela_1h_min,
         })
         razon = signal_out.get("explicacion", "")
 
@@ -850,6 +897,36 @@ class BackgroundEngine:
                 logger.debug("VolumenAgent check_open_trades: %s", exc)
                 volumen_check = {"no_comprar": False, "volumen_relativo": 1.0}
 
+            # Margen del stop dinámico contra-tendencia: 8pts mínimo, ampliado
+            # al ruido real (0.5×ATR de 15m). Un stop fijo de 8pts en MNQ con
+            # alta volatilidad queda dentro del ruido de 1 minuto — stop-out
+            # casi garantizado (patrón #59-64 del 2026-06-11).
+            margen_stop_ct = 8.0
+            try:
+                import pandas as pd
+                with connect() as conn:
+                    rows_1m = conn.execute(
+                        "SELECT timestamp, high, low, close FROM market_data "
+                        "WHERE interval='1m' ORDER BY timestamp DESC LIMIT 240"
+                    ).fetchall()
+                if len(rows_1m) >= 30:
+                    df1m = pd.DataFrame(rows_1m[::-1],
+                                        columns=["ts", "high", "low", "close"])
+                    df1m.index = pd.to_datetime(df1m.pop("ts"))
+                    df15 = df1m.resample("15min").agg(
+                        {"high": "max", "low": "min", "close": "last"}).dropna()
+                    prev_close = df15["close"].shift(1)
+                    tr = pd.concat([
+                        df15["high"] - df15["low"],
+                        (df15["high"] - prev_close).abs(),
+                        (df15["low"] - prev_close).abs(),
+                    ], axis=1).max(axis=1)
+                    atr15 = float(tr.ewm(span=14, adjust=False).mean().iloc[-1])
+                    if atr15 > 0:
+                        margen_stop_ct = max(8.0, round(0.5 * atr15, 2))
+            except Exception as exc:
+                logger.debug("ATR15m margen stop contra-tendencia: %s", exc)
+
             for row in abiertos:
                 trade_id, direccion, precio_entrada, stop, take, estrategia, fecha_apertura, contexto_raw = row
                 precio_entrada = float(precio_entrada)
@@ -862,6 +939,38 @@ class BackgroundEngine:
                         contra_tendencia_1h = bool(json.loads(contexto_raw).get("contra_tendencia_1h", False))
                     except Exception:
                         pass
+
+                # Si la entrada ya iba contra Tend1h y la tendencia actual lo
+                # confirma, ajustamos el stop a 8pts de la entrada (si es más
+                # ajustado que el actual). check_stops_basico corre cada 20s
+                # y lo capturará más rápido que este ciclo de 60s — evita el
+                # tipo de gap que vimos en el trade #50 (-43.5pts en un solo
+                # ciclo de 60s).
+                if contra_tendencia_1h:
+                    tend_1h_now = tendencia_check.get("tendencia_1h", "NEUTRAL")
+                    adverso = (
+                        (direccion == "BUY"  and tend_1h_now == "BAJISTA") or
+                        (direccion == "SELL" and tend_1h_now == "ALCISTA")
+                    )
+                    if adverso:
+                        if direccion == "BUY":
+                            nuevo_stop = round(precio_entrada - margen_stop_ct, 2)
+                            if nuevo_stop > stop:
+                                actualizar_stop_trade(trade_id, nuevo_stop)
+                                logger.info(
+                                    "[%s] Trade #%s BUY: stop ajustado a %.2f "
+                                    "(%.1fpts, contra-tendencia confirmada)",
+                                    ts_check, trade_id, nuevo_stop, margen_stop_ct)
+                                stop = nuevo_stop
+                        else:
+                            nuevo_stop = round(precio_entrada + margen_stop_ct, 2)
+                            if nuevo_stop < stop:
+                                actualizar_stop_trade(trade_id, nuevo_stop)
+                                logger.info(
+                                    "[%s] Trade #%s SELL: stop ajustado a %.2f "
+                                    "(%.1fpts, contra-tendencia confirmada)",
+                                    ts_check, trade_id, nuevo_stop, margen_stop_ct)
+                                stop = nuevo_stop
 
                 if direccion == "BUY":
                     pnl = (precio_actual - precio_entrada) * 2.0  # MNQ ~$2/punto
@@ -959,7 +1068,7 @@ class BackgroundEngine:
                 # (contra_tendencia_1h) y está perdiendo, cortar antes (8 pts)
                 # — el riesgo ya era conocido al entrar.
                 umbral_cambio_tendencia = 15
-                if contra_tendencia_1h and ganancia_pts < 0:
+                if not cerrar and contra_tendencia_1h and ganancia_pts < 0:
                     umbral_cambio_tendencia = 8
                 if not cerrar and abs(ganancia_pts) > umbral_cambio_tendencia:
                     tend_1h = tendencia_check.get("tendencia_1h", "NEUTRAL")

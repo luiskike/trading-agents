@@ -68,8 +68,15 @@ class TendenciaAgent(AgentBase):
             close_15m = close_1m.resample("15min").last().dropna()
             tend_15m  = _classify(_ema_last(close_15m, 9), _ema_last(close_15m, 21))
 
-            # Tendencia 1h — últimas 25 velas del intervalo 1h
-            close_1h = self._leer_velas("1h", 25)
+            # Tendencia 1h — últimas 25 velas del intervalo 1h, completadas con
+            # una vela sintética de la hora en curso (resample de 1m). La vela
+            # 1h "real" solo se inserta una vez por hora y queda congelada el
+            # resto de la hora — la sintética la mantiene al día sin llamadas
+            # extra a yfinance.
+            close_1h_db    = self._leer_velas("1h", 25)
+            close_1h_synth = close_1m.resample("1h").last().dropna()
+            close_1h = pd.concat([close_1h_db, close_1h_synth])
+            close_1h = close_1h[~close_1h.index.duplicated(keep="last")].sort_index().iloc[-25:]
             if not close_1h.empty:
                 tend_1h = _classify(_ema_last(close_1h, 9), _ema_last(close_1h, 21))
             else:
