@@ -584,6 +584,10 @@ def _imprimir_header():
 def main():
     _enable_ansi()
 
+    sys.path.insert(0, str(ROOT))
+    from core.instance_guard import salir_si_ya_corriendo
+    salir_si_ya_corriendo("atlas_launcher.py")
+
     python   = str(ROOT / "venv" / "Scripts" / "python.exe")
     runner   = str(ROOT / "core" / "atlas_runner.py")
     pid_file = ROOT / "storage" / "atlas.pid"

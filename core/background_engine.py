@@ -35,6 +35,7 @@ from core.notifier import (
 from core.telegram_notifier import (
     alertar_circuit_breaker, alertar_drawdown_maximo,
     alertar_trade_abierto, alertar_trade_cerrado,
+    alertar_check_trades_bloqueado,
 )
 
 logger = logging.getLogger("ATLAS")
@@ -117,6 +118,9 @@ class BackgroundEngine:
         self._ultima_vela_1h_ts: str | None = None
         # cooldown post ObsidianContexto: (estrategia, direccion) → {hasta, precio_cierre}
         self._cooldown_obsidian: dict = {}
+        self._check_trades_lock = threading.Lock()
+        self._check_trades_corriendo = False
+        self._check_trades_alerta_enviada = False
         self._ib = None   # IBConnector activo (None si broker=simulado o IB no disponible)
         self._inicializar_ib()
         logger.info("BackgroundEngine iniciado.")
@@ -634,6 +638,121 @@ class BackgroundEngine:
     # ── Verificar trades abiertos ─────────────────────────────────────────────
 
     def check_open_trades(self):
+        """Wrapper con timeout duro: lanza _check_open_trades_impl en un hilo
+        y no espera más de CHECK_TRADES_TIMEOUT_S.
+
+        El 2026-06-09 una sola ejecución de check_open_trades se quedó
+        colgada ~9 horas (probablemente en una llamada de red/IB sin
+        timeout dentro de un sub-agente), dejando una posición abierta sin
+        vigilancia: el precio corrió 300pts más allá del stop antes de que
+        el siguiente ciclo lograra cerrarla (-971 pts). max_instances=1
+        bloqueaba todas las ejecuciones siguientes mientras tanto.
+
+        Si el hilo no termina a tiempo, se loggea/alerta y se libera el
+        slot del scheduler para el siguiente ciclo (1 min). El hilo colgado
+        queda como daemon huérfano — no ideal, pero preferible a dejar
+        posiciones sin monitorear indefinidamente.
+        """
+        if self._check_trades_corriendo:
+            logger.warning(
+                "check_open_trades: ejecución previa aún corriendo (colgada) — "
+                "omitiendo este ciclo")
+            return
+
+        CHECK_TRADES_TIMEOUT_S = 45
+        self._check_trades_corriendo = True
+        resultado_ok = [False]
+
+        def _runner():
+            try:
+                self._check_open_trades_impl()
+                resultado_ok[0] = True
+            finally:
+                with self._check_trades_lock:
+                    self._check_trades_corriendo = False
+
+        t = threading.Thread(target=_runner, daemon=True, name="check-open-trades")
+        t.start()
+        t.join(timeout=CHECK_TRADES_TIMEOUT_S)
+
+        if t.is_alive():
+            logger.error(
+                "check_open_trades: BLOQUEADO >%ds — liberando ciclo, "
+                "posiciones abiertas sin vigilar", CHECK_TRADES_TIMEOUT_S)
+            if not self._check_trades_alerta_enviada:
+                try:
+                    alertar_check_trades_bloqueado(CHECK_TRADES_TIMEOUT_S)
+                except Exception as exc:
+                    logger.warning("Telegram alertar_check_trades_bloqueado falló: %s", exc)
+                self._check_trades_alerta_enviada = True
+            # No tocamos self._check_trades_corriendo aquí: lo limpiará _runner
+            # cuando (si) el hilo colgado termine eventualmente.
+        else:
+            self._check_trades_alerta_enviada = False
+
+    def check_stops_basico(self):
+        """Guardia mínima de stop/take — corre cada 20s, independiente del
+        check_open_trades extendido.
+
+        check_open_trades hace análisis "inteligente" (tendencia, correlación,
+        volumen, Obsidian, señal contraria, trailing) llamando a varios
+        sub-agentes que pueden colgarse (ver nota en check_open_trades).
+        Esta guardia solo usa primitivas acotadas — lectura de DB
+        (timeout=30s) y precio cacheado/yfinance con timeout — para
+        garantizar que ninguna posición corra más allá de su stop/take
+        configurado, pase lo que pase con el resto del motor.
+        """
+        try:
+            abiertos = obtener_trades_autonomos_abiertos()
+            if not abiertos:
+                return
+
+            precio_actual = precio_actual_nq()
+            if precio_actual is None:
+                return
+            ts_check = datetime.now().strftime("%H:%M:%S")
+
+            for row in abiertos:
+                trade_id, direccion, precio_entrada, stop, take, estrategia = row
+                precio_entrada = float(precio_entrada)
+                stop  = float(stop)
+                take  = float(take)
+
+                if direccion == "BUY":
+                    pnl = (precio_actual - precio_entrada) * 2.0
+                    cerrar = precio_actual >= take or precio_actual <= stop
+                    motivo = "WIN" if precio_actual >= take else "LOSS"
+                else:  # SELL
+                    pnl = (precio_entrada - precio_actual) * 2.0
+                    cerrar = precio_actual <= take or precio_actual >= stop
+                    motivo = "WIN" if precio_actual <= take else "LOSS"
+
+                if not cerrar:
+                    continue
+
+                razon_cierre = f"[Guardia] Precio {precio_actual:,.2f} alcanzó {motivo}"
+                cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon_cierre)
+                logger.warning(
+                    "[%s] [GUARDIA] Trade #%s %s cerrado por stop/take básico "
+                    "| Entrada: %.2f | Stop: %.2f | Take: %.2f | Actual: %.2f "
+                    "| PnL: %+.2f",
+                    ts_check, trade_id, direccion, precio_entrada, stop, take,
+                    precio_actual, pnl)
+                log_actividad(
+                    "TRADE_CLOSE", estrategia or "ATLAS",
+                    f"[Guardia] Op #{trade_id} cerrada | {motivo} | PnL: {pnl:+.2f}",
+                    {"trade_id": trade_id, "pnl": pnl, "motivo": motivo})
+                notify_trade_closed(pnl, motivo, trade_id, estrategia or "")
+                try:
+                    alertar_trade_cerrado(trade_id, direccion, motivo,
+                                           estrategia or "", precio_entrada,
+                                           precio_actual, pnl)
+                except Exception as exc:
+                    logger.warning("Telegram alertar_trade_cerrado falló: %s", exc)
+        except Exception as exc:
+            logger.error(f"check_stops_basico error: {exc}", exc_info=True)
+
+    def _check_open_trades_impl(self):
         try:
             abiertos = obtener_trades_autonomos_abiertos()
             if not abiertos:
@@ -1142,6 +1261,15 @@ class BackgroundEngine:
             id="check_trades",
             coalesce=True,
             misfire_grace_time=30,
+        )
+        self._scheduler.add_job(
+            self.check_stops_basico,
+            trigger="interval",
+            seconds=20,
+            id="check_stops_basico",
+            coalesce=True,
+            misfire_grace_time=15,
+            max_instances=2,
         )
         self._scheduler.add_job(
             self.actualizar_velas_1h,

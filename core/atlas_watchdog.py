@@ -218,33 +218,49 @@ def check_health() -> tuple[bool, str]:
 # ── Reinicio ──────────────────────────────────────────────────────────────────
 
 def _matar_atlas():
-    """Mata todos los procesos Python relacionados con ATLAS."""
+    """Mata los procesos Python relacionados con ATLAS (atlas_launcher /
+    atlas_runner), sin tocar el propio watchdog ni otros procesos python.
+
+    Antes esto mataba TODOS los python.exe excepto os.getpid() — eso incluía
+    el proceso padre del propio watchdog (la versión venv del intérprete
+    que lanza atlas_watchdog.py), dejando al watchdog huérfano y sin
+    posibilidad de re-arrancarse solo. Ahora se filtra por commandline.
+    """
     pid = _leer_pid()
     killed = []
 
-    if pid and _pid_vivo(pid):
+    if pid and pid != os.getpid() and _pid_vivo(pid):
         try:
             os.kill(pid, 9)   # SIGKILL en Windows equivale a TerminateProcess
             killed.append(pid)
         except Exception as exc:
             log.warning("No se pudo matar PID %d: %s", pid, exc)
 
-    # También matar otros procesos python que puedan estar colgados
+    # También matar otros procesos de ATLAS que puedan estar colgados
+    # (re-execs de atlas_launcher.py / atlas_runner.py), identificados por
+    # su línea de comando — nunca por nombre genérico "python.exe".
     try:
         result = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq python.exe", "/FO", "CSV", "/NH"],
+            ["wmic", "process", "where", "name='python.exe'",
+             "get", "processid,commandline", "/format:csv"],
             capture_output=True, text=True, timeout=5
         )
         for linea in result.stdout.splitlines():
-            if "python.exe" in linea:
-                try:
-                    parts = linea.strip('"').split('","')
-                    p = int(parts[1])
-                    if p not in killed and p != os.getpid():
-                        os.kill(p, 9)
-                        killed.append(p)
-                except Exception:
-                    pass
+            linea_low = linea.lower()
+            if "atlas_launcher" not in linea_low and "atlas_runner" not in linea_low:
+                continue
+            partes = linea.strip().split(",")
+            try:
+                p = int(partes[-1])
+            except (ValueError, IndexError):
+                continue
+            if p in killed or p == os.getpid():
+                continue
+            try:
+                os.kill(p, 9)
+                killed.append(p)
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -318,6 +334,9 @@ def _escribir_status(msg: str):
 # ── Loop principal ────────────────────────────────────────────────────────────
 
 def main():
+    from core.instance_guard import salir_si_ya_corriendo
+    salir_si_ya_corriendo("atlas_watchdog.py")
+
     log.info("=" * 60)
     log.info("ATLAS Watchdog iniciado. PID=%d", os.getpid())
     log.info("Chequeando cada %ds | HB max %ds | instancias threshold %d",

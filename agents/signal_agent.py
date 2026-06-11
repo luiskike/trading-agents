@@ -362,6 +362,26 @@ class SignalAgent(AgentBase):
             else:
                 candidato = "HOLD"
 
+        # ── Filtro: estrategia rentable vota fuerte en contra del candidato ───
+        # La Prioridad 1 (tech+pred coinciden) puede generar un candidato
+        # opuesto al voto de una estrategia con peso > 1.0 (rentable en
+        # backtesting) y alta confianza — caso trade #34: candidato SELL vía
+        # tech+pred mientras S&D votaba BUY con confianza 0.65. En ese caso
+        # preferimos no operar antes que ir contra una señal rentable fuerte.
+        if candidato in ("BUY", "SELL"):
+            opuesto = "SELL" if candidato == "BUY" else "BUY"
+            contras_fuertes = [
+                k for k, v in votos.items()
+                if v.get('weight', 0) > 1.0 and v.get('signal') == opuesto
+                and v.get('confidence', 0) >= 0.6
+            ]
+            if contras_fuertes:
+                logger.info(
+                    "Filtro candidato: %s vota(n) %s rentable y fuerte (>=0.6) "
+                    "contra candidato %s — HOLD",
+                    contras_fuertes, opuesto, candidato)
+                candidato = "HOLD"
+
         # ── Filtro de dirección: score técnico contradice la señal ────────────
         razon_filtro_dir = None
         if candidato == "SELL" and score_tecnico > 0.3:
@@ -465,6 +485,24 @@ class SignalAgent(AgentBase):
                             patron["win_rate"] * 100, umbral_minimo)
             except Exception as exc:
                 logger.debug("ObsidianConsultor signal_agent: %s", exc)
+
+        # Ajuste Obsidian: estrategia líder históricamente adversa en este régimen.
+        # Antes esto solo se usaba post-entrada (Auto-ObsidianContexto en
+        # check_open_trades) para cerrar operaciones ya abiertas; ahora también
+        # filtra la entrada misma, endureciendo el umbral si la estrategia que
+        # lidera la señal está en "Estrategias que fallan" para el régimen actual.
+        if candidato in ("BUY", "SELL") and estrategia_lider:
+            try:
+                from core.obsidian_consultor import ObsidianConsultor
+                ctx_regimen = ObsidianConsultor().contexto_regimen(regimen)
+                if estrategia_lider.upper() in [s.upper() for s in ctx_regimen.get("fallan", [])]:
+                    umbral_minimo = min(0.95, umbral_minimo * 1.3)
+                    logger.info(
+                        "Obsidian: estrategia líder %s falla en régimen %s "
+                        "→ umbral +30%% (%.2f)",
+                        estrategia_lider, regimen, umbral_minimo)
+            except Exception as exc:
+                logger.debug("ObsidianConsultor contexto_regimen signal_agent: %s", exc)
 
         # ── Filtro de tendencia multi-timeframe ──────────────────────────────
         if candidato in ("BUY", "SELL"):

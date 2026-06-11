@@ -119,6 +119,14 @@ def alertar_ib_desconectado(minutos: int):
     )
 
 
+def alertar_check_trades_bloqueado(segundos: int):
+    send_telegram(
+        f"🚨 <b>check_open_trades bloqueado</b>\n"
+        f"El monitoreo de operaciones abiertas no respondió en {segundos}s — "
+        f"posiciones abiertas sin stop/take vigilado. Revisar ATLAS."
+    )
+
+
 def resumen_diario(ops: int, wins: int, pnl: float, wr: float):
     icon = "📈" if pnl >= 0 else "📉"
     send_telegram(

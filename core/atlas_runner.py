@@ -71,6 +71,9 @@ def _verificar_agentes() -> bool:
 
 def main():
     import os
+    from core.instance_guard import salir_si_ya_corriendo
+    salir_si_ya_corriendo("atlas_runner.py")
+
     _setup_logging()
     log = logging.getLogger("ATLAS")
 
