@@ -362,6 +362,12 @@ class SignalAgent(AgentBase):
             else:
                 candidato = "HOLD"
 
+        # Candidato original y motivo de bloqueo — se registran como señal
+        # contrafactual (etiquetada después con el precio 15/30/60 min) para
+        # que el meta-modelo aprenda también de las señales NO operadas.
+        candidato_original = candidato
+        bloqueado_por = None
+
         # ── Filtro: estrategia rentable vota fuerte en contra del candidato ───
         # La Prioridad 1 (tech+pred coinciden) puede generar un candidato
         # opuesto al voto de una estrategia con peso > 1.0 (rentable en
@@ -381,15 +387,18 @@ class SignalAgent(AgentBase):
                     "contra candidato %s — HOLD",
                     contras_fuertes, opuesto, candidato)
                 candidato = "HOLD"
+                bloqueado_por = "voto_contrario_fuerte"
 
         # ── Filtro de dirección: score técnico contradice la señal ────────────
         razon_filtro_dir = None
         if candidato == "SELL" and score_tecnico > 0.3:
             candidato = "HOLD"
             razon_filtro_dir = "Score técnico alcista contradice SELL"
+            bloqueado_por = "score_contradice"
         elif candidato == "BUY" and score_tecnico < -0.3:
             candidato = "HOLD"
             razon_filtro_dir = "Score técnico bajista contradice BUY"
+            bloqueado_por = "score_contradice"
         if razon_filtro_dir:
             logger.info(f"Filtro dirección: {razon_filtro_dir} (score={score_tecnico:+.3f})")
 
@@ -449,6 +458,7 @@ class SignalAgent(AgentBase):
             ev_nombre = macro_out.get("nombre_critico", "evento crítico")
             if mins > 0 and mins <= 30:
                 candidato = "HOLD"
+                bloqueado_por = "evento_macro"
                 logger.info("MacroAgent: %s en %d min — entrada bloqueada (<30 min)",
                             ev_nombre, mins)
             elif mins > 30 and mins <= 120:
@@ -458,6 +468,7 @@ class SignalAgent(AgentBase):
             elif mins <= 0:
                 # post-evento: mantener bloqueo 30 min
                 candidato = "HOLD"
+                bloqueado_por = "evento_macro"
                 logger.info("MacroAgent: %s ocurrió hace %d min — entrada bloqueada (post-evento)",
                             ev_nombre, abs(mins))
 
@@ -530,6 +541,7 @@ class SignalAgent(AgentBase):
             if candidato == "BUY" and _cons == "BAJISTA":
                 if _fuerza > 0.7:
                     candidato = "HOLD"
+                    bloqueado_por = "tendencia_fuerte"
                     logger.info("TendenciaAgent: bajista fuerte (%.1f) — BUY bloqueado", _fuerza)
                 elif _fuerza > 0.5:
                     umbral_minimo = min(0.95, umbral_minimo * 1.3)
@@ -542,6 +554,7 @@ class SignalAgent(AgentBase):
             elif candidato == "SELL" and _cons == "ALCISTA":
                 if _fuerza > 0.7:
                     candidato = "HOLD"
+                    bloqueado_por = "tendencia_fuerte"
                     logger.info("TendenciaAgent: alcista fuerte (%.1f) — SELL bloqueado", _fuerza)
                 elif _fuerza > 0.5:
                     umbral_minimo = min(0.95, umbral_minimo * 1.3)
@@ -561,6 +574,7 @@ class SignalAgent(AgentBase):
                         _sp500, _dxy, _presion)
             if _presion >= 3:
                 candidato = "HOLD"
+                bloqueado_por = "presion_macro"
                 logger.info("CorrelacionAgent: presión macro fuerte (%d/4) — BUY bloqueado",
                             _presion)
             elif _presion >= 2:
@@ -573,6 +587,7 @@ class SignalAgent(AgentBase):
             _vol_rel = volumen_out.get("volumen_relativo", 1.0)
             if volumen_out.get("no_comprar"):
                 candidato = "HOLD"
+                bloqueado_por = "volumen_bajista"
                 logger.info("VolumenAgent: bajista confirmado (x%.1f vol) — BUY bloqueado",
                             _vol_rel)
             elif volumen_out.get("movimiento_sospechoso"):
@@ -584,6 +599,7 @@ class SignalAgent(AgentBase):
         _day_type = day_type_out.get("day_type", "LATERAL")
         if candidato == "BUY" and _day_type == "BAJISTA":
             candidato = "HOLD"
+            bloqueado_por = "day_type_bajista"
         elif candidato in ("BUY", "SELL") and _day_type == "LATERAL":
             umbral_minimo = min(0.95, umbral_minimo * 1.1)
 
@@ -604,6 +620,8 @@ class SignalAgent(AgentBase):
             senal_final = "SELL"
         else:
             senal_final = "HOLD"
+            if candidato in ("BUY", "SELL") and bloqueado_por is None:
+                bloqueado_por = "umbral"
 
         consenso    = sum(1 for v in votos_validos if v.get('signal') == senal_final)
         total_votos = len(votos_validos)
@@ -632,6 +650,8 @@ class SignalAgent(AgentBase):
             "senal":              senal_final,
             "confianza":          round(confianza, 4),
             "umbral_usado":       round(umbral_minimo, 4),
+            "candidato_original": candidato_original,
+            "bloqueado_por":      bloqueado_por,
             "f1":                 round(f1, 4),
             "f2":                 round(f2, 4),
             "f3":                 round(f3, 4),

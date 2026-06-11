@@ -2,7 +2,7 @@ import sqlite3
 import json
 import logging
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 
 DB_PATH = Path(__file__).parent.parent / "storage" / "trading.db"
 _tablas_creadas = False  # evita llamadas redundantes dentro del mismo proceso
@@ -152,6 +152,21 @@ def crear_tablas():
                 n_titulares  INTEGER,
                 detalle_json TEXT
             );
+            CREATE TABLE IF NOT EXISTS senales_contrafactuales (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp     TEXT,
+                candidato     TEXT,
+                senal_final   TEXT,
+                bloqueado_por TEXT,
+                confianza     REAL,
+                umbral        REAL,
+                precio        REAL,
+                contexto_json TEXT,
+                precio_15m    REAL,
+                precio_30m    REAL,
+                precio_60m    REAL,
+                etiquetado    INTEGER DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS atlas_heartbeat (
                 id                 INTEGER PRIMARY KEY,
                 ultimo_ciclo       TEXT,
@@ -183,6 +198,10 @@ def crear_tablas():
             conn.execute("ALTER TABLE trades ADD COLUMN razon_entrada TEXT")
         if "razon_salida" not in cols:
             conn.execute("ALTER TABLE trades ADD COLUMN razon_salida TEXT")
+        if "slippage_pts" not in cols:
+            # pts adversos entre el nivel teórico (stop/take) y el precio real
+            # de salida — separa "pérdida por decisión" de "pérdida por ejecución"
+            conn.execute("ALTER TABLE trades ADD COLUMN slippage_pts REAL")
     _tablas_creadas = True
     logger.debug("Tablas OK en: %s", DB_PATH)
 
@@ -261,6 +280,81 @@ def obtener_trades_autonomos_abiertos():
         ).fetchall()
 
 
+def insertar_senal_contrafactual(candidato: str, senal_final: str,
+                                 bloqueado_por: str | None, confianza: float,
+                                 umbral: float, precio: float, contexto: dict):
+    """Registra una señal candidata (operada o no) para etiquetarla después
+    con el precio 15/30/60 min — ~400 muestras/día para el meta-modelo vs
+    ~10 trades/día reales."""
+    ts = datetime.utcnow().isoformat()
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO senales_contrafactuales "
+            "(timestamp, candidato, senal_final, bloqueado_por, confianza, "
+            " umbral, precio, contexto_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (ts, candidato, senal_final, bloqueado_por, confianza, umbral,
+             precio, json.dumps(contexto, ensure_ascii=False))
+        )
+
+
+def etiquetar_contrafactuales() -> int:
+    """Rellena precio_15m/30m/60m de las señales contrafactuales pendientes
+    usando las velas 1m de market_data. Devuelve filas actualizadas."""
+    import pandas as pd
+    with connect() as conn:
+        pend = conn.execute(
+            "SELECT id, timestamp, precio_15m, precio_30m, precio_60m "
+            "FROM senales_contrafactuales WHERE etiquetado=0"
+        ).fetchall()
+        if not pend:
+            return 0
+        velas = conn.execute(
+            "SELECT timestamp, close FROM market_data WHERE interval='1m' "
+            "ORDER BY timestamp DESC LIMIT 1500"
+        ).fetchall()
+    if not velas:
+        return 0
+    idx = pd.to_datetime([v[0] for v in velas], utc=True)
+    serie = pd.Series([float(v[1]) for v in velas], index=idx).sort_index()
+    ahora = pd.Timestamp.now(tz="UTC")
+    actualizadas = 0
+    with connect() as conn:
+        for sid, ts, p15, p30, p60 in pend:
+            t0 = pd.to_datetime(ts, utc=True)
+            vals = {}
+            for col, mins, actual in (("precio_15m", 15, p15),
+                                      ("precio_30m", 30, p30),
+                                      ("precio_60m", 60, p60)):
+                if actual is None:
+                    objetivo = t0 + pd.Timedelta(minutes=mins)
+                    if ahora >= objetivo + pd.Timedelta(minutes=1):
+                        pos = serie.index.searchsorted(objetivo)
+                        if pos < len(serie):
+                            vals[col] = float(serie.iloc[pos])
+            if vals:
+                completo = all(
+                    vals.get(c, v) is not None
+                    for c, v in (("precio_15m", p15), ("precio_30m", p30),
+                                 ("precio_60m", p60))
+                )
+                sets = ", ".join(f"{c}=?" for c in vals)
+                if completo:
+                    sets += ", etiquetado=1"
+                conn.execute(
+                    f"UPDATE senales_contrafactuales SET {sets} WHERE id=?",
+                    list(vals.values()) + [sid]
+                )
+                actualizadas += 1
+        # Higiene: señales >24h sin completar (huecos de datos nocturnos/finde)
+        # se cierran con lo que tengan para no acumular pendientes sin fin.
+        limite = (datetime.utcnow() - timedelta(hours=24)).isoformat()
+        conn.execute(
+            "UPDATE senales_contrafactuales SET etiquetado=1 "
+            "WHERE etiquetado=0 AND timestamp < ?", (limite,)
+        )
+    return actualizadas
+
+
 def racha_perdidas_consecutivas() -> tuple[int, str | None]:
     """Trades autónomos consecutivos con pnl<0, contados desde el cierre más
     reciente hacia atrás. Devuelve (racha, fecha_cierre del loss más reciente).
@@ -293,13 +387,14 @@ def actualizar_stop_trade(trade_id: int, nuevo_stop: float):
 
 
 def cerrar_trade_autonomo(trade_id: int, precio_salida: float, pnl: float,
-                          motivo: str, razon_salida: str):
+                          motivo: str, razon_salida: str,
+                          slippage_pts: float | None = None):
     ts = datetime.utcnow().isoformat()
     with connect() as conn:
         conn.execute(
             "UPDATE trades SET fecha_cierre=?, precio_salida=?, pnl=?, "
-            "motivo_cierre=?, razon_salida=? WHERE id=?",
-            (ts, precio_salida, pnl, motivo, razon_salida, trade_id)
+            "motivo_cierre=?, razon_salida=?, slippage_pts=? WHERE id=?",
+            (ts, precio_salida, pnl, motivo, razon_salida, slippage_pts, trade_id)
         )
 
 

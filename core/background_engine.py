@@ -21,6 +21,7 @@ from data.db import (
     contar_trades_autonomos_hoy, drawdown_autonomo_hoy,
     actualizar_heartbeat, actualizar_stop_trade,
     racha_perdidas_consecutivas,
+    insertar_senal_contrafactual, etiquetar_contrafactuales,
 )
 from data.yfinance_loader import (
     cargar_dataframe, descargar_historico_intradiario,
@@ -410,6 +411,35 @@ class BackgroundEngine:
             logger.info(
                 f"Ciclo: NQ {precio_actual:,.2f} | {senal} {confianza:.0%} / {umbral:.0%} umbral{sufijo}{tend_suffix}"
             )
+
+            # Señal contrafactual: registrar todo candidato BUY/SELL (operado
+            # o no) con su contexto — se etiqueta después con el precio a
+            # 15/30/60 min para entrenar el meta-modelo sin abrir trades.
+            cand_orig = sig_out.get("candidato_original")
+            if cand_orig in ("BUY", "SELL"):
+                try:
+                    insertar_senal_contrafactual(
+                        candidato=cand_orig,
+                        senal_final=senal,
+                        bloqueado_por=sig_out.get("bloqueado_por"),
+                        confianza=confianza,
+                        umbral=umbral,
+                        precio=precio_actual,
+                        contexto={
+                            "votos":             sig_out.get("votos", {}),
+                            "consenso":          sig_out.get("consenso", 0),
+                            "regimen":           sig_out.get("regimen_actual"),
+                            "momento_sesion":    sig_out.get("momento_sesion"),
+                            "tendencia_1m":      sig_out.get("tendencia_1m"),
+                            "tendencia_15m":     sig_out.get("tendencia_15m"),
+                            "tendencia_1h":      sig_out.get("tendencia_1h"),
+                            "tendencia_fuerza":  sig_out.get("tendencia_fuerza"),
+                            "volumen_relativo":  sig_out.get("volumen_relativo"),
+                            "presion_bajista":   sig_out.get("presion_bajista"),
+                            "desglose_confianza": sig_out.get("desglose_confianza"),
+                        })
+                except Exception as exc:
+                    logger.debug("insertar_senal_contrafactual: %s", exc)
 
             if not entra:
                 ts_eval = datetime.now().strftime("%H:%M")
@@ -849,8 +879,15 @@ class BackgroundEngine:
                 if not cerrar:
                     continue
 
+                # Slippage: pts adversos entre el nivel teórico que disparó el
+                # cierre y el precio real de salida (positivo = peor que el nivel)
+                nivel_teorico = take if motivo == "WIN" else stop
+                slippage = ((nivel_teorico - precio_actual) if direccion == "BUY"
+                            else (precio_actual - nivel_teorico))
+
                 razon_cierre = f"[Guardia] Precio {precio_actual:,.2f} alcanzó {motivo}"
-                cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon_cierre)
+                cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon_cierre,
+                                      slippage_pts=round(slippage, 2))
                 logger.warning(
                     "[%s] [GUARDIA] Trade #%s %s cerrado por stop/take básico "
                     "| Entrada: %.2f | Stop: %.2f | Take: %.2f | Actual: %.2f "
@@ -1170,7 +1207,16 @@ class BackgroundEngine:
                 )
 
                 if cerrar:
-                    cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon_cierre)
+                    # Slippage solo aplica a cierres por nivel (stop/take);
+                    # los cierres inteligentes (Auto-*) no tienen nivel teórico.
+                    slippage = None
+                    if motivo in ("WIN", "LOSS"):
+                        nivel_teorico = take if motivo == "WIN" else stop
+                        slippage = round(
+                            (nivel_teorico - precio_actual) if direccion == "BUY"
+                            else (precio_actual - nivel_teorico), 2)
+                    cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo,
+                                          razon_cierre, slippage_pts=slippage)
 
                     # NOTA: no se intenta cerrar la posición espejo en IB paper
                     # desde este hilo (check-open-trades). ib_insync no es
@@ -1419,6 +1465,14 @@ class BackgroundEngine:
             misfire_grace_time=120,
         )
         self._scheduler.add_job(
+            self._ejecutar_etiquetado_contrafactuales,
+            trigger="interval",
+            minutes=10,
+            id="etiquetar_contrafactuales",
+            coalesce=True,
+            misfire_grace_time=300,
+        )
+        self._scheduler.add_job(
             self._generar_resumen_diario,
             trigger="cron",
             hour=20, minute=10,      # 16:10 ET (EDT=UTC-4) — 5 min después del cierre
@@ -1536,6 +1590,16 @@ class BackgroundEngine:
             evaluar()
         except Exception as exc:
             logger.error("Error ejecutando evaluar_modo: %s", exc)
+
+    def _ejecutar_etiquetado_contrafactuales(self):
+        """Rellena el precio a 15/30/60 min de las señales contrafactuales
+        pendientes (ver insertar_senal_contrafactual en run_cycle)."""
+        try:
+            n = etiquetar_contrafactuales()
+            if n:
+                logger.info("Contrafactuales: %d señales etiquetadas", n)
+        except Exception as exc:
+            logger.warning("etiquetar_contrafactuales: %s", exc)
 
     def _ejecutar_validar_obsidian(self):
         """Valida que Auto-ObsidianContexto siga citando razones que el vault
