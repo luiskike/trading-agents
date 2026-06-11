@@ -344,8 +344,8 @@ def _render_right_panel(signal_out: dict):
                 st.caption("**Desglose de confianza:**")
                 lineas = (
                     f"Confianza total: **{confianza:.0%}** (umbral operar: {umbral:.0%})\n\n"
-                    f"├─ Técnico:      {f1:.0%} de 25% posible\n\n"
-                    f"├─ Predicción:   {f2:.0%} de 25% posible\n\n"
+                    f"├─ Técnico:      {f1:.0%} de 30% posible\n\n"
+                    f"├─ Predicción:   {f2:.0%} de 20% posible\n\n"
                     f"├─ Consenso:     {f3:.0%} de 25% posible\n\n"
                     f"├─ Régimen:      {f4:.0%} de 15% posible\n\n"
                     f"└─ Sesión:       {f5:.0%} de 10% posible"
