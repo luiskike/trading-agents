@@ -129,7 +129,7 @@ def descargar(start: str, end: str, preview: bool = False) -> None:
 
     print(f"\nResultado:")
     print(f"  Filas descargadas: {len(df):,}")
-    print(f"  Período real:      {df['timestamp'].iloc[0]} → {df['timestamp'].iloc[-1]}")
+    print(f"  Periodo real:      {df['timestamp'].iloc[0]} -> {df['timestamp'].iloc[-1]}")
     print(f"  Guardado en:       {OUT}")
     print(f"\n  Primeras 3 filas:")
     print(df.head(3).to_string(index=False))

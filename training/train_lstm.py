@@ -24,20 +24,28 @@ THRESHOLD   = 0.002   # 0.2% = ~4 pts NQ: ignora ruido, solo etiqueta movimiento
 
 # ── Fuente de datos ───────────────────────────────────────────────────────────
 
-def _cargar_desde_csv(csv_path: str) -> pd.DataFrame:
-    """Carga CSV de Databento (1m) y resamplea a 1h para mantener
-    la misma arquitectura LSTM (FUTURE_WIN=1 = predicción siguiente hora)."""
-    ruta = Path(csv_path)
-    if not ruta.exists():
-        print(f"ERROR: no se encontró {csv_path}")
-        sys.exit(1)
+def _cargar_desde_csv(csv_paths: list[str]) -> pd.DataFrame:
+    """Carga uno o más CSVs de Databento (1m), los concatena y resamplea a 1h
+    para mantener la misma arquitectura LSTM (FUTURE_WIN=1 = predicción
+    siguiente hora)."""
+    dfs = []
+    for csv_path in csv_paths:
+        ruta = Path(csv_path)
+        if not ruta.exists():
+            print(f"ERROR: no se encontró {csv_path}")
+            sys.exit(1)
 
-    print(f"Cargando CSV Databento: {ruta.name}")
-    df = pd.read_csv(ruta)
-    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
-    df = df.set_index("timestamp").sort_index()
-    print(f"  Velas 1m cargadas:   {len(df):,}")
-    print(f"  Rango:               {df.index[0]} -> {df.index[-1]}")
+        print(f"Cargando CSV Databento: {ruta.name}")
+        df = pd.read_csv(ruta)
+        df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+        df = df.set_index("timestamp").sort_index()
+        print(f"  Velas 1m cargadas:   {len(df):,}  ({df.index[0]} -> {df.index[-1]})")
+        dfs.append(df)
+
+    df = pd.concat(dfs).sort_index()
+    df = df[~df.index.duplicated(keep="first")]
+    print(f"  Total velas 1m:      {len(df):,}")
+    print(f"  Rango total:         {df.index[0]} -> {df.index[-1]}")
 
     # Resample 1m → 1h (OHLCV)
     df_1h = df.resample("1h").agg({
@@ -63,8 +71,8 @@ def _cargar_desde_sqlite() -> pd.DataFrame:
 
 # ── Preparación de datos ─────────────────────────────────────────────────────
 
-def preparar_datos(csv_path: str | None = None):
-    raw = _cargar_desde_csv(csv_path) if csv_path else _cargar_desde_sqlite()
+def preparar_datos(csv_paths: list[str] | None = None):
+    raw = _cargar_desde_csv(csv_paths) if csv_paths else _cargar_desde_sqlite()
 
     feats = calcular_features(raw)
 
@@ -190,12 +198,17 @@ def main():
     parser.add_argument(
         "--csv",
         type=str,
+        nargs="+",
         default=None,
-        help="Ruta a CSV de Databento (ohlcv-1m). Si no se pasa, usa SQLite."
+        help="Ruta(s) a CSV(s) de Databento (ohlcv-1m). Si no se pasa, usa SQLite."
     )
     args = parser.parse_args()
 
-    fuente = f"databento:{Path(args.csv).name}" if args.csv else "sqlite:market_data"
+    if args.csv:
+        nombres = [Path(c).name for c in args.csv]
+        fuente = "databento:" + "+".join(nombres) if len(nombres) > 1 else f"databento:{nombres[0]}"
+    else:
+        fuente = "sqlite:market_data"
 
     print("=" * 55)
     print("ENTRENAMIENTO LSTM — NQ Futures")
