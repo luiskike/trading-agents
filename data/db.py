@@ -284,7 +284,7 @@ def obtener_trades_autonomos_abiertos():
     with connect() as conn:
         return conn.execute(
             "SELECT id, direccion, precio_entrada, stop, take, estrategia_principal, "
-            "fecha_apertura, contexto_mercado "
+            "fecha_apertura, contexto_mercado, tamano "
             "FROM trades WHERE autonoma=1 AND fecha_cierre IS NULL"
         ).fetchall()
 
@@ -522,14 +522,15 @@ def drawdown_autonomo_hoy(precio_actual: float | None = None) -> float:
         pnl_flotante = 0.0
         if precio_actual is not None:
             ops = conn.execute(
-                "SELECT precio_entrada, direccion FROM trades "
+                "SELECT precio_entrada, direccion, tamano FROM trades "
                 "WHERE fecha_cierre IS NULL AND autonoma=1"
             ).fetchall()
-            for entrada, direccion in ops:
+            for entrada, direccion, tamano in ops:
                 e = float(entrada or 0)
+                valor_punto = 2.0 * float(tamano or 1)   # MNQ ~$2/punto/contrato
                 pnl_flotante += (
-                    (precio_actual - e) * 2.0 if direccion == "BUY"
-                    else (e - precio_actual) * 2.0
+                    (precio_actual - e) * valor_punto if direccion == "BUY"
+                    else (e - precio_actual) * valor_punto
                 )
 
     return pnl_cerrado + pnl_flotante

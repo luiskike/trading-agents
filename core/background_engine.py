@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 import yaml
+from collections import deque
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
@@ -133,6 +134,12 @@ class BackgroundEngine:
         self._check_trades_lock = threading.Lock()
         self._check_trades_corriendo = False
         self._check_trades_alerta_enviada = False
+        # Cierres de posición espejo IB pendientes. ib_insync no es thread-safe
+        # (regresión 2026-06-11: llamarlo desde el hilo de check_open_trades
+        # corrompía la conexión y colgaba run_cycle), así que los hilos de
+        # cierre solo ENCOLAN aquí y run_cycle — el mismo contexto que ya
+        # coloca órdenes de apertura sin problemas — las ejecuta.
+        self._ib_cierres_pendientes: deque = deque()
         self._ib = None   # IBConnector activo (None si broker=simulado o IB no disponible)
         self._inicializar_ib()
         logger.info("BackgroundEngine iniciado.")
@@ -182,6 +189,62 @@ class BackgroundEngine:
             except Exception as exc:
                 logger.error("[FREEZE] _reconectar_ib: %s", exc)
         threading.Thread(target=_intento, daemon=True, name="IB-reconect").start()
+
+    # ── Cierres espejo IB encolados ───────────────────────────────────────────
+
+    def _encolar_cierre_ib(self, trade_id: int, direccion: str):
+        """Pide cerrar la posición espejo IB de un trade ya cerrado en DB.
+        Seguro de llamar desde cualquier hilo; la orden real la coloca
+        run_cycle vía _procesar_cierres_ib."""
+        if self._ib is not None:
+            self._ib_cierres_pendientes.append(
+                {"trade_id": trade_id, "direccion": direccion})
+
+    def _procesar_cierres_ib(self):
+        """Ejecuta los cierres espejo pendientes. Solo debe llamarse desde
+        run_cycle (scheduler), nunca desde los hilos de check_open_trades."""
+        if not self._ib_cierres_pendientes:
+            return
+        if not (self._ib and self._ib.conectado):
+            descartados = [p["trade_id"] for p in self._ib_cierres_pendientes]
+            self._ib_cierres_pendientes.clear()
+            logger.warning(
+                "Cierres espejo IB descartados (IB desconectado): ops %s",
+                descartados)
+            return
+        while self._ib_cierres_pendientes:
+            try:
+                pedido = self._ib_cierres_pendientes.popleft()
+            except IndexError:
+                break
+            trade_id  = pedido["trade_id"]
+            direccion = pedido["direccion"]
+            try:
+                posiciones = self._ib.obtener_posiciones()
+                pos_mnq = next(
+                    (p for p in posiciones
+                     if str(p.get("simbolo", "")).startswith("MNQ")), None)
+                signo_esperado = 1 if direccion == "BUY" else -1
+                if not pos_mnq or pos_mnq["cantidad"] * signo_esperado <= 0:
+                    logger.info(
+                        "Cierre espejo IB op #%d: sin posición %s que cerrar "
+                        "(posición actual: %s)",
+                        trade_id, direccion,
+                        pos_mnq["cantidad"] if pos_mnq else 0)
+                    continue
+                inversa  = "SELL" if direccion == "BUY" else "BUY"
+                cantidad = min(abs(int(pos_mnq["cantidad"])), 1)
+                order_id = self._ib.colocar_orden(inversa, cantidad=cantidad)
+                if order_id:
+                    logger.info(
+                        "Cierre espejo IB op #%d: orden %s %d colocada "
+                        "(orderId=%s)", trade_id, inversa, cantidad, order_id)
+                else:
+                    logger.warning(
+                        "Cierre espejo IB op #%d: colocar_orden no retornó "
+                        "orderId", trade_id)
+            except Exception as exc:
+                logger.error("Cierre espejo IB op #%d falló: %s", trade_id, exc)
 
     # ── Carga de agentes ──────────────────────────────────────────────────────
 
@@ -241,6 +304,10 @@ class BackgroundEngine:
 
     def run_cycle(self):
         try:
+            # Cierres espejo IB encolados por check_open_trades/check_stops_basico
+            # — se ejecutan aquí porque ib_insync solo es seguro en este contexto.
+            self._procesar_cierres_ib()
+
             df_raw = yf_download_seguro(TICKER, timeout=10, period="1d", interval="1m", progress=False)
 
             precio_actual = None
@@ -370,7 +437,10 @@ class BackgroundEngine:
             sig_out = resultados.get("signal", {})
             senal = sig_out.get("senal", "HOLD")
             confianza = float(sig_out.get("confianza", 0.0))
-            estrategia = sig_out.get("estrategia_lider") or "SignalAgent"
+            # Sin estrategia que haya votado la dirección, la entrada viene del
+            # camino técnico+predictivo — etiquetarla así, no con una estrategia
+            # espuria (ver fix de atribución en SignalAgent).
+            estrategia = sig_out.get("estrategia_lider") or "TECH+PRED"
 
             umbral = float(sig_out.get("umbral_usado", _leer_confianza_minima()))
             entra = senal in ("BUY", "SELL") and confianza >= umbral
@@ -653,13 +723,16 @@ class BackgroundEngine:
         # Stop más ajustado (1.0xATR en vez de 1.5xATR) si la entrada ya va
         # contra la tendencia 1h — limita la pérdida máxima conocida desde
         # el inicio en estas operaciones de mayor riesgo.
+        # Take a 1.5xATR: el take anterior (3xATR) no se alcanzó ni una vez
+        # en 63 operaciones cerradas — todas las ganadoras salían por cierres
+        # inteligentes mucho antes, mientras el stop completo sí se ejecutaba.
         mult_stop = 1.0 if contra_tendencia_1h else 1.5
         if senal == "BUY":
             stop_loss   = round(precio - mult_stop * atr, 2)
-            take_profit = round(precio + 3 * atr, 2)
+            take_profit = round(precio + 1.5 * atr, 2)
         else:  # SELL
             stop_loss   = round(precio + mult_stop * atr, 2)
-            take_profit = round(precio - 3 * atr, 2)
+            take_profit = round(precio - 1.5 * atr, 2)
 
         # Antigüedad de la última vela 1h en DB (para etiquetar qué tan
         # "fresca" estaba la tendencia 1h usada en esta entrada)
@@ -681,6 +754,13 @@ class BackgroundEngine:
             "consenso":   signal_out.get("consenso", 0),
             "confianza":  confianza,
             "contra_tendencia_1h": contra_tendencia_1h,
+            # Régimen/sesión/day_type al abrir: sin esto los 63 primeros trades
+            # quedaron con régimen "desconocido" y la atribución por régimen
+            # (la variable más discriminante del backtest 2019-2026) era
+            # imposible en vivo.
+            "regimen":        signal_out.get("regimen_actual"),
+            "momento_sesion": signal_out.get("momento_sesion"),
+            "day_type":       signal_out.get("day_type"),
             "tendencia_1m":  signal_out.get("tendencia_1m", "NEUTRAL"),
             "tendencia_15m": signal_out.get("tendencia_15m", "NEUTRAL"),
             "tendencia_fuerza": signal_out.get("tendencia_fuerza", 0.0),
@@ -876,17 +956,19 @@ class BackgroundEngine:
             ts_check = datetime.now().strftime("%H:%M:%S")
 
             for row in abiertos:
-                trade_id, direccion, precio_entrada, stop, take, estrategia, fecha_apertura, _ctx = row
+                (trade_id, direccion, precio_entrada, stop, take, estrategia,
+                 fecha_apertura, _ctx, tamano) = row
                 precio_entrada = float(precio_entrada)
                 stop  = float(stop)
                 take  = float(take)
+                valor_punto = 2.0 * float(tamano or 1)   # MNQ ~$2/punto/contrato
 
                 if direccion == "BUY":
-                    pnl = (precio_actual - precio_entrada) * 2.0
+                    pnl = (precio_actual - precio_entrada) * valor_punto
                     cerrar = precio_actual >= take or precio_actual <= stop
                     motivo = "WIN" if precio_actual >= take else "LOSS"
                 else:  # SELL
-                    pnl = (precio_entrada - precio_actual) * 2.0
+                    pnl = (precio_entrada - precio_actual) * valor_punto
                     cerrar = precio_actual <= take or precio_actual >= stop
                     motivo = "WIN" if precio_actual <= take else "LOSS"
 
@@ -902,6 +984,7 @@ class BackgroundEngine:
                 razon_cierre = f"[Guardia] Precio {precio_actual:,.2f} alcanzó {motivo}"
                 cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon_cierre,
                                       slippage_pts=round(slippage, 2))
+                self._encolar_cierre_ib(trade_id, direccion)
                 logger.warning(
                     "[%s] [GUARDIA] Trade #%s %s cerrado por stop/take básico "
                     "| Entrada: %.2f | Stop: %.2f | Take: %.2f | Actual: %.2f "
@@ -995,10 +1078,12 @@ class BackgroundEngine:
                 logger.debug("ATR15m margen stop contra-tendencia: %s", exc)
 
             for row in abiertos:
-                trade_id, direccion, precio_entrada, stop, take, estrategia, fecha_apertura, contexto_raw = row
+                (trade_id, direccion, precio_entrada, stop, take, estrategia,
+                 fecha_apertura, contexto_raw, tamano) = row
                 precio_entrada = float(precio_entrada)
                 stop  = float(stop)
                 take  = float(take)
+                valor_punto = 2.0 * float(tamano or 1)   # MNQ ~$2/punto/contrato
 
                 contra_tendencia_1h = False
                 if contexto_raw:
@@ -1040,13 +1125,13 @@ class BackgroundEngine:
                                 stop = nuevo_stop
 
                 if direccion == "BUY":
-                    pnl = (precio_actual - precio_entrada) * 2.0  # MNQ ~$2/punto
+                    pnl = (precio_actual - precio_entrada) * valor_punto
                     cerrar = precio_actual >= take or precio_actual <= stop
                     motivo = "WIN" if precio_actual >= take else "LOSS"
                     condicion = (f"precio {precio_actual:,.2f} >= take {take:,.2f} "
                                  f"o <= stop {stop:,.2f}")
                 else:  # SELL
-                    pnl = (precio_entrada - precio_actual) * 2.0
+                    pnl = (precio_entrada - precio_actual) * valor_punto
                     cerrar = precio_actual <= take or precio_actual >= stop
                     motivo = "WIN" if precio_actual <= take else "LOSS"
                     condicion = (f"precio {precio_actual:,.2f} <= take {take:,.2f} "
@@ -1096,6 +1181,27 @@ class BackgroundEngine:
                                     f"trailing stop movido a {nuevo_stop:,.2f} "
                                     f"(ganancia {ganancia_pts:.0f} pts)"
                                 )
+
+                # Break-even: con +25 pts a favor, el stop se mueve al precio
+                # de entrada. El trailing de arriba arranca en el nivel
+                # experimental (100-150 pts) que casi nunca se alcanza; sin
+                # esto, operaciones que llegaron a ir ganando terminaban en el
+                # stop completo de 1.5xATR (media -$179 en las 14 LOSS).
+                if not cerrar and ganancia_pts >= 25:
+                    if direccion == "BUY" and stop < precio_entrada:
+                        actualizar_stop_trade(trade_id, precio_entrada)
+                        stop = precio_entrada
+                        logger.info(
+                            "[%s] Trade #%s BUY: stop a break-even %.2f "
+                            "(+%.0f pts a favor)",
+                            ts_check, trade_id, precio_entrada, ganancia_pts)
+                    elif direccion == "SELL" and stop > precio_entrada:
+                        actualizar_stop_trade(trade_id, precio_entrada)
+                        stop = precio_entrada
+                        logger.info(
+                            "[%s] Trade #%s SELL: stop a break-even %.2f "
+                            "(+%.0f pts a favor)",
+                            ts_check, trade_id, precio_entrada, ganancia_pts)
 
                 # Cierre inteligente por contexto Obsidian (|resultado| > 15 pts)
                 # Antes solo cortaba ganadoras tempranas; ahora también corta
@@ -1232,20 +1338,12 @@ class BackgroundEngine:
                     cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo,
                                           razon_cierre, slippage_pts=slippage)
 
-                    # NOTA: no se intenta cerrar la posición espejo en IB paper
-                    # desde este hilo (check-open-trades). ib_insync no es
-                    # thread-safe: llamar a self._ib.* aquí compite por el mismo
-                    # socket/estado interno que usa run_cycle en su hilo, lo que
-                    # corrompe la conexión y provoca cuelgues de run_cycle
-                    # ("Ciclo demorado", "maximum number of running instances")
-                    # y reinicios del watchdog (ver bug 2026-06-11 tarde). El
-                    # intento previo (sub-hilo con timeout) tampoco lograba
-                    # confirmar el cierre — siempre "sin respuesta en 10s".
-                    if self._ib and self._ib.conectado:
-                        logger.info(
-                            "Op #%d: posición espejo en IB paper queda sin "
-                            "sincronizar (cierre vía check_open_trades no soportado)",
-                            trade_id)
+                    # ib_insync no es thread-safe — desde este hilo solo se
+                    # ENCOLA el cierre espejo; run_cycle lo ejecuta en su
+                    # propio contexto (ver _procesar_cierres_ib). Llamar a
+                    # self._ib.* aquí directamente corrompía la conexión
+                    # (bug 2026-06-11 tarde).
+                    self._encolar_cierre_ib(trade_id, direccion)
 
                     msg = (f"Op #{trade_id} cerrada | {motivo} | "
                            f"PnL: {pnl:+.2f} | {estrategia}")
@@ -1579,6 +1677,16 @@ class BackgroundEngine:
             misfire_grace_time=3600,
             next_run_time=next_sun,
         )
+        self._scheduler.add_job(
+            self._ejecutar_evaluar_filtros,
+            trigger="cron",
+            day_of_week="sun",
+            hour=13, minute=30,      # después del reporte semanal
+            id="evaluar_filtros_semanal",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         logger.info("Scheduler iniciado. Ciclo cada 60s | Velas 1h cada hora.")
         logger.info("Job reporte semanal: domingos 13:00 UTC | proximo: %s", next_sun.strftime("%Y-%m-%d %H:%M UTC"))
         self._scheduler.start()
@@ -1634,6 +1742,16 @@ class BackgroundEngine:
             descubrir()
         except Exception as exc:
             logger.warning("descubridor_patrones: %s", exc)
+
+    def _ejecutar_evaluar_filtros(self):
+        """Mide cada filtro de entrada contra las señales contrafactuales
+        etiquetadas: ¿las señales que bloqueó habrían ganado o perdido?
+        Escribe Wiki/filtros-vs-contrafactuales.md + storage/evaluacion_filtros.json."""
+        try:
+            from tools.evaluar_filtros import evaluar
+            evaluar()
+        except Exception as exc:
+            logger.warning("evaluar_filtros: %s", exc)
 
     def _ejecutar_estudio_mercado(self):
         """Actualiza el estudio diario de comportamiento del mercado

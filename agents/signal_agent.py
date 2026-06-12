@@ -325,11 +325,6 @@ class SignalAgent(AgentBase):
             dynamic_weights = self._build_dynamic_weights(regime_out, session_out)
             try:
                 senal_est, _score_est, votos = self._run_strategies(df, dynamic_weights)
-                if votos:
-                    estrategia_lider = max(
-                        votos.items(),
-                        key=lambda kv: kv[1]['weight'] * kv[1]['confidence']
-                    )[0]
             except Exception as exc:
                 votos = {}
 
@@ -362,11 +357,44 @@ class SignalAgent(AgentBase):
             else:
                 candidato = "HOLD"
 
+        # Estrategia líder: solo una que haya votado la dirección del candidato
+        # con confianza > 0. El max(weight×confidence) sobre todos los votos
+        # producía etiquetas espurias cuando todas votaban HOLD con conf 0
+        # (ops nocturnas atribuidas a "ORB") y contaminaba el aprendizaje por
+        # estrategia: Obsidian, cooldowns y stats culpaban a quien no operó.
+        if candidato in ("BUY", "SELL"):
+            afines = {k: v for k, v in votos.items()
+                      if v.get('signal') == candidato
+                      and v.get('confidence', 0) > 0}
+            if afines:
+                estrategia_lider = max(
+                    afines.items(),
+                    key=lambda kv: kv[1]['weight'] * kv[1]['confidence'])[0]
+            else:
+                estrategia_lider = None
+        else:
+            estrategia_lider = None
+
         # Candidato original y motivo de bloqueo — se registran como señal
         # contrafactual (etiquetada después con el precio 15/30/60 min) para
         # que el meta-modelo aprenda también de las señales NO operadas.
         candidato_original = candidato
         bloqueado_por = None
+
+        # ── Filtro: régimen con expectativa negativa demostrada ──────────────
+        # Backtest 2019-2026: TENDENCIA_ALCISTA_FUERTE = 119 ops (todas BUY),
+        # -$6,699 — comprar con la tendencia ya sobreextendida pierde. Operar
+        # a mitad de tamaño (ajuste 0.5) en un régimen de expectativa negativa
+        # sigue siendo negativo: se bloquea la entrada. La señal queda como
+        # contrafactual (bloqueado_por=regimen_negativo), así el aprendizaje
+        # sobre este régimen continúa sin pagar por él.
+        _regimen_actual = regime_out.get("regimen", "RANGO_LATERAL")
+        if candidato in ("BUY", "SELL") and _regimen_actual == "TENDENCIA_ALCISTA_FUERTE":
+            candidato = "HOLD"
+            bloqueado_por = "regimen_negativo"
+            logger.info(
+                "Filtro régimen: %s en TENDENCIA_ALCISTA_FUERTE bloqueado "
+                "(expectativa negativa en backtest 2019-2026)", candidato_original)
 
         # ── Filtro: estrategia rentable vota fuerte en contra del candidato ───
         # La Prioridad 1 (tech+pred coinciden) puede generar un candidato
@@ -497,21 +525,24 @@ class SignalAgent(AgentBase):
             except Exception as exc:
                 logger.debug("ObsidianConsultor signal_agent: %s", exc)
 
-        # Ajuste Obsidian: estrategia líder históricamente adversa en este régimen.
-        # Antes esto solo se usaba post-entrada (Auto-ObsidianContexto en
-        # check_open_trades) para cerrar operaciones ya abiertas; ahora también
-        # filtra la entrada misma, endureciendo el umbral si la estrategia que
-        # lidera la señal está en "Estrategias que fallan" para el régimen actual.
+        # Bloqueo Obsidian: estrategia líder históricamente adversa en este
+        # régimen — el MISMO criterio con el que Auto-ObsidianContexto cierra
+        # posiciones abiertas. Endurecer el umbral ×1.3 no bastaba: producía
+        # churn de abrir→cerrar→reabrir (7 entradas en 3h la noche del
+        # 2026-06-11). Si el contexto justifica cerrar, también justifica
+        # no abrir.
         if candidato in ("BUY", "SELL") and estrategia_lider:
             try:
                 from core.obsidian_consultor import ObsidianConsultor
                 ctx_regimen = ObsidianConsultor().contexto_regimen(regimen)
                 if estrategia_lider.upper() in [s.upper() for s in ctx_regimen.get("fallan", [])]:
-                    umbral_minimo = min(0.95, umbral_minimo * 1.3)
+                    candidato = "HOLD"
+                    bloqueado_por = "obsidian_regimen"
                     logger.info(
                         "Obsidian: estrategia líder %s falla en régimen %s "
-                        "→ umbral +30%% (%.2f)",
-                        estrategia_lider, regimen, umbral_minimo)
+                        "— entrada bloqueada (mismo criterio que "
+                        "Auto-ObsidianContexto)",
+                        estrategia_lider, regimen)
             except Exception as exc:
                 logger.debug("ObsidianConsultor contexto_regimen signal_agent: %s", exc)
 

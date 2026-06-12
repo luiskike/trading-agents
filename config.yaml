@@ -42,11 +42,6 @@ obsidian:
   vault_path: C:\\ATLAS-Knowledge
 proyecto:
   nombre: Trading Agents NQ
-telegram:
-  # bot_token / chat_id ahora viven en .env (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)
-  # — ver core/telegram_notifier.py. No poner secretos en este archivo (se commitea).
-  bot_token: ""
-  chat_id: ""
 sistema:
   confianza_minima: 0.35
   max_drawdown_dia: 0.1
@@ -54,6 +49,9 @@ sistema:
   modo_actual: aprendizaje
   modo_aprendizaje: true
   session_agent_activo: false
+telegram:
+  bot_token: ''
+  chat_id: ''
 trading:
   atr_stop_mult: 1.5
   capital_inicial: 10000
@@ -61,20 +59,26 @@ trading:
 trailing_stop:
   modo: experimental
   nivel_actual: 150
+  # Orden de visita del experimento (siguiente_nivel avanza por índice desde
+  # nivel_actual): 150 ya tiene sus ops, siguen los niveles bajos 25/35 —
+  # con 100 pts solo se capturó el 6.6% de la ganancia máxima — y al final
+  # los 50/75 que quedaron pendientes del arranque en 100.
   niveles_prueba:
-  - 50
-  - 75
   - 100
   - 125
   - 150
+  - 25
+  - 35
+  - 50
+  - 75
   ops_por_nivel: 3
   resultados:
     nivel_100:
-      ganancia_capturada_pct: 11.3
-      max_ganancia_total_pts: 349.5
-      ops: 6
-      pnl_promedio: 32.0
-      pnl_total: 192.0
+      ganancia_capturada_pct: 6.6
+      max_ganancia_total_pts: 862.0
+      ops: 32
+      pnl_promedio: -23.44
+      pnl_total: -750.0
     nivel_125:
       ganancia_capturada_pct: 45.0
       max_ganancia_total_pts: 176.75
@@ -82,8 +86,8 @@ trailing_stop:
       pnl_promedio: 117.83
       pnl_total: 353.5
     nivel_150:
-      ganancia_capturada_pct: 9.7
-      max_ganancia_total_pts: 342.0
-      ops: 7
-      pnl_promedio: 38.86
-      pnl_total: 272.0
+      ganancia_capturada_pct: -5.4
+      max_ganancia_total_pts: 588.25
+      ops: 12
+      pnl_promedio: 34.42
+      pnl_total: 413.0
