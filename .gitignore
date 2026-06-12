@@ -1,6 +1,28 @@
 # Secretos y entorno
 .env
 
+# Estado de runtime de ATLAS (lo escribe el proceso en vivo)
+storage/atlas.log
+storage/atlas.pid
+storage/atlas_stdout.txt
+storage/atlas_stderr.txt
+storage/watchdog.log
+storage/watchdog_state.json
+storage/watchdog_status.txt
+storage/*.db-shm
+storage/*.db-wal
+storage/validar_obsidian_state.json
+storage/comportamiento_mercado.json
+storage/evaluacion_filtros.json
+storage/retrain_lstm_8y.log
+storage/backups/
+
+# Datos crudos Databento (~200MB, regenerables con tools/descargar_datos_databento.py)
+storage/nq_databento_*.csv
+
+# Temporales de ediciones interrumpidas
+*.tmp.*
+
 # Datos binarios y modelos
 *.db
 *.h5
