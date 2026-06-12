@@ -12,6 +12,7 @@ storage/watchdog_status.txt
 storage/*.db-shm
 storage/*.db-wal
 storage/validar_obsidian_state.json
+storage/cambios_state.json
 storage/comportamiento_mercado.json
 storage/evaluacion_filtros.json
 storage/retrain_lstm_8y.log

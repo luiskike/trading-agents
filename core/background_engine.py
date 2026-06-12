@@ -966,22 +966,29 @@ class BackgroundEngine:
                 if direccion == "BUY":
                     pnl = (precio_actual - precio_entrada) * valor_punto
                     cerrar = precio_actual >= take or precio_actual <= stop
-                    motivo = "WIN" if precio_actual >= take else "LOSS"
+                    nivel_alcanzado = "take" if precio_actual >= take else "stop"
                 else:  # SELL
                     pnl = (precio_entrada - precio_actual) * valor_punto
                     cerrar = precio_actual <= take or precio_actual >= stop
-                    motivo = "WIN" if precio_actual <= take else "LOSS"
+                    nivel_alcanzado = "take" if precio_actual <= take else "stop"
 
                 if not cerrar:
                     continue
 
+                # El motivo refleja el RESULTADO, no el nivel: con break-even/
+                # trailing un stop puede saltar por encima de la entrada y la
+                # op gana — etiquetarla LOSS contaminaba las stats de
+                # estrategia que ATLASProfesor escribe en la Wiki.
+                motivo = "WIN" if pnl > 0 else "LOSS"
+
                 # Slippage: pts adversos entre el nivel teórico que disparó el
                 # cierre y el precio real de salida (positivo = peor que el nivel)
-                nivel_teorico = take if motivo == "WIN" else stop
+                nivel_teorico = take if nivel_alcanzado == "take" else stop
                 slippage = ((nivel_teorico - precio_actual) if direccion == "BUY"
                             else (precio_actual - nivel_teorico))
 
-                razon_cierre = f"[Guardia] Precio {precio_actual:,.2f} alcanzó {motivo}"
+                razon_cierre = (f"[Guardia] Precio {precio_actual:,.2f} alcanzó "
+                                f"{nivel_alcanzado} ({motivo})")
                 cerrar_trade_autonomo(trade_id, precio_actual, pnl, motivo, razon_cierre,
                                       slippage_pts=round(slippage, 2))
                 self._encolar_cierre_ib(trade_id, direccion)
@@ -1127,17 +1134,22 @@ class BackgroundEngine:
                 if direccion == "BUY":
                     pnl = (precio_actual - precio_entrada) * valor_punto
                     cerrar = precio_actual >= take or precio_actual <= stop
-                    motivo = "WIN" if precio_actual >= take else "LOSS"
+                    nivel_alcanzado = "take" if precio_actual >= take else "stop"
                     condicion = (f"precio {precio_actual:,.2f} >= take {take:,.2f} "
                                  f"o <= stop {stop:,.2f}")
                 else:  # SELL
                     pnl = (precio_entrada - precio_actual) * valor_punto
                     cerrar = precio_actual <= take or precio_actual >= stop
-                    motivo = "WIN" if precio_actual <= take else "LOSS"
+                    nivel_alcanzado = "take" if precio_actual <= take else "stop"
                     condicion = (f"precio {precio_actual:,.2f} <= take {take:,.2f} "
                                  f"o >= stop {stop:,.2f}")
 
-                razon_cierre = f"Precio {precio_actual:,.2f} alcanzó {motivo}"
+                # Motivo = RESULTADO (no el nivel): un stop movido a break-even
+                # o trailing puede cerrar en positivo — etiquetarlo LOSS
+                # contaminaba las stats de estrategia de la Wiki.
+                motivo = "WIN" if pnl > 0 else "LOSS"
+                razon_cierre = (f"Precio {precio_actual:,.2f} alcanzó "
+                                f"{nivel_alcanzado} ({motivo})")
 
                 # Trailing stop — umbral desde experimentador
                 umbral_trailing = self._trailing_nivel.get(trade_id, 100)
@@ -1331,7 +1343,7 @@ class BackgroundEngine:
                     # los cierres inteligentes (Auto-*) no tienen nivel teórico.
                     slippage = None
                     if motivo in ("WIN", "LOSS"):
-                        nivel_teorico = take if motivo == "WIN" else stop
+                        nivel_teorico = take if nivel_alcanzado == "take" else stop
                         slippage = round(
                             (nivel_teorico - precio_actual) if direccion == "BUY"
                             else (precio_actual - nivel_teorico), 2)
@@ -1664,6 +1676,16 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        self._scheduler.add_job(
+            self._ejecutar_registro_cambios,
+            trigger="cron",
+            hour=9, minute=15,       # después del estudio de mercado
+            timezone="UTC",
+            id="registro_cambios",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         next_sun = _next_sunday_13utc()
         self._scheduler.add_job(
             self._generar_reporte_semanal,
@@ -1742,6 +1764,16 @@ class BackgroundEngine:
             descubrir()
         except Exception as exc:
             logger.warning("descubridor_patrones: %s", exc)
+
+    def _ejecutar_registro_cambios(self):
+        """Registra los commits nuevos del repo en Wiki/cambios-del-sistema.md
+        con snapshot de rendimiento — permite correlacionar cambios del código
+        con cambios en los resultados."""
+        try:
+            from tools.registrar_cambios import registrar
+            registrar()
+        except Exception as exc:
+            logger.warning("registrar_cambios: %s", exc)
 
     def _ejecutar_evaluar_filtros(self):
         """Mide cada filtro de entrada contra las señales contrafactuales
