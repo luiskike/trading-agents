@@ -798,7 +798,7 @@ class BackgroundEngine:
                                 (fill["precio_fill"], trade_id)
                             )
                         logger.info(
-                            "IB fill: %s @ %,.2f comision=$%.2f (op #%d)",
+                            "IB fill: %s @ %.2f comision=$%.2f (op #%d)",
                             senal, fill["precio_fill"], fill["comision"], trade_id)
                     else:
                         logger.warning(

@@ -55,11 +55,13 @@ class TrailingExperimentador:
             bucket["max_ganancia_total_pts"] = round(
                 bucket["max_ganancia_total_pts"] + max(0.0, max_ganancia), 2)
 
-            # % de la ganancia máxima que se capturó (promedio acumulado)
-            pnl_pts = pnl / 2.0  # MNQ ~$2/punto
+            # % de la ganancia máxima que se capturó (acumulado / acumulado).
+            # Antes dividía el PnL de UNA op entre el máximo ACUMULADO de todas
+            # — métrica sin sentido. Ahora usa el PnL total acumulado en pts.
+            pnl_pts_acc = bucket["pnl_total"] / 2.0  # MNQ ~$2/punto
             max_pts_acc = bucket["max_ganancia_total_pts"]
             bucket["ganancia_capturada_pct"] = round(
-                (pnl_pts / max_pts_acc * 100) if max_pts_acc > 0 else 0.0, 1)
+                (pnl_pts_acc / max_pts_acc * 100) if max_pts_acc > 0 else 0.0, 1)
 
             res[key] = bucket
             ts["resultados"] = res
