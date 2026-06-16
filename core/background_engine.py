@@ -131,6 +131,7 @@ def _leer_apex_shadow() -> dict:
         "trailing": float(sh.get("trailing_drawdown", 2000)),
         "dll": float(sh.get("daily_loss_limit", 1000)),
         "lock_buffer": float(sh.get("lock_buffer", 100)),
+        "consistencia_pct": float(sh.get("consistencia_pct", 0.30)),
     }
 
 def _estado_flat(now_et: datetime | None = None) -> dict:
@@ -2092,14 +2093,20 @@ class BackgroundEngine:
             if sh.get("activo"):
                 snap = apex_shadow_recalcular(
                     cuenta=sh["cuenta"], trailing=sh["trailing"],
-                    dll=sh["dll"], lock_buffer=sh["lock_buffer"])
+                    dll=sh["dll"], lock_buffer=sh["lock_buffer"],
+                    consistencia_pct=sh["consistencia_pct"])
+                cons = (f"{snap['mejor_dia_pct']:.0%}"
+                        if snap["mejor_dia_pct"] is not None else "n/a")
                 logger.info(
                     "Apex-sombra: equity $%.0f (objetivo +$3000, progreso $%+.0f) | "
                     "margen al trailing $%.0f (mín histórico $%.0f) | "
-                    "breaches trailing=%d, DLL=%d",
+                    "breaches trailing=%d, DLL=%d | consistencia mejor día=%s "
+                    "(límite %.0f%%) %s",
                     snap["equity"], snap["progreso_objetivo"],
                     snap["margen_trailing"], snap["min_margen_historico"] or 0,
-                    snap["breaches_trailing"], snap["breaches_dll"])
+                    snap["breaches_trailing"], snap["breaches_dll"],
+                    cons, snap["consistencia_pct_limite"] * 100,
+                    "OK" if snap["consistencia_ok"] else "⚠ VIOLA")
                 self._alertar_apex_shadow_breach(snap)
         except Exception as exc:
             logger.warning("apex_shadow_recalcular: %s", exc)
@@ -2116,10 +2123,13 @@ class BackgroundEngine:
         de trailing/DLL que tendría una cuenta Apex. Deduplicado por DB para no
         repetir en cada barrido ni tras reinicios. No impone nada."""
         try:
-            total = int(snap["breaches_trailing"]) + int(snap["breaches_dll"])
+            viola_cons = 0 if snap.get("consistencia_ok", True) else 1
+            total = (int(snap["breaches_trailing"]) + int(snap["breaches_dll"])
+                     + viola_cons)
             if total <= 0:
                 return
-            firma = f"tr={snap['breaches_trailing']},dll={snap['breaches_dll']}"
+            firma = (f"tr={snap['breaches_trailing']},dll={snap['breaches_dll']},"
+                     f"cons={viola_cons}")
             with connect() as conn:
                 ya = conn.execute(
                     "SELECT 1 FROM activity_log WHERE tipo='APEX_SHADOW' "
@@ -2127,15 +2137,21 @@ class BackgroundEngine:
                 ).fetchone()
             if ya:
                 return
+            cons_txt = ("" if not viola_cons else
+                        f" | consistencia VIOLADA (mejor día "
+                        f"{snap['mejor_dia_pct']:.0%} > {snap['consistencia_pct_limite']:.0%})")
             logger.warning(
-                "[Apex-sombra] Con reglas Apex, ATLAS habría tenido %d breach(es) "
-                "(trailing=%d, DLL=%d). NO se impone nada (modo sombra) — registrado "
-                "para aprendizaje. Ver Wiki/plan-transicion-apex.",
-                total, snap["breaches_trailing"], snap["breaches_dll"])
+                "[Apex-sombra] Con reglas Apex, ATLAS habría tenido %d señal(es) de "
+                "riesgo (trailing=%d, DLL=%d, consistencia=%d). NO se impone nada "
+                "(modo sombra) — registrado para aprendizaje%s. Ver "
+                "Wiki/plan-transicion-apex.",
+                total, snap["breaches_trailing"], snap["breaches_dll"],
+                viola_cons, cons_txt)
             log_actividad(
                 "APEX_SHADOW", "ATLAS",
-                f"Breaches sombra Apex: trailing={snap['breaches_trailing']}, "
-                f"DLL={snap['breaches_dll']} | equity ${snap['equity']:.0f}",
+                f"Riesgo sombra Apex: trailing={snap['breaches_trailing']}, "
+                f"DLL={snap['breaches_dll']}, consistencia={viola_cons} | "
+                f"equity ${snap['equity']:.0f}",
                 {"firma": firma, "snap": snap})
         except Exception as exc:
             logger.debug("_alertar_apex_shadow_breach: %s", exc)

@@ -799,7 +799,8 @@ def _mfe_mae_pts(conn, direccion: str, entrada: float,
 
 
 def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
-                           dll: float = 1000.0, lock_buffer: float = 100.0) -> dict:
+                           dll: float = 1000.0, lock_buffer: float = 100.0,
+                           consistencia_pct: float = 0.30) -> dict:
     """Recalcula toda la curva sombra y persiste una fila por operación en
     apex_shadow_trades. Idempotente (INSERT OR REPLACE). Devuelve el snapshot
     actual. O(n) sobre las ops autónomas cerradas — barato (~decenas).
@@ -881,6 +882,22 @@ def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
             peak = max(peak_intra, equity_after)
 
     threshold_actual = min(peak - trailing, techo)
+
+    # Regla de CONSISTENCIA (payout Apex): ningún día puede aportar más del
+    # consistencia_pct del profit total. Solo es relevante en profit neto.
+    profit_total = round(equity - cuenta, 2)
+    mejor_dia = max(daily.values()) if daily else 0.0
+    mejor_dia_fecha = max(daily, key=daily.get) if daily else None
+    if profit_total > 0 and mejor_dia > 0:
+        mejor_dia_pct = round(mejor_dia / profit_total, 4)
+        consistencia_ok = mejor_dia_pct <= consistencia_pct
+        dias_violan = sorted(
+            [d for d, p in daily.items() if p > 0 and p > consistencia_pct * profit_total])
+    else:
+        mejor_dia_pct = None          # aún sin profit neto → N/A
+        consistencia_ok = True
+        dias_violan = []
+
     return {
         "cuenta": cuenta,
         "equity": round(equity, 2),
@@ -891,8 +908,15 @@ def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
         "breaches_trailing": breaches_tr,
         "breaches_dll": breaches_dll,
         "objetivo": round(cuenta + 3000, 2),
-        "progreso_objetivo": round(equity - cuenta, 2),
+        "progreso_objetivo": profit_total,
         "n_ops": len(rows),
+        "n_dias": len(daily),
+        "consistencia_pct_limite": consistencia_pct,
+        "mejor_dia_pnl": round(mejor_dia, 2),
+        "mejor_dia_fecha": mejor_dia_fecha,
+        "mejor_dia_pct": mejor_dia_pct,
+        "consistencia_ok": consistencia_ok,
+        "dias_violan_consistencia": dias_violan,
     }
 
 

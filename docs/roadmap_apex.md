@@ -182,6 +182,9 @@ Cada fase tiene una **compuerta**: no se pasa a la siguiente sin cumplirla.
       (MAE); MFE/MAE de ops con slippage anómalo se acotan al bracket. Hallazgo:
       con el método realista el trailing pasa de 0 a **1 breach** (OP#55 por $37)
       + 1 breach DLL (OP#34) en 69 ops.
+- [x] **Monitor de consistencia** (2026-06-16): la sombra calcula el % del profit
+      total que aporta el mejor día (regla payout Apex >30%). Hallazgo: mejor día
+      = 109% del profit total (4 días violan) → profit demasiado concentrado.
 - [ ] Cambiar producción a modo `transicion` (sin overnight, flat 14:45,
       drawdown 5%).
 - [ ] Añadir el auto-flatten por DLL/drawdown cuando se pase a imponer (Fase 4).
