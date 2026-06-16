@@ -8,7 +8,7 @@ from datetime import datetime, timezone, timedelta
 from collections import defaultdict
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from data.db import connect
+from data.db import connect, PNL_NORMALIZADO_SQL
 
 logger = logging.getLogger("ATLAS")
 
@@ -47,7 +47,8 @@ def _trades_periodo(dias: int | None = 7, autonomas: bool | None = None,
         if autonomas is True:
             rows = conn.execute(
                 "SELECT id, fecha_apertura, fecha_cierre, direccion, precio_entrada, "
-                "precio_salida, pnl, motivo_cierre, estrategia_principal, stop, take "
+                f"precio_salida, {PNL_NORMALIZADO_SQL}, motivo_cierre, "
+                "estrategia_principal, stop, take "
                 "FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
                 "AND fecha_apertura >= ? AND pnl IS NOT NULL ORDER BY fecha_apertura",
                 (since,)
@@ -65,7 +66,8 @@ def _trades_periodo(dias: int | None = 7, autonomas: bool | None = None,
         else:
             rows = conn.execute(
                 "SELECT id, fecha_apertura, fecha_cierre, direccion, precio_entrada, "
-                "precio_salida, pnl, motivo_cierre, estrategia_principal, stop, take "
+                f"precio_salida, {PNL_NORMALIZADO_SQL}, motivo_cierre, "
+                "estrategia_principal, stop, take "
                 "FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
                 "AND pnl IS NOT NULL ORDER BY fecha_apertura"
             ).fetchall()

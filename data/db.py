@@ -9,6 +9,40 @@ _tablas_creadas = False  # evita llamadas redundantes dentro del mismo proceso
 
 logger = logging.getLogger(__name__)
 
+# Un cierre cuyo |slippage| supera este umbral NO refleja el bracket previsto:
+# normalmente es un windfall/desastre por un hueco de monitoreo (el motor no
+# evaluó el take/stop a tiempo y el precio se fugó del nivel). Su PnL realizado
+# es real para la cuenta, pero NO es alpha de la estrategia y contamina la
+# expectativa. Ver trade #76 (2026-06-12, +809pts sobre take por finde sin
+# monitoreo). PNL_NORMALIZADO_SQL devuelve el PnL "al nivel teórico del bracket"
+# (descontando ese slippage anómalo) para usarlo en métricas de rendimiento.
+SLIPPAGE_ANOMALO_PTS = 150.0
+VALOR_PUNTO_MNQ = 2.0   # $/punto/contrato
+
+# slippage_pts = pts adversos entre nivel teórico y precio real (positivo=peor).
+# pnl_normalizado = pnl + slippage_pts * valor_punto  → lleva el resultado al
+# nivel del bracket tanto si el slippage fue a favor (windfall) como en contra.
+PNL_NORMALIZADO_SQL = (
+    "CASE WHEN slippage_pts IS NOT NULL "
+    f"AND ABS(slippage_pts) > {SLIPPAGE_ANOMALO_PTS} "
+    f"THEN pnl + slippage_pts * {VALOR_PUNTO_MNQ} * COALESCE(tamano, 1) "
+    "ELSE pnl END"
+)
+
+
+def es_slippage_anomalo(slippage_pts) -> bool:
+    return slippage_pts is not None and abs(float(slippage_pts)) > SLIPPAGE_ANOMALO_PTS
+
+
+def pnl_normalizado(pnl, slippage_pts, tamano=1) -> float:
+    """PnL al nivel teórico del bracket, descontando slippage de ejecución
+    anómalo (windfall/desastre por hueco de monitoreo). Para métricas de
+    expectativa/PF; NO para equity realizado de la cuenta."""
+    pnl = float(pnl or 0)
+    if es_slippage_anomalo(slippage_pts):
+        return pnl + float(slippage_pts) * VALOR_PUNTO_MNQ * float(tamano or 1)
+    return pnl
+
 
 def connect():
     conn = sqlite3.connect(DB_PATH, timeout=30)
