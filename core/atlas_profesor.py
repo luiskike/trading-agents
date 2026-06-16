@@ -703,16 +703,19 @@ class ATLASProfesor:
 
             equity = d["equity_after"]; cuenta = d["cuenta"]
             margen = d["dist_threshold"]; objetivo = cuenta + 3000
+            mfe = d.get("mfe_pts") or 0.0; mae = d.get("mae_pts") or 0.0
             estado_tr = "❌ BREACH (eliminada)" if d["breach_trailing"] else "✅ ok"
             estado_dll = "❌ BREACH" if d["breach_dll"] else "✅ ok"
             return (
-                f"> Medición no impositiva: qué riesgo tendría esto en una cuenta "
-                f"Apex ${cuenta:,.0f}.\n"
+                f"> Medición no impositiva (trailing INTRADÍA con MFE/MAE): qué "
+                f"riesgo tendría esto en una cuenta Apex ${cuenta:,.0f}.\n"
                 f"- Equity sombra tras la op: ${equity:,.2f} "
                 f"(objetivo ${objetivo:,.0f}, progreso ${equity - cuenta:+,.2f})\n"
-                f"- Pico alcanzado: ${d['peak']:,.2f} | Umbral de eliminación "
-                f"(trailing): ${d['threshold']:,.2f}\n"
-                f"- Margen al trailing drawdown: ${margen:,.2f} {estado_tr}\n"
+                f"- Excursión intradía: +{mfe:.0f} pts favorable / −{mae:.0f} pts adversa\n"
+                f"- Pico intradía (incl. no realizado): ${d['peak']:,.2f} | Umbral de "
+                f"eliminación (trailing): ${d['threshold']:,.2f}\n"
+                f"- Margen mínimo al trailing (punto más bajo intradía): "
+                f"${margen:,.2f} {estado_tr}\n"
                 f"- Pérdida acumulada del día (daily loss): ${d['daily_loss']:,.2f} "
                 f"{estado_dll}"
             )

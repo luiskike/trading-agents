@@ -263,9 +263,17 @@ def crear_tablas():
                 breach_trailing INTEGER DEFAULT 0,
                 breach_dll      INTEGER DEFAULT 0,
                 cuenta          REAL,
-                creado          TEXT
+                creado          TEXT,
+                mfe_pts         REAL,
+                mae_pts         REAL
             );
         """)
+        cols = [r[1] for r in conn.execute(
+            "PRAGMA table_info(apex_shadow_trades)").fetchall()]
+        if "mfe_pts" not in cols:
+            conn.execute("ALTER TABLE apex_shadow_trades ADD COLUMN mfe_pts REAL")
+        if "mae_pts" not in cols:
+            conn.execute("ALTER TABLE apex_shadow_trades ADD COLUMN mae_pts REAL")
     _tablas_creadas = True
     logger.debug("Tablas OK en: %s", DB_PATH)
 
@@ -750,14 +758,60 @@ def _apex_session_key(fecha_cierre_iso: str) -> str:
         return (fecha_cierre_iso or "")[:10]
 
 
+def _utc_a_et_md(ts: str) -> str:
+    """Convierte timestamp UTC de trades al formato de market_data (ET -04:00).
+    market_data guarda '2026-06-02 10:06:00-04:00'; SQLite compara lexicográfico."""
+    try:
+        dt = datetime.fromisoformat(ts.replace("T", " "))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        et = timezone(timedelta(hours=-4))
+        return dt.astimezone(et).strftime("%Y-%m-%d %H:%M:%S-04:00")
+    except Exception:
+        return ts
+
+
+def _mfe_mae_pts(conn, direccion: str, entrada: float,
+                 fecha_apertura: str, fecha_cierre: str,
+                 pnl_pts_fallback: float) -> tuple[float, float]:
+    """Excursión máxima favorable/adversa en PUNTOS durante la operación, desde
+    velas 1m de market_data. Si no hay datos (p.ej. tramo overnight sin velas),
+    cae al PnL realizado como aproximación conservadora."""
+    try:
+        ap = _utc_a_et_md(fecha_apertura)
+        ci = _utc_a_et_md(fecha_cierre)
+        row = conn.execute(
+            "SELECT MAX(high), MIN(low) FROM market_data "
+            "WHERE interval='1m' AND timestamp >= ? AND timestamp <= ?",
+            (ap, ci)).fetchone()
+        hi = float(row[0]) if row and row[0] else 0.0
+        lo = float(row[1]) if row and row[1] else 0.0
+        if hi <= 0 or lo <= 0:
+            raise ValueError("sin velas 1m en el rango")
+        if direccion == "BUY":
+            mfe = max(0.0, hi - entrada); mae = max(0.0, entrada - lo)
+        else:
+            mfe = max(0.0, entrada - lo); mae = max(0.0, hi - entrada)
+        return round(mfe, 2), round(mae, 2)
+    except Exception:
+        # Fallback: usar el resultado realizado (mejor que nada)
+        return max(0.0, pnl_pts_fallback), max(0.0, -pnl_pts_fallback)
+
+
 def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
                            dll: float = 1000.0, lock_buffer: float = 100.0) -> dict:
     """Recalcula toda la curva sombra y persiste una fila por operación en
     apex_shadow_trades. Idempotente (INSERT OR REPLACE). Devuelve el snapshot
-    actual. O(n) sobre las ops autónomas cerradas — barato (~decenas)."""
+    actual. O(n) sobre las ops autónomas cerradas — barato (~decenas).
+
+    Trailing INTRADÍA (estilo Apex): el pico de equity incluye la ganancia NO
+    realizada (MFE) y el umbral de eliminación se compara contra la pérdida NO
+    realizada (MAE), no solo contra el cierre. Orden intrabar conservador: se
+    asume favorable→adverso (el pico sube primero, dando el umbral más exigente)."""
     with connect() as conn:
         rows = conn.execute(
-            f"SELECT id, fecha_cierre, {PNL_NORMALIZADO_SQL} AS pnl_n "
+            f"SELECT id, fecha_apertura, fecha_cierre, direccion, precio_entrada, "
+            f"tamano, {PNL_NORMALIZADO_SQL} AS pnl_n, slippage_pts, stop, take "
             "FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
             "AND pnl IS NOT NULL ORDER BY fecha_cierre ASC, id ASC"
         ).fetchall()
@@ -771,39 +825,60 @@ def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
         min_margen = None
         ahora = datetime.utcnow().isoformat()
 
-        for tid, fcierre, pnl_n in rows:
+        for (tid, fap, fcierre, direccion, entrada, tamano, pnl_n,
+             slippage, stop, take) in rows:
             pnl_n = float(pnl_n or 0.0)
-            # Umbral ANTES de aplicar esta operación (trailing sobre el pico previo)
-            threshold = min(peak - trailing, techo)
+            entrada = float(entrada or 0.0)
+            valor_punto = VALOR_PUNTO_MNQ * float(tamano or 1)
+
+            if es_slippage_anomalo(slippage):
+                # Windfall/desastre por hueco de monitoreo (p.ej. OP#76 sobre el
+                # finde): el rango de market_data abarca el hueco y NO representa
+                # lo que pasaría intradía. Acotar al bracket previsto (take/stop).
+                mfe_pts = abs(float(take or entrada) - entrada)
+                mae_pts = abs(entrada - float(stop or entrada))
+            else:
+                mfe_pts, mae_pts = _mfe_mae_pts(
+                    conn, direccion, entrada, fap, fcierre,
+                    pnl_n / valor_punto if valor_punto else 0.0)
+            mfe_usd = mfe_pts * valor_punto
+            mae_usd = mae_pts * valor_punto
+
+            # Pico INTRADÍA: incluye la ganancia no realizada (MFE) → sube el umbral
+            peak_intra = max(peak, equity + mfe_usd)
+            threshold = min(peak_intra - trailing, techo)
+            # Punto más bajo INTRADÍA (pérdida no realizada, MAE) — lo que el
+            # trailing realmente pone a prueba durante la operación
+            low_intra = equity - mae_usd
             equity_after = equity + pnl_n
-            # Daily loss de la sesión a la que pertenece el cierre
+
             skey = _apex_session_key(fcierre)
             daily[skey] = daily.get(skey, 0.0) + pnl_n
             daily_loss = daily[skey]
-            # Breach trailing: el equity tras la op cae a/por debajo del umbral
-            breach_tr = 1 if equity_after <= threshold else 0
+
+            breach_tr = 1 if low_intra <= threshold else 0
             breach_dll = 1 if daily_loss <= -dll else 0
             breaches_tr += breach_tr
             breaches_dll += breach_dll
-            margen = round(equity_after - threshold, 2)
+            # Margen = lo más cerca que estuvo el equity intradía del umbral
+            margen = round(low_intra - threshold, 2)
             if min_margen is None or margen < min_margen:
                 min_margen = margen
-            # Pico que se muestra = máximo incluyendo esta op (el umbral, en cambio,
-            # se evaluó contra el pico PREVIO, que es lo correcto para el breach).
-            peak_post = max(peak, equity_after)
 
             conn.execute(
                 "INSERT OR REPLACE INTO apex_shadow_trades "
                 "(trade_id, fecha_cierre, pnl, equity_after, peak, threshold, "
-                " dist_threshold, daily_loss, breach_trailing, breach_dll, cuenta, creado) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                " dist_threshold, daily_loss, breach_trailing, breach_dll, cuenta, "
+                " creado, mfe_pts, mae_pts) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (tid, fcierre, round(pnl_n, 2), round(equity_after, 2),
-                 round(peak_post, 2), round(threshold, 2), margen, round(daily_loss, 2),
-                 breach_tr, breach_dll, cuenta, ahora)
+                 round(peak_intra, 2), round(threshold, 2), margen,
+                 round(daily_loss, 2), breach_tr, breach_dll, cuenta, ahora,
+                 mfe_pts, mae_pts)
             )
             # Actualizar curva para la siguiente op
             equity = equity_after
-            peak = peak_post
+            peak = max(peak_intra, equity_after)
 
     threshold_actual = min(peak - trailing, techo)
     return {
@@ -825,7 +900,7 @@ def apex_shadow_de_trade(trade_id: int) -> dict | None:
     with connect() as conn:
         r = conn.execute(
             "SELECT trade_id, pnl, equity_after, peak, threshold, dist_threshold, "
-            "daily_loss, breach_trailing, breach_dll, cuenta "
+            "daily_loss, breach_trailing, breach_dll, cuenta, mfe_pts, mae_pts "
             "FROM apex_shadow_trades WHERE trade_id=?", (trade_id,)
         ).fetchone()
     if not r:
@@ -834,6 +909,7 @@ def apex_shadow_de_trade(trade_id: int) -> dict | None:
         "trade_id": r[0], "pnl": r[1], "equity_after": r[2], "peak": r[3],
         "threshold": r[4], "dist_threshold": r[5], "daily_loss": r[6],
         "breach_trailing": bool(r[7]), "breach_dll": bool(r[8]), "cuenta": r[9],
+        "mfe_pts": r[10], "mae_pts": r[11],
     }
 
 

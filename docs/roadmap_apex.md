@@ -176,11 +176,15 @@ Cada fase tiene una **compuerta**: no se pasa a la siguiente sin cumplirla.
       `data/db.py` recalcula la curva de equity $50K, registra por operación el
       trailing drawdown y daily loss (tabla `apex_shadow_trades` + sección en la
       nota Obsidian de cada op + log `APEX_SHADOW`). No impone nada. Config
-      `apex_shadow`. Primer hallazgo: 0 breaches trailing, 1 breach DLL en 69 ops.
+      `apex_shadow`.
+- [x] **Trailing INTRADÍA con MFE/MAE** (2026-06-16): el pico incluye la ganancia
+      no realizada (MFE) y el umbral se compara contra la pérdida no realizada
+      (MAE); MFE/MAE de ops con slippage anómalo se acotan al bracket. Hallazgo:
+      con el método realista el trailing pasa de 0 a **1 breach** (OP#55 por $37)
+      + 1 breach DLL (OP#34) en 69 ops.
 - [ ] Cambiar producción a modo `transicion` (sin overnight, flat 14:45,
       drawdown 5%).
-- [ ] Refinar el trailing sombra con extremos intradía (MFE/MAE) y añadir el
-      auto-flatten por DLL/drawdown cuando se pase a imponer (Fase 4).
+- [ ] Añadir el auto-flatten por DLL/drawdown cuando se pase a imponer (Fase 4).
 - [ ] Marcar/excluir windfalls y medir **expectativa limpia** por estrategia y
       por régimen.
 - **Compuerta:** ≥150–200 operaciones bajo estas reglas con **PF ≥ 1.2** y
