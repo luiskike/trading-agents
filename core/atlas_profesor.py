@@ -723,6 +723,31 @@ class ATLASProfesor:
             logger.debug("_seccion_apex_shadow error: %s", exc)
             return "- Datos de sombra no disponibles"
 
+    def _resumen_apex_shadow(self) -> str:
+        """Estado global de la cuenta Apex sombra para el resumen diario — así el
+        cerebro ve cada día cómo le iría bajo reglas Apex (Etapa 2, modo sombra)."""
+        try:
+            from data.db import apex_shadow_recalcular
+            s = apex_shadow_recalcular()
+            cons = (f"{s['mejor_dia_pct']:.0%}" if s["mejor_dia_pct"] is not None
+                    else "n/a")
+            cons_estado = "✅" if s["consistencia_ok"] else "⚠️ viola"
+            return (
+                f"> Medición no impositiva (cuenta Apex ${s['cuenta']:,.0f}). "
+                f"Ver [[Wiki/plan-transicion-apex]].\n"
+                f"| Métrica | Valor |\n|---|---|\n"
+                f"| Equity sombra | ${s['equity']:,.2f} (objetivo ${s['objetivo']:,.0f}) |\n"
+                f"| Progreso al objetivo | ${s['progreso_objetivo']:+,.2f} de +$3,000 |\n"
+                f"| Margen al trailing | ${s['margen_trailing']:,.2f} "
+                f"(mín histórico ${s['min_margen_historico'] or 0:,.2f}) |\n"
+                f"| Breaches trailing / DLL | {s['breaches_trailing']} / {s['breaches_dll']} |\n"
+                f"| Consistencia (mejor día) | {cons} de {s['consistencia_pct_limite']:.0%} "
+                f"límite {cons_estado} |\n"
+            )
+        except Exception as exc:
+            logger.debug("_resumen_apex_shadow: %s", exc)
+            return "_Estado sombra no disponible._"
+
     # ── tabla de patrones ────────────────────────────────────────────────────
 
     def _actualizar_historial_patrones(self, trade: dict, regimen: str,
@@ -883,11 +908,15 @@ class ATLASProfesor:
 ## Lección del día
 {leccion}
 
+## Estado Apex (sombra)
+{self._resumen_apex_shadow()}
+
 ## Para mañana
 - Rango NQ hoy: {self._rango_dia(hoy)}
 - Próxima sesión: revisar régimen y volumen a la apertura (9:30 ET)
 
 [[Sesiones/{hoy}]]
+[[Wiki/plan-transicion-apex]]
 """
         ruta = self._vault / "Sesiones" / f"{hoy}-resumen-diario.md"
         ruta.parent.mkdir(parents=True, exist_ok=True)
