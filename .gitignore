@@ -15,6 +15,7 @@ storage/validar_obsidian_state.json
 storage/cambios_state.json
 storage/comportamiento_mercado.json
 storage/evaluacion_filtros.json
+storage/meta_auc_historia.json
 storage/retrain_lstm_8y.log
 storage/backups/
 

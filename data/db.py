@@ -274,6 +274,14 @@ def crear_tablas():
             conn.execute("ALTER TABLE apex_shadow_trades ADD COLUMN mfe_pts REAL")
         if "mae_pts" not in cols:
             conn.execute("ALTER TABLE apex_shadow_trades ADD COLUMN mae_pts REAL")
+        # Features PRE-trade (estado de riesgo conocido AL ENTRAR) para alimentar
+        # el meta-modelo sin look-ahead. Ver training/meta_auc_tracker.py.
+        if "margen_pre" not in cols:
+            conn.execute("ALTER TABLE apex_shadow_trades ADD COLUMN margen_pre REAL")
+        if "daily_loss_pre" not in cols:
+            conn.execute("ALTER TABLE apex_shadow_trades ADD COLUMN daily_loss_pre REAL")
+        if "progreso_pre" not in cols:
+            conn.execute("ALTER TABLE apex_shadow_trades ADD COLUMN progreso_pre REAL")
     _tablas_creadas = True
     logger.debug("Tablas OK en: %s", DB_PATH)
 
@@ -854,6 +862,11 @@ def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
             equity_after = equity + pnl_n
 
             skey = _apex_session_key(fcierre)
+            # Estado PRE-trade (features sin look-ahead para el meta-modelo)
+            threshold_pre = min(peak - trailing, techo)
+            margen_pre = round(equity - threshold_pre, 2)
+            daily_loss_pre = round(daily.get(skey, 0.0), 2)
+            progreso_pre = round(equity - cuenta, 2)
             daily[skey] = daily.get(skey, 0.0) + pnl_n
             daily_loss = daily[skey]
 
@@ -870,12 +883,12 @@ def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
                 "INSERT OR REPLACE INTO apex_shadow_trades "
                 "(trade_id, fecha_cierre, pnl, equity_after, peak, threshold, "
                 " dist_threshold, daily_loss, breach_trailing, breach_dll, cuenta, "
-                " creado, mfe_pts, mae_pts) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " creado, mfe_pts, mae_pts, margen_pre, daily_loss_pre, progreso_pre) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (tid, fcierre, round(pnl_n, 2), round(equity_after, 2),
                  round(peak_intra, 2), round(threshold, 2), margen,
                  round(daily_loss, 2), breach_tr, breach_dll, cuenta, ahora,
-                 mfe_pts, mae_pts)
+                 mfe_pts, mae_pts, margen_pre, daily_loss_pre, progreso_pre)
             )
             # Actualizar curva para la siguiente op
             equity = equity_after

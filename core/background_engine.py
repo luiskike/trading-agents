@@ -1985,9 +1985,34 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        self._scheduler.add_job(
+            self._ejecutar_meta_auc_tracker,
+            trigger="cron",
+            day_of_week="sun",
+            hour=14, minute=0,       # después de evaluar_filtros (Etapa 3 sombra)
+            id="meta_auc_tracker_semanal",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         logger.info("Scheduler iniciado. Ciclo cada 60s | Velas 1h cada hora.")
         logger.info("Job reporte semanal: domingos 13:00 UTC | proximo: %s", next_sun.strftime("%Y-%m-%d %H:%M UTC"))
         self._scheduler.start()
+
+    def _ejecutar_meta_auc_tracker(self):
+        """Etapa 3 (sombra): mide la evolución del AUC del meta-modelo apex_safe
+        a medida que crecen los trades en vivo. Registra historia + nota Obsidian."""
+        try:
+            from training.meta_auc_tracker import evaluar_y_registrar
+            s = evaluar_y_registrar()
+            auc = s.get("auc_apex_safe")
+            logger.info(
+                "Meta-AUC tracker: n=%d, AUC apex_safe=%s, gate(0.55)=%s",
+                s.get("n_trades", 0),
+                f"{auc:.3f}" if isinstance(auc, (int, float)) else "n/a",
+                "SÍ" if s.get("supera_gate") else "no")
+        except Exception as exc:
+            logger.warning("meta_auc_tracker: %s", exc)
 
     def _generar_reporte_semanal(self):
         try:
