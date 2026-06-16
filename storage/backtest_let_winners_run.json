@@ -1,0 +1,49 @@
+{
+  "generado": "2026-06-16T01:13:03.509141",
+  "config": {
+    "K_STOP": 1.5,
+    "ATR_LEN": 14,
+    "EMA_LEN": 50,
+    "valor_punto": 2.0,
+    "timeframe": "1h",
+    "entradas": "cruce EMA50 al alza (largo)",
+    "n_senales": 25962
+  },
+  "resultados": {
+    "A_take_fijo_1:1": {
+      "n_ops": 25962,
+      "win_rate_pct": 51.31,
+      "profit_factor": 1.0649,
+      "pnl_total_usd": 113294.82,
+      "expectativa_usd": 4.36,
+      "avg_win_usd": 139.49,
+      "avg_loss_usd": -138.03,
+      "max_drawdown_usd": 59560.64
+    },
+    "B_take_fijo_1:3": {
+      "n_ops": 25962,
+      "win_rate_pct": 27.34,
+      "profit_factor": 1.1135,
+      "pnl_total_usd": 298339.53,
+      "expectativa_usd": 11.49,
+      "avg_win_usd": 412.16,
+      "avg_loss_usd": -139.3,
+      "max_drawdown_usd": 176895.6
+    },
+    "C_trailing_ATR": {
+      "n_ops": 25962,
+      "win_rate_pct": 37.36,
+      "profit_factor": 1.2449,
+      "pnl_total_usd": 350390.72,
+      "expectativa_usd": 13.5,
+      "avg_win_usd": 183.62,
+      "avg_loss_usd": -87.98,
+      "max_drawdown_usd": 73888.83
+    }
+  },
+  "barras_promedio": {
+    "A_take_fijo_1:1": 7.5,
+    "B_take_fijo_1:3": 17.3,
+    "C_trailing_ATR": 9.7
+  }
+}

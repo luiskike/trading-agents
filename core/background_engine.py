@@ -933,6 +933,117 @@ class BackgroundEngine:
         else:
             self._check_trades_alerta_enviada = False
 
+    def _reconciliar_trades_al_arranque(self):
+        """Cierra al NIVEL TEÓRICO cualquier posición abierta cuyo take/stop se
+        cruzó mientras el motor estuvo caído.
+
+        El Guardia normal (check_stops_basico) cierra al precio ACTUAL. Si el
+        motor estuvo apagado mientras el precio se fugaba del bracket (p. ej. un
+        fin de semana sin monitoreo), al reiniciar el Guardia embolsaría todo el
+        movimiento como windfall/desastre — exactamente lo que pasó con el trade
+        #76 (+809pts sobre el take). Esta reconciliación reproduce las velas
+        históricas desde la apertura y cierra en el take/stop que se tocó
+        primero, con slippage 0 — el resultado que la operación habría tenido si
+        el motor no se hubiera caído.
+        """
+        try:
+            abiertos = obtener_trades_autonomos_abiertos()
+            if not abiertos:
+                return
+            for row in abiertos:
+                (trade_id, direccion, precio_entrada, stop, take, estrategia,
+                 fecha_apertura, _ctx, tamano) = row
+                try:
+                    self._reconciliar_un_trade(
+                        trade_id, direccion, float(precio_entrada), float(stop),
+                        float(take), estrategia, fecha_apertura, tamano)
+                except Exception as exc:
+                    logger.warning("Reconciliación trade #%s falló: %s", trade_id, exc)
+        except Exception as exc:
+            logger.error("reconciliar_trades_al_arranque error: %s", exc, exc_info=True)
+
+    def _reconciliar_un_trade(self, trade_id, direccion, precio_entrada, stop,
+                              take, estrategia, fecha_apertura, tamano):
+        # Apertura a datetime UTC
+        try:
+            ts_apertura = datetime.fromisoformat(str(fecha_apertura))
+            if ts_apertura.tzinfo is None:
+                ts_apertura = ts_apertura.replace(tzinfo=timezone.utc)
+            ts_apertura = ts_apertura.astimezone(timezone.utc)
+        except Exception:
+            return
+
+        # Velas desde la apertura: 1m si las hay, si no 1h
+        with connect() as conn:
+            velas = conn.execute(
+                "SELECT timestamp, high, low FROM market_data "
+                "WHERE interval='1m' ORDER BY timestamp ASC"
+            ).fetchall()
+            usado = "1m"
+            if not velas:
+                velas = conn.execute(
+                    "SELECT timestamp, high, low FROM market_data "
+                    "WHERE interval='1h' ORDER BY timestamp ASC"
+                ).fetchall()
+                usado = "1h"
+
+        for ts_raw, high, low in velas:
+            try:
+                ts = datetime.fromisoformat(str(ts_raw).replace(" ", "T", 1))
+                if ts.tzinfo is None:
+                    ts = ts.replace(tzinfo=timezone.utc)
+                ts = ts.astimezone(timezone.utc)
+            except Exception:
+                continue
+            if ts <= ts_apertura:
+                continue
+            high = float(high); low = float(low)
+
+            nivel = None
+            # Conservador: dentro de una vela evaluamos primero el lado adverso
+            # (stop) — no podemos saber el orden intrabar y no debemos inflar PnL.
+            if direccion == "BUY":
+                if low <= stop:
+                    nivel, precio_salida = "stop", stop
+                elif high >= take:
+                    nivel, precio_salida = "take", take
+            else:  # SELL
+                if high >= stop:
+                    nivel, precio_salida = "stop", stop
+                elif low <= take:
+                    nivel, precio_salida = "take", take
+            if nivel is None:
+                continue
+
+            valor_punto = self.VALOR_PUNTO_MNQ * float(tamano or 1) \
+                if hasattr(self, "VALOR_PUNTO_MNQ") else 2.0 * float(tamano or 1)
+            if direccion == "BUY":
+                pnl = (precio_salida - precio_entrada) * valor_punto
+            else:
+                pnl = (precio_entrada - precio_salida) * valor_punto
+            motivo = "WIN" if pnl > 0 else "LOSS"
+            razon = (f"[Reconciliación arranque] {nivel} cruzado a las "
+                     f"{ts.strftime('%Y-%m-%d %H:%M UTC')} (vela {usado}) "
+                     f"mientras el motor estaba caído — cerrado al nivel teórico")
+            cerrar_trade_autonomo(trade_id, precio_salida, pnl, motivo, razon,
+                                  slippage_pts=0.0)
+            try:
+                self._encolar_cierre_ib(trade_id, direccion)
+            except Exception:
+                pass
+            logger.warning(
+                "[RECONCILIACIÓN] Trade #%s %s cerrado al %s teórico %.2f "
+                "(cruzado %s mientras motor caído) | PnL %+.2f",
+                trade_id, direccion, nivel, precio_salida,
+                ts.strftime('%Y-%m-%d %H:%M'), pnl)
+            log_actividad(
+                "TRADE_CLOSE", estrategia or "ATLAS",
+                f"[Reconciliación] Op #{trade_id} cerrada al {nivel} teórico | "
+                f"{motivo} | PnL: {pnl:+.2f}",
+                {"trade_id": trade_id, "pnl": pnl, "motivo": motivo,
+                 "reconciliado": True})
+            return  # cerrado; siguiente trade
+
     def check_stops_basico(self):
         """Guardia mínima de stop/take — corre cada 20s, independiente del
         check_open_trades extendido.
@@ -1552,6 +1663,13 @@ class BackgroundEngine:
         # Descarga inicial de velas 1h antes de arrancar el scheduler
         logger.info("Descargando velas 1h iniciales (7 días)...")
         self.actualizar_velas_1h()
+
+        # Reconcilia posiciones cuyo take/stop se cruzó mientras el motor
+        # estuvo caído — cierra al nivel teórico, no al precio fugado (evita
+        # repetir el windfall del trade #76). Debe correr ANTES del scheduler
+        # para que el Guardia no vea primero el precio actual fugado.
+        logger.info("Reconciliando posiciones abiertas contra histórico...")
+        self._reconciliar_trades_al_arranque()
 
         self._scheduler.add_job(
             self.run_cycle,
