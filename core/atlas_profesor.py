@@ -416,6 +416,9 @@ class ATLASProfesor:
 ## Experimento Trailing Stop
 {self._seccion_trailing(trade["id"], pnl, direccion, precio_ent)}
 
+## Etapa 2 — Apex (sombra)
+{self._seccion_apex_shadow(trade["id"])}
+
 ## Tags
 #{direccion} #{resultado} #{regimen} #{motivo}
 
@@ -683,6 +686,39 @@ class ATLASProfesor:
         except Exception as exc:
             logger.debug("_seccion_trailing error: %s", exc)
             return "- Datos no disponibles"
+
+    def _seccion_apex_shadow(self, trade_id: int) -> str:
+        """ETAPA 2 (modo sombra): cómo afectó esta operación al riesgo de una
+        cuenta Apex $50K hipotética (trailing drawdown / daily loss). No se impone
+        nada — es medición para que el cerebro aprenda. Ver Wiki/plan-transicion-apex."""
+        try:
+            from data.db import apex_shadow_de_trade, apex_shadow_recalcular
+            d = apex_shadow_de_trade(trade_id)
+            if d is None:
+                # Aún no calculada: recalcular el barrido y reintentar
+                apex_shadow_recalcular()
+                d = apex_shadow_de_trade(trade_id)
+            if d is None:
+                return "- Datos de sombra no disponibles"
+
+            equity = d["equity_after"]; cuenta = d["cuenta"]
+            margen = d["dist_threshold"]; objetivo = cuenta + 3000
+            estado_tr = "❌ BREACH (eliminada)" if d["breach_trailing"] else "✅ ok"
+            estado_dll = "❌ BREACH" if d["breach_dll"] else "✅ ok"
+            return (
+                f"> Medición no impositiva: qué riesgo tendría esto en una cuenta "
+                f"Apex ${cuenta:,.0f}.\n"
+                f"- Equity sombra tras la op: ${equity:,.2f} "
+                f"(objetivo ${objetivo:,.0f}, progreso ${equity - cuenta:+,.2f})\n"
+                f"- Pico alcanzado: ${d['peak']:,.2f} | Umbral de eliminación "
+                f"(trailing): ${d['threshold']:,.2f}\n"
+                f"- Margen al trailing drawdown: ${margen:,.2f} {estado_tr}\n"
+                f"- Pérdida acumulada del día (daily loss): ${d['daily_loss']:,.2f} "
+                f"{estado_dll}"
+            )
+        except Exception as exc:
+            logger.debug("_seccion_apex_shadow error: %s", exc)
+            return "- Datos de sombra no disponibles"
 
     # ── tabla de patrones ────────────────────────────────────────────────────
 

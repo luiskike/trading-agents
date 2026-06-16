@@ -3,6 +3,18 @@ apex_reglas:
   max_contratos: 1
   max_perdida_diaria: 1500
   max_perdida_total: 2500
+apex_shadow:
+  # ETAPA 2 (MODO SOMBRA): mide el riesgo como lo mediría una cuenta Apex $50K
+  # SIN imponer nada. Cada operación cerrada queda anotada con su equity, pico,
+  # trailing drawdown y daily loss sombra (en DB apex_shadow_trades y en la nota
+  # Obsidian de la operación). No bloquea ni cierra nada — solo apunta para que
+  # el cerebro aprenda. Ver Wiki/plan-transicion-apex.md (Etapa 2).
+  activo: true
+  cuenta: 50000
+  trailing_drawdown: 2000
+  daily_loss_limit: 1000
+  lock_buffer: 100          # el trailing se congela al llegar a cuenta+lock_buffer
+  consistencia_pct: 0.30    # ningún día debería superar este % del profit total
 broker:
   contrato: MNQ
   cuenta: DU1234567

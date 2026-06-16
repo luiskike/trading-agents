@@ -2,7 +2,10 @@ import sqlite3
 import json
 import logging
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+_ET = ZoneInfo("America/New_York")
 
 DB_PATH = Path(__file__).parent.parent / "storage" / "trading.db"
 _tablas_creadas = False  # evita llamadas redundantes dentro del mismo proceso
@@ -245,6 +248,24 @@ def crear_tablas():
             conn.execute("ALTER TABLE trades ADD COLUMN post_precio_60m REAL")
             conn.execute("ALTER TABLE trades ADD COLUMN post_veredicto TEXT")
             conn.execute("ALTER TABLE trades ADD COLUMN post_etiquetado INTEGER DEFAULT 0")
+    # ETAPA 2 (modo sombra): riesgo estilo-Apex por operación, sin imponer nada.
+    with connect() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS apex_shadow_trades (
+                trade_id        INTEGER PRIMARY KEY,
+                fecha_cierre    TEXT,
+                pnl             REAL,
+                equity_after    REAL,
+                peak            REAL,
+                threshold       REAL,
+                dist_threshold  REAL,
+                daily_loss      REAL,
+                breach_trailing INTEGER DEFAULT 0,
+                breach_dll      INTEGER DEFAULT 0,
+                cuenta          REAL,
+                creado          TEXT
+            );
+        """)
     _tablas_creadas = True
     logger.debug("Tablas OK en: %s", DB_PATH)
 
@@ -704,6 +725,115 @@ def leer_heartbeat() -> dict | None:
         "ultima_vela":        row[2],
         "ciclos_completados": row[3],
         "estado":             row[4],
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ETAPA 2 — Apex en MODO SOMBRA (mide el riesgo como Apex, sin imponer nada)
+# ─────────────────────────────────────────────────────────────────────────────
+# Reconstruye la curva de equity de una cuenta Apex hipotética a partir de las
+# operaciones autónomas cerradas y registra, por operación, el trailing drawdown
+# y el daily loss que habría enfrentado. NO bloquea ni cierra nada — solo apunta
+# para que el cerebro (DB + Obsidian) aprenda. Usa PnL NORMALIZADO (descuenta el
+# slippage anómalo tipo windfall OP#76, que no ocurriría intradía).
+# Ver Wiki/plan-transicion-apex.md (Etapa 2).
+
+def _apex_session_key(fecha_cierre_iso: str) -> str:
+    """Agrupa por sesión de futuros (reset 18:00 ET): clave = (ET - 18h).date()."""
+    try:
+        dt = datetime.fromisoformat(fecha_cierre_iso)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        et = dt.astimezone(_ET) - timedelta(hours=18)
+        return et.strftime("%Y-%m-%d")
+    except Exception:
+        return (fecha_cierre_iso or "")[:10]
+
+
+def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
+                           dll: float = 1000.0, lock_buffer: float = 100.0) -> dict:
+    """Recalcula toda la curva sombra y persiste una fila por operación en
+    apex_shadow_trades. Idempotente (INSERT OR REPLACE). Devuelve el snapshot
+    actual. O(n) sobre las ops autónomas cerradas — barato (~decenas)."""
+    with connect() as conn:
+        rows = conn.execute(
+            f"SELECT id, fecha_cierre, {PNL_NORMALIZADO_SQL} AS pnl_n "
+            "FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
+            "AND pnl IS NOT NULL ORDER BY fecha_cierre ASC, id ASC"
+        ).fetchall()
+
+        equity = float(cuenta)
+        peak = float(cuenta)
+        techo = cuenta + lock_buffer          # tope donde el trailing se congela
+        daily = {}                             # session_key -> pnl realizado del día
+        breaches_tr = 0
+        breaches_dll = 0
+        min_margen = None
+        ahora = datetime.utcnow().isoformat()
+
+        for tid, fcierre, pnl_n in rows:
+            pnl_n = float(pnl_n or 0.0)
+            # Umbral ANTES de aplicar esta operación (trailing sobre el pico previo)
+            threshold = min(peak - trailing, techo)
+            equity_after = equity + pnl_n
+            # Daily loss de la sesión a la que pertenece el cierre
+            skey = _apex_session_key(fcierre)
+            daily[skey] = daily.get(skey, 0.0) + pnl_n
+            daily_loss = daily[skey]
+            # Breach trailing: el equity tras la op cae a/por debajo del umbral
+            breach_tr = 1 if equity_after <= threshold else 0
+            breach_dll = 1 if daily_loss <= -dll else 0
+            breaches_tr += breach_tr
+            breaches_dll += breach_dll
+            margen = round(equity_after - threshold, 2)
+            if min_margen is None or margen < min_margen:
+                min_margen = margen
+            # Pico que se muestra = máximo incluyendo esta op (el umbral, en cambio,
+            # se evaluó contra el pico PREVIO, que es lo correcto para el breach).
+            peak_post = max(peak, equity_after)
+
+            conn.execute(
+                "INSERT OR REPLACE INTO apex_shadow_trades "
+                "(trade_id, fecha_cierre, pnl, equity_after, peak, threshold, "
+                " dist_threshold, daily_loss, breach_trailing, breach_dll, cuenta, creado) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (tid, fcierre, round(pnl_n, 2), round(equity_after, 2),
+                 round(peak_post, 2), round(threshold, 2), margen, round(daily_loss, 2),
+                 breach_tr, breach_dll, cuenta, ahora)
+            )
+            # Actualizar curva para la siguiente op
+            equity = equity_after
+            peak = peak_post
+
+    threshold_actual = min(peak - trailing, techo)
+    return {
+        "cuenta": cuenta,
+        "equity": round(equity, 2),
+        "peak": round(peak, 2),
+        "threshold": round(threshold_actual, 2),
+        "margen_trailing": round(equity - threshold_actual, 2),
+        "min_margen_historico": min_margen if min_margen is not None else None,
+        "breaches_trailing": breaches_tr,
+        "breaches_dll": breaches_dll,
+        "objetivo": round(cuenta + 3000, 2),
+        "progreso_objetivo": round(equity - cuenta, 2),
+        "n_ops": len(rows),
+    }
+
+
+def apex_shadow_de_trade(trade_id: int) -> dict | None:
+    with connect() as conn:
+        r = conn.execute(
+            "SELECT trade_id, pnl, equity_after, peak, threshold, dist_threshold, "
+            "daily_loss, breach_trailing, breach_dll, cuenta "
+            "FROM apex_shadow_trades WHERE trade_id=?", (trade_id,)
+        ).fetchone()
+    if not r:
+        return None
+    return {
+        "trade_id": r[0], "pnl": r[1], "equity_after": r[2], "peak": r[3],
+        "threshold": r[4], "dist_threshold": r[5], "daily_loss": r[6],
+        "breach_trailing": bool(r[7]), "breach_dll": bool(r[8]), "cuenta": r[9],
     }
 
 

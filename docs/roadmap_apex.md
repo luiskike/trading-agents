@@ -172,10 +172,15 @@ Cada fase tiene una **compuerta**: no se pasa a la siguiente sin cumplirla.
 - **Compuerta:** ≥2 semanas sin gaps de monitoreo > 5 min en horario de mercado.
 
 ### Fase 1 — Medir bajo reglas tipo-fondeada (sigue simulado)
+- [x] **Tracker de riesgo Apex en MODO SOMBRA** (2026-06-16): `apex_shadow_*` en
+      `data/db.py` recalcula la curva de equity $50K, registra por operación el
+      trailing drawdown y daily loss (tabla `apex_shadow_trades` + sección en la
+      nota Obsidian de cada op + log `APEX_SHADOW`). No impone nada. Config
+      `apex_shadow`. Primer hallazgo: 0 breaches trailing, 1 breach DLL en 69 ops.
 - [ ] Cambiar producción a modo `transicion` (sin overnight, flat 14:45,
       drawdown 5%).
-- [ ] Implementar **tracker de equity trailing intradía** y **auto-flatten** por
-      DLL y por drawdown (simula Apex EOD y trailing en paralelo, sólo registra).
+- [ ] Refinar el trailing sombra con extremos intradía (MFE/MAE) y añadir el
+      auto-flatten por DLL/drawdown cuando se pase a imponer (Fase 4).
 - [ ] Marcar/excluir windfalls y medir **expectativa limpia** por estrategia y
       por régimen.
 - **Compuerta:** ≥150–200 operaciones bajo estas reglas con **PF ≥ 1.2** y

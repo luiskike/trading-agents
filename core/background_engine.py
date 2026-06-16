@@ -25,6 +25,7 @@ from data.db import (
     racha_perdidas_consecutivas,
     insertar_senal_contrafactual, etiquetar_contrafactuales,
     etiquetar_postmortem,
+    apex_shadow_recalcular,
 )
 from data.yfinance_loader import (
     cargar_dataframe, descargar_historico_intradiario,
@@ -113,6 +114,23 @@ def _leer_flat_guard() -> dict:
         "hora_flat_et": str(fg.get("hora_flat_et", "16:55")),
         "hora_flat_viernes_et": str(fg.get("hora_flat_viernes_et", "16:45")),
         "buffer_no_entrada_min": int(fg.get("buffer_no_entrada_min", 15)),
+    }
+
+def _leer_apex_shadow() -> dict:
+    """Config de la Etapa 2 en modo sombra (mide riesgo Apex sin imponer)."""
+    try:
+        cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+        sh = cfg.get("apex_shadow", {}) or {}
+    except Exception:
+        return {"activo": False}
+    if not sh.get("activo", False):
+        return {"activo": False}
+    return {
+        "activo": True,
+        "cuenta": float(sh.get("cuenta", 50000)),
+        "trailing": float(sh.get("trailing_drawdown", 2000)),
+        "dll": float(sh.get("daily_loss_limit", 1000)),
+        "lock_buffer": float(sh.get("lock_buffer", 100)),
     }
 
 def _estado_flat(now_et: datetime | None = None) -> dict:
@@ -2067,6 +2085,24 @@ class BackgroundEngine:
                 logger.info("Post-mortem: %d trades etiquetados", n)
         except Exception as exc:
             logger.warning("etiquetar_postmortem: %s", exc)
+        # ETAPA 2 (modo sombra): recalcula el riesgo estilo-Apex y lo registra
+        # por operación. No impone nada — solo apunta para que el cerebro aprenda.
+        try:
+            sh = _leer_apex_shadow()
+            if sh.get("activo"):
+                snap = apex_shadow_recalcular(
+                    cuenta=sh["cuenta"], trailing=sh["trailing"],
+                    dll=sh["dll"], lock_buffer=sh["lock_buffer"])
+                logger.info(
+                    "Apex-sombra: equity $%.0f (objetivo +$3000, progreso $%+.0f) | "
+                    "margen al trailing $%.0f (mín histórico $%.0f) | "
+                    "breaches trailing=%d, DLL=%d",
+                    snap["equity"], snap["progreso_objetivo"],
+                    snap["margen_trailing"], snap["min_margen_historico"] or 0,
+                    snap["breaches_trailing"], snap["breaches_dll"])
+                self._alertar_apex_shadow_breach(snap)
+        except Exception as exc:
+            logger.warning("apex_shadow_recalcular: %s", exc)
         try:
             from core.atlas_profesor import ATLASProfesor
             n = ATLASProfesor().registrar_pendientes()
@@ -2074,6 +2110,35 @@ class BackgroundEngine:
                 logger.info("ATLASProfesor: %d notas de operación generadas", n)
         except Exception as exc:
             logger.warning("ATLASProfesor.registrar_pendientes: %s", exc)
+
+    def _alertar_apex_shadow_breach(self, snap: dict):
+        """Avisa (log + activity_log) cuando la sombra detecta un NUEVO breach
+        de trailing/DLL que tendría una cuenta Apex. Deduplicado por DB para no
+        repetir en cada barrido ni tras reinicios. No impone nada."""
+        try:
+            total = int(snap["breaches_trailing"]) + int(snap["breaches_dll"])
+            if total <= 0:
+                return
+            firma = f"tr={snap['breaches_trailing']},dll={snap['breaches_dll']}"
+            with connect() as conn:
+                ya = conn.execute(
+                    "SELECT 1 FROM activity_log WHERE tipo='APEX_SHADOW' "
+                    "AND datos_json LIKE ? LIMIT 1", (f'%{firma}%',)
+                ).fetchone()
+            if ya:
+                return
+            logger.warning(
+                "[Apex-sombra] Con reglas Apex, ATLAS habría tenido %d breach(es) "
+                "(trailing=%d, DLL=%d). NO se impone nada (modo sombra) — registrado "
+                "para aprendizaje. Ver Wiki/plan-transicion-apex.",
+                total, snap["breaches_trailing"], snap["breaches_dll"])
+            log_actividad(
+                "APEX_SHADOW", "ATLAS",
+                f"Breaches sombra Apex: trailing={snap['breaches_trailing']}, "
+                f"DLL={snap['breaches_dll']} | equity ${snap['equity']:.0f}",
+                {"firma": firma, "snap": snap})
+        except Exception as exc:
+            logger.debug("_alertar_apex_shadow_breach: %s", exc)
 
     def _ejecutar_validar_obsidian(self):
         """Valida que Auto-ObsidianContexto siga citando razones que el vault
