@@ -508,9 +508,12 @@ def format_line(raw: str) -> str | None:
             return linea + f"  {Z}"
 
         # ── Trade abierto ──────────────────────────────────────────────────────
-        if "abierta" in msg:
-            n = re.search(r"#(\d+)", msg)
-            return f"{C}  [{t}] ✓ Operacion abierta #{n.group(1) if n else '?'}{Z}"
+        # Solo la línea real de apertura ("Op #77 abierta | BUY ..."), NO mensajes
+        # que apenas contienen "abierta" como subcadena (p.ej. "Reconciliando
+        # posiciones abiertas...") que mostraban un falso "Operacion abierta #?".
+        m_ab = re.search(r"Op #(\d+) abierta", msg)
+        if m_ab:
+            return f"{C}  [{t}] ✓ Operacion abierta #{m_ab.group(1)}{Z}"
 
         # ── Vela nueva ─────────────────────────────────────────────────────────
         v = re.match(r"Vela nueva \| NQ: ([\d,]+\.?\d*)", msg)
