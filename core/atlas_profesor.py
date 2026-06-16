@@ -151,6 +151,23 @@ class ATLASProfesor:
         veredicto = trade.get("post_veredicto")
         slippage = trade.get("slippage_pts")
 
+        # Slippage anómalo (windfall/desastre por hueco de monitoreo, ej. OP#76):
+        # el PnL realizado NO refleja el setup. Juzgamos la operación por el PnL
+        # al nivel teórico del bracket y avisamos explícito para no aprender la
+        # conclusión equivocada.
+        from data.db import es_slippage_anomalo, pnl_normalizado
+        tamano = trade.get("tamano", 1)
+        anomalo = es_slippage_anomalo(slippage)
+        pnl_efectivo = pnl_normalizado(pnl, slippage, tamano) if anomalo else pnl
+        aviso_anomalia = ""
+        if anomalo:
+            aviso_anomalia = (
+                f"⚠️ ANOMALÍA — el resultado realizado (${pnl:+.0f}) NO refleja este "
+                f"setup: fue slippage de {float(slippage):+.0f} pts por un hueco de "
+                f"monitoreo (take/stop cruzado mientras el motor no evaluaba la "
+                f"posición). Al nivel teórico del bracket habría sido ${pnl_efectivo:+.0f}. "
+                f"NO usar como evidencia a favor/en contra del setup. ")
+
         # Post-mortem (precio 15/30/60 min después del cierre)
         post = ""
         if veredicto == "recuperaba":
@@ -170,9 +187,10 @@ class ATLASProfesor:
             post += (f" Slippage de ejecución: {float(slippage):.1f} pts peor "
                      f"que el nivel teórico (guardia de 20s, no decisión).")
 
-        if pnl > 0:
+        if pnl_efectivo > 0:
             return (
-                f"La señal fue correcta. Condiciones ganadoras: "
+                aviso_anomalia
+                + f"La señal fue correcta. Condiciones ganadoras: "
                 f"régimen={regimen}, score_técnico={score_tec:+.2f}, "
                 f"prob_subida={prob_subida:.0%}, estrategia={estrategia}."
                 + post
@@ -210,7 +228,8 @@ class ATLASProfesor:
                 "El mercado se movió en contra sin señales previas claras."
             )
 
-        return "Contradicciones detectadas: " + "; ".join(contradicciones) + "." + post
+        return (aviso_anomalia + "Contradicciones detectadas: "
+                + "; ".join(contradicciones) + "." + post)
 
     # ── tabla de votos ────────────────────────────────────────────────────────
 
