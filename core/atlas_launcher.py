@@ -207,26 +207,50 @@ def _pnl_flotante(precio: float, op: dict) -> str:
     entrada = op.get("entrada")
     if not entrada:
         return ""
-    pnl = (entrada - precio) * 2 if op["dir"] == "SELL" else (precio - entrada) * 2
-    sign = "+" if pnl >= 0 else ""
-    stop_dist = f"{abs(precio - op['stop']):.0f}pts" if op.get("stop") else "N/A"
-    take_dist = f"{abs(precio - op['take']):.0f}pts" if op.get("take") else "N/A"
-    ganancia_pts = (precio - entrada) if op["dir"] == "BUY" else (entrada - precio)
+    direccion = op["dir"]
     stop_val = op.get("stop")
+    take_val = op.get("take")
+
+    # Precio efectivo de salida: si el precio ya cruzó el stop o el take, la
+    # posición está a punto de cerrarse EN ESE NIVEL (la guardia/reconciliación
+    # la cierra ahí). El mark-to-market crudo engaña en ese caso: un trailing
+    # que bloqueó ganancia por encima de la entrada se mostraba como pérdida
+    # profunda (caso OP#77: -$708 en pantalla cuando cerró +$106).
+    precio_efectivo = precio
+    nivel_tocado = None
+    if direccion == "BUY":
+        if stop_val is not None and precio <= stop_val:
+            precio_efectivo, nivel_tocado = stop_val, "stop"
+        elif take_val is not None and precio >= take_val:
+            precio_efectivo, nivel_tocado = take_val, "take"
+    else:  # SELL
+        if stop_val is not None and precio >= stop_val:
+            precio_efectivo, nivel_tocado = stop_val, "stop"
+        elif take_val is not None and precio <= take_val:
+            precio_efectivo, nivel_tocado = take_val, "take"
+
+    pnl = ((entrada - precio_efectivo) if direccion == "SELL"
+           else (precio_efectivo - entrada)) * 2
+    sign = "+" if pnl >= 0 else ""
+    stop_dist = f"{abs(precio - stop_val):.0f}pts" if stop_val else "N/A"
+    take_dist = f"{abs(precio - take_val):.0f}pts" if take_val else "N/A"
+    ganancia_pts = (precio - entrada) if direccion == "BUY" else (entrada - precio)
     trailing_movido = (
         stop_val is not None and (
-            (op["dir"] == "BUY"  and stop_val > entrada) or
-            (op["dir"] == "SELL" and stop_val < entrada)
+            (direccion == "BUY"  and stop_val > entrada) or
+            (direccion == "SELL" and stop_val < entrada)
         )
     )
-    if trailing_movido:
+    if nivel_tocado:
+        trailing_s = f"{nivel_tocado.upper()} cruzado → cierre pendiente"
+    elif trailing_movido:
         trailing_s = f"Trailing: {stop_val:,.0f}"
     elif ganancia_pts >= 100:
         trailing_s = "Trailing ACTIVO"
     else:
         faltan = max(0.0, 100.0 - ganancia_pts)
         trailing_s = f"Trailing en: {faltan:.0f}pts"
-    return (f"📊 OP#{op['id']} {op['dir']} | PnL: {sign}${pnl:.2f} | "
+    return (f"📊 OP#{op['id']} {direccion} | PnL: {sign}${pnl:.2f} | "
             f"Stop: {stop_dist} | Take: {take_dist} | {trailing_s}")
 
 
@@ -675,12 +699,18 @@ def main():
                 if formatted:
                     print(formatted, flush=True)
 
-                # Actualizar cache de operación abierta
-                if "Op #" in raw and "abierta" in raw:
+                # Actualizar cache de operación abierta. Releemos la DB (fuente
+                # de verdad: fecha_cierre IS NULL) ante CUALQUIER señal de
+                # apertura/cierre en vez de casar frases exactas — un cierre por
+                # reconciliación dice "Trade #N cerrado", no "Op #N cerrada", y
+                # dejaba el banner y el PnL flotante pegados con un trade ya
+                # cerrado (caso OP#77).
+                _low = raw.lower()
+                if (("trade #" in _low or "op #" in _low) and
+                        ("abiert" in _low or "cerrad" in _low
+                         or "reconciliaci" in _low or "guardia" in _low)):
                     ops = _check_open_trades()
                     _state["op"] = ops[0] if ops else None
-                elif "Op #" in raw and "cerrada" in raw:
-                    _state["op"] = None
 
             proc.wait()
 

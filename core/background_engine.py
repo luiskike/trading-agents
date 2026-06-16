@@ -8,6 +8,7 @@ import yaml
 from collections import deque
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -78,6 +79,80 @@ def _es_modo_aprendizaje() -> bool:
         return cfg.get("sistema", {}).get("modo_actual", "aprendizaje") == "aprendizaje"
     except Exception:
         return False
+
+# ── Guardia de flat (cierre forzado pre-cierre diario y fin de semana) ────────
+# Requisito de CUALQUIER cuenta fondeada (Apex/Tradeify/MFFU exigen flat antes
+# de ~17:00 ET y antes del fin de semana). Ver docs/roadmap_apex.md.
+_ET = ZoneInfo("America/New_York")   # maneja EDT/EST automáticamente
+
+def _parse_hhmm(s, default=(16, 55)) -> tuple[int, int]:
+    try:
+        h, m = str(s).split(":")
+        return int(h), int(m)
+    except Exception:
+        return default
+
+def _leer_flat_guard() -> dict:
+    """Lee config flat_guard y resuelve si el flat DIARIO aplica según el modo.
+    El flat de FIN DE SEMANA se aplica siempre que flat_guard.activo (mantener
+    posiciones el finde no es válido en ninguna firma ni produce datos limpios)."""
+    try:
+        cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {"activo": False}
+    fg = cfg.get("flat_guard", {}) or {}
+    if not fg.get("activo", False):
+        return {"activo": False}
+    modo = cfg.get("sistema", {}).get("modo_actual", "aprendizaje")
+    modo_cfg = (cfg.get("modos", {}) or {}).get(modo, {}) or {}
+    overnight = bool(modo_cfg.get("overnight", True))
+    return {
+        "activo": True,
+        # Flat diario: explícito por config, o automático si el modo no permite overnight
+        "flat_diario": bool(fg.get("flat_diario", False)) or not overnight,
+        "hora_flat_et": str(fg.get("hora_flat_et", "16:55")),
+        "hora_flat_viernes_et": str(fg.get("hora_flat_viernes_et", "16:45")),
+        "buffer_no_entrada_min": int(fg.get("buffer_no_entrada_min", 15)),
+    }
+
+def _estado_flat(now_et: datetime | None = None) -> dict:
+    """Devuelve {'cerrar': bool, 'bloquear': bool, 'motivo': str} según la hora ET.
+    - cerrar:   hay que cerrar TODAS las posiciones abiertas ya.
+    - bloquear: no abrir nuevas entradas (ventana pre-flat / flat / fin de semana).
+    Sesión de futuros NQ: domingo 18:00 ET → viernes 17:00 ET, con pausa diaria
+    17:00–18:00 ET."""
+    fg = _leer_flat_guard()
+    if not fg.get("activo"):
+        return {"cerrar": False, "bloquear": False, "motivo": ""}
+    now = now_et or datetime.now(_ET)
+    wd = now.weekday()           # 0=lun … 4=vie, 5=sáb, 6=dom
+    minutos = now.hour * 60 + now.minute
+
+    # Mercado cerrado: sábado completo y domingo antes de las 18:00 ET
+    if wd == 5 or (wd == 6 and minutos < 18 * 60):
+        return {"cerrar": True, "bloquear": True,
+                "motivo": "fin de semana (mercado cerrado)"}
+
+    es_viernes = wd == 4
+    if es_viernes:
+        hh, mm = _parse_hhmm(fg["hora_flat_viernes_et"])
+        motivo_base, aplica = "flat de fin de semana (viernes)", True
+    else:
+        hh, mm = _parse_hhmm(fg["hora_flat_et"])
+        motivo_base, aplica = "flat diario", fg["flat_diario"]
+
+    if not aplica:
+        return {"cerrar": False, "bloquear": False, "motivo": ""}
+
+    flat_min = hh * 60 + mm
+    if minutos >= flat_min:
+        return {"cerrar": True, "bloquear": True,
+                "motivo": f"{motivo_base} (>= {hh:02d}:{mm:02d} ET)"}
+    if minutos >= flat_min - fg["buffer_no_entrada_min"]:
+        return {"cerrar": False, "bloquear": True,
+                "motivo": (f"ventana pre-flat ({fg['buffer_no_entrada_min']}min "
+                           f"antes de {hh:02d}:{mm:02d} ET)")}
+    return {"cerrar": False, "bloquear": False, "motivo": ""}
 
 MAX_DRAWDOWN_DIA = _leer_max_drawdown()
 TICKER = "NQ=F"
@@ -555,6 +630,15 @@ class BackgroundEngine:
                    precio: float, risk_out: dict, signal_out: dict):
         ts_eval = datetime.now().strftime("%H:%M")
         umbral = float(signal_out.get("umbral_usado", _leer_confianza_minima()))
+
+        # Guardia de flat: no abrir nuevas entradas dentro de la ventana pre-cierre
+        # diario / fin de semana (no tiene sentido abrir algo que el flat cerrará
+        # en minutos). Requisito de cuenta fondeada — ver docs/roadmap_apex.md.
+        flat = _estado_flat()
+        if flat["bloquear"]:
+            logger.info("[%s] Entrada bloqueada por flat-guard: %s",
+                        ts_eval, flat["motivo"])
+            return
 
         # Circuit breaker: pausar 2h si hay 3+ losses consecutivos. La racha
         # se lee de la DB en cada evaluación — así cuenta TODOS los caminos
@@ -1044,6 +1128,52 @@ class BackgroundEngine:
                  "reconciliado": True})
             return  # cerrado; siguiente trade
 
+    def cerrar_todo_por_flat(self, motivo: str):
+        """Cierra TODAS las posiciones autónomas abiertas al precio actual.
+        Lo dispara la guardia de flat antes del cierre diario / fin de semana —
+        requisito de cualquier cuenta fondeada (ver docs/roadmap_apex.md)."""
+        try:
+            abiertos = obtener_trades_autonomos_abiertos()
+            if not abiertos:
+                return
+            precio_actual = precio_actual_nq()
+            if precio_actual is None:
+                logger.warning("[FLAT] %s: sin precio para cerrar %d posición(es) "
+                               "— se reintenta en el próximo ciclo", motivo, len(abiertos))
+                return
+            ts = datetime.now().strftime("%H:%M:%S")
+            for row in abiertos:
+                (trade_id, direccion, precio_entrada, stop, take, estrategia,
+                 fecha_apertura, _ctx, tamano) = row
+                precio_entrada = float(precio_entrada)
+                valor_punto = 2.0 * float(tamano or 1)   # MNQ ~$2/punto/contrato
+                pnl = ((precio_actual - precio_entrada) if direccion == "BUY"
+                       else (precio_entrada - precio_actual)) * valor_punto
+                mot = "WIN" if pnl > 0 else "LOSS"
+                razon = f"[FLAT] Cierre forzado por {motivo} @ {precio_actual:,.2f}"
+                cerrar_trade_autonomo(trade_id, precio_actual, pnl, mot, razon,
+                                      slippage_pts=0.0)
+                self._encolar_cierre_ib(trade_id, direccion)
+                logger.warning("[%s] [FLAT] Trade #%s %s cerrado por %s | "
+                               "Entrada %.2f | Actual %.2f | PnL %+.2f",
+                               ts, trade_id, direccion, motivo,
+                               precio_entrada, precio_actual, pnl)
+                log_actividad("TRADE_CLOSE", estrategia or "ATLAS",
+                              f"[FLAT] Op #{trade_id} cerrada ({motivo}) | "
+                              f"{mot} | PnL: {pnl:+.2f}",
+                              {"trade_id": trade_id, "pnl": pnl, "motivo": mot,
+                               "flat": True})
+                notify_trade_closed(pnl, mot, trade_id, estrategia or "")
+                try:
+                    alertar_trade_cerrado(trade_id, direccion, mot, estrategia or "",
+                                          precio_entrada, precio_actual, pnl,
+                                          razon_cierre=razon,
+                                          duracion_min=_minutos_desde(fecha_apertura))
+                except Exception as exc:
+                    logger.warning("Telegram alertar_trade_cerrado (flat) falló: %s", exc)
+        except Exception as exc:
+            logger.error("cerrar_todo_por_flat error: %s", exc, exc_info=True)
+
     def check_stops_basico(self):
         """Guardia mínima de stop/take — corre cada 20s, independiente del
         check_open_trades extendido.
@@ -1055,8 +1185,17 @@ class BackgroundEngine:
         (timeout=30s) y precio cacheado/yfinance con timeout — para
         garantizar que ninguna posición corra más allá de su stop/take
         configurado, pase lo que pase con el resto del motor.
+
+        También aplica la guardia de FLAT (cierre forzado antes del cierre
+        diario / fin de semana) con resolución de 20s — así el flat se cumple
+        aunque un cron fallara y sobrevive a los reinicios del watchdog.
         """
         try:
+            flat = _estado_flat()
+            if flat["cerrar"]:
+                self.cerrar_todo_por_flat(flat["motivo"])
+                return
+
             abiertos = obtener_trades_autonomos_abiertos()
             if not abiertos:
                 return

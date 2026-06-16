@@ -9,6 +9,20 @@ broker:
   host: 127.0.0.1
   puerto: 4002
   tipo: ib_paper
+flat_guard:
+  # Cierre forzado de todas las posiciones antes del cierre diario y del fin de
+  # semana. Requisito de CUALQUIER cuenta fondeada (Apex/Tradeify/MFFU exigen
+  # flat antes de ~17:00 ET y antes del finde). Ver docs/roadmap_apex.md.
+  activo: true
+  # Flat de FIN DE SEMANA: siempre activo si activo=true (mantener el finde no es
+  # válido en ninguna firma ni produce datos limpios — fue el origen del windfall
+  # OP#76). Flat DIARIO: se activa solo si flat_diario=true O si el modo activo
+  # tiene overnight=false (transicion/real). En aprendizaje (overnight=true) queda
+  # OFF para no cortar la recopilación de datos intradía-overnight.
+  flat_diario: false
+  hora_flat_et: "16:55"          # flat diario (la sesión NQ liquida 17:00 ET)
+  hora_flat_viernes_et: "16:45"  # flat de fin de semana, algo antes el viernes
+  buffer_no_entrada_min: 15      # no abrir nuevas entradas N min antes del flat
 datos:
   intervalo_actualizacion_seg: 60
   ticker: NQ=F
@@ -42,6 +56,13 @@ obsidian:
   vault_path: C:\\ATLAS-Knowledge
 proyecto:
   nombre: Trading Agents NQ
+  # ETAPA ACTUAL: RECOPILACION_DE_DATOS — el objetivo NO es maximizar win rate
+  # todavia, sino acumular operaciones etiquetadas (regimen, contexto, post-mortem)
+  # para entrenar el modelo y validar la expectativa BAJO reglas tipo-Apex antes
+  # de pagar una evaluacion. No es una estrategia probada aun (PF ~1.0-1.24).
+  # Roadmap de adecuacion a Apex: docs/roadmap_apex.md
+  fase: recopilacion_de_datos
+  apto_para_fondeo: false
 sistema:
   confianza_minima: 0.35
   max_drawdown_dia: 0.1
@@ -58,11 +79,7 @@ trading:
   valor_tick_mnq: 0.5
 trailing_stop:
   modo: experimental
-  nivel_actual: 150
-  # Orden de visita del experimento (siguiente_nivel avanza por índice desde
-  # nivel_actual): 150 ya tiene sus ops, siguen los niveles bajos 25/35 —
-  # con 100 pts solo se capturó el 6.6% de la ganancia máxima — y al final
-  # los 50/75 que quedaron pendientes del arranque en 100.
+  nivel_actual: 25
   niveles_prueba:
   - 100
   - 125
@@ -75,10 +92,10 @@ trailing_stop:
   resultados:
     nivel_100:
       ganancia_capturada_pct: 6.6
-      max_ganancia_total_pts: 862.0
-      ops: 32
-      pnl_promedio: -23.44
-      pnl_total: -750.0
+      max_ganancia_total_pts: 922.5
+      ops: 34
+      pnl_promedio: -20.66
+      pnl_total: -702.5
     nivel_125:
       ganancia_capturada_pct: 45.0
       max_ganancia_total_pts: 176.75
