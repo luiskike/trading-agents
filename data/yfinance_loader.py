@@ -43,7 +43,7 @@ def precio_actual_nq(symbol: str = "MNQ") -> float | None:
         try:
             precio = _ib_connector.obtener_precio(symbol)
             if precio:
-                logger.debug("precio_actual_nq: IB → %,.2f", precio)
+                logger.debug("precio_actual_nq: IB → %.2f", precio)
                 return precio
         except Exception as exc:
             logger.warning("precio_actual_nq: IB falló (%s) — usando yfinance", exc)
@@ -56,7 +56,7 @@ def precio_actual_nq(symbol: str = "MNQ") -> float | None:
             if hasattr(df.columns, "nlevels") and df.columns.nlevels > 1:
                 df.columns = df.columns.get_level_values(0)
             precio = float(df["Close"].dropna().iloc[-1])
-            logger.debug("precio_actual_nq: yfinance → %,.2f", precio)
+            logger.debug("precio_actual_nq: yfinance → %.2f", precio)
             return precio
     except Exception as exc:
         logger.warning("precio_actual_nq: yfinance falló: %s", exc)
