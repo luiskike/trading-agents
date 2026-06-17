@@ -1,0 +1,67 @@
+{
+  "n_trades": 1594,
+  "jueves_n": 341,
+  "jueves_media_usd": 23.53,
+  "jueves_pf": 1.3,
+  "bootstrap_ic95": [
+    -2.06,
+    51.34
+  ],
+  "ic_excluye_0": false,
+  "p_permutacion_simple": 0.065,
+  "p_permutacion_corregido": 0.3382,
+  "walk_forward": {
+    "2019": {
+      "jue_n": 20,
+      "jue_pf": 0.61,
+      "lun_n": 12,
+      "lun_pf": 1.26
+    },
+    "2020": {
+      "jue_n": 37,
+      "jue_pf": 1.13,
+      "lun_n": 36,
+      "lun_pf": 1.17
+    },
+    "2021": {
+      "jue_n": 39,
+      "jue_pf": 0.88,
+      "lun_n": 37,
+      "lun_pf": 1.43
+    },
+    "2022": {
+      "jue_n": 38,
+      "jue_pf": 1.86,
+      "lun_n": 32,
+      "lun_pf": 1.14
+    },
+    "2023": {
+      "jue_n": 80,
+      "jue_pf": 1.13,
+      "lun_n": 70,
+      "lun_pf": 0.66
+    },
+    "2024": {
+      "jue_n": 82,
+      "jue_pf": 1.08,
+      "lun_n": 72,
+      "lun_pf": 0.75
+    },
+    "2025": {
+      "jue_n": 33,
+      "jue_pf": 2.13,
+      "lun_n": 33,
+      "lun_pf": 0.8
+    },
+    "2026": {
+      "jue_n": 12,
+      "jue_pf": 3.04,
+      "lun_n": 18,
+      "lun_pf": 1.05
+    }
+  },
+  "jueves_pf_pos_años": "6/8",
+  "lunes_pf_neg_años": "3/8",
+  "veredicto": "DÉBIL / probable ruido",
+  "votos_a_favor": 1
+}

@@ -110,21 +110,28 @@ def metricas(trades: list[dict]) -> dict:
     }
 
 
-def main():
+def simular_todos(verbose: bool = True) -> list[dict]:
+    """Simula el ORB sobre todos los años Databento y devuelve la lista de trades.
+    Reutilizable por scripts de validación (Monte Carlo, walk-forward, etc.)."""
     csvs = sorted(glob.glob(str(BASE / "storage" / "nq_databento_*.csv")))
-    print(f"Cargando {len(csvs)} años de datos 1m...")
+    if verbose:
+        print(f"Cargando {len(csvs)} años de datos 1m...")
     trades = []
     for csv in csvs:
         df = _cargar_1m_et(csv)
-        # agrupar por día ET (solo días de semana)
         for fecha, dia in df.groupby(df.index.date):
             if pd.Timestamp(fecha).weekday() >= 5:
                 continue
             t = simular_dia(dia)
             if t:
                 trades.append(t)
-        print(f"  {Path(csv).name}: acumulados {len(trades)} trades ORB")
+        if verbose:
+            print(f"  {Path(csv).name}: acumulados {len(trades)} trades ORB")
+    return trades
 
+
+def main():
+    trades = simular_todos()
     print(f"\nTotal trades ORB simulados: {len(trades)}")
 
     variantes = {
