@@ -1,0 +1,31 @@
+{
+  "muestras": 53944,
+  "horizonte_min": 15,
+  "features": {
+    "vwap_z": {
+      "IC": -0.0117,
+      "direccion": "rev/mom",
+      "n_pos": 10790,
+      "pf_neto": 0.888,
+      "avg_neto": -2.6,
+      "sharpe_anual": -0.087,
+      "sr_portrade": -0.0375,
+      "sr_star": 0.0101,
+      "dsr": 0.0,
+      "p_permutacion_IC": 0.0085
+    },
+    "cumdelta_z": {
+      "IC": 0.0107,
+      "direccion": "rev/mom",
+      "n_pos": 10791,
+      "pf_neto": 0.864,
+      "avg_neto": -3.3,
+      "sharpe_anual": -0.107,
+      "sr_portrade": -0.0463,
+      "sr_star": 0.0101,
+      "dsr": 0.0,
+      "p_permutacion_IC": 0.011
+    }
+  },
+  "veredicto": "SIN edge confiable (features no aportan tras costos+DSR)"
+}
