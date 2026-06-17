@@ -1,0 +1,20 @@
+{
+  "n_total": 2216,
+  "n_nicho": 437,
+  "permutacion_p_corregido": 0.4366,
+  "sharpe_nicho_portrade": 0.0518,
+  "sr_star_seleccion": 0.1397,
+  "psr_vs0": 0.86,
+  "deflated_sharpe": 0.0333,
+  "solo_nicho": {
+    "n": 437,
+    "pf": 1.125,
+    "pnl_neto": 5653.0,
+    "max_drawdown": -2772.0,
+    "sharpe_anual": 0.38,
+    "trades_por_anio": 54.6,
+    "pct_trades": 19.7,
+    "pf_estrategia_completa": 0.992
+  },
+  "veredicto": "NO confirmado (probable sesgo de selección)"
+}
