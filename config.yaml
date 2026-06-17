@@ -4,41 +4,28 @@ apex_reglas:
   max_perdida_diaria: 1500
   max_perdida_total: 2500
 apex_shadow:
-  # ETAPA 2 (MODO SOMBRA): mide el riesgo como lo mediría una cuenta Apex $50K
-  # SIN imponer nada. Cada operación cerrada queda anotada con su equity, pico,
-  # trailing drawdown y daily loss sombra (en DB apex_shadow_trades y en la nota
-  # Obsidian de la operación). No bloquea ni cierra nada — solo apunta para que
-  # el cerebro aprenda. Ver Wiki/plan-transicion-apex.md (Etapa 2).
   activo: true
+  consistencia_pct: 0.3
   cuenta: 50000
-  trailing_drawdown: 2000
   daily_loss_limit: 1000
-  lock_buffer: 100          # el trailing se congela al llegar a cuenta+lock_buffer
-  consistencia_pct: 0.30    # ningún día debería superar este % del profit total
+  lock_buffer: 100
+  trailing_drawdown: 2000
 broker:
   contrato: MNQ
   cuenta: DU1234567
   host: 127.0.0.1
   puerto: 4002
   tipo: ib_paper
-flat_guard:
-  # Cierre forzado de todas las posiciones antes del cierre diario y del fin de
-  # semana. Requisito de CUALQUIER cuenta fondeada (Apex/Tradeify/MFFU exigen
-  # flat antes de ~17:00 ET y antes del finde). Ver docs/roadmap_apex.md.
-  activo: true
-  # Flat de FIN DE SEMANA: siempre activo si activo=true (mantener el finde no es
-  # válido en ninguna firma ni produce datos limpios — fue el origen del windfall
-  # OP#76). Flat DIARIO: se activa solo si flat_diario=true O si el modo activo
-  # tiene overnight=false (transicion/real). En aprendizaje (overnight=true) queda
-  # OFF para no cortar la recopilación de datos intradía-overnight.
-  flat_diario: false
-  hora_flat_et: "16:55"          # flat diario (la sesión NQ liquida 17:00 ET)
-  hora_flat_viernes_et: "16:45"  # flat de fin de semana, algo antes el viernes
-  buffer_no_entrada_min: 15      # no abrir nuevas entradas N min antes del flat
 datos:
   intervalo_actualizacion_seg: 60
   ticker: NQ=F
   ventana_velas: 200
+flat_guard:
+  activo: true
+  buffer_no_entrada_min: 15
+  flat_diario: false
+  hora_flat_et: '16:55'
+  hora_flat_viernes_et: '16:45'
 modelo:
   ventana_lstm: 60
 modos:
@@ -67,14 +54,9 @@ obsidian:
   activo: true
   vault_path: C:\\ATLAS-Knowledge
 proyecto:
-  nombre: Trading Agents NQ
-  # ETAPA ACTUAL: RECOPILACION_DE_DATOS — el objetivo NO es maximizar win rate
-  # todavia, sino acumular operaciones etiquetadas (regimen, contexto, post-mortem)
-  # para entrenar el modelo y validar la expectativa BAJO reglas tipo-Apex antes
-  # de pagar una evaluacion. No es una estrategia probada aun (PF ~1.0-1.24).
-  # Roadmap de adecuacion a Apex: docs/roadmap_apex.md
-  fase: recopilacion_de_datos
   apto_para_fondeo: false
+  fase: recopilacion_de_datos
+  nombre: Trading Agents NQ
 sistema:
   confianza_minima: 0.35
   max_drawdown_dia: 0.1
@@ -103,11 +85,11 @@ trailing_stop:
   ops_por_nivel: 3
   resultados:
     nivel_100:
-      ganancia_capturada_pct: 6.6
-      max_ganancia_total_pts: 922.5
-      ops: 34
-      pnl_promedio: -20.66
-      pnl_total: -702.5
+      ganancia_capturada_pct: -31.9
+      max_ganancia_total_pts: 966.0
+      ops: 36
+      pnl_promedio: -17.1
+      pnl_total: -615.5
     nivel_125:
       ganancia_capturada_pct: 45.0
       max_ganancia_total_pts: 176.75
