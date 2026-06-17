@@ -20,6 +20,19 @@ TICK_SIZE     = 0.25
 TICK_VALUE    = 0.50
 N_CONTRATOS   = 1
 
+# Costos de transacción (2026-06-17): sin esto el PnL del backtest es BRUTO e
+# irreal. MNQ: ~$1/lado comisión + ~1 tick slippage/lado. Restarlos puede tumbar
+# un PF 1.09 cerca/bajo 1.0. Ver RAW/articulos/validacion-estado-proyecto-2026-06.
+INCLUIR_COSTOS    = True
+COMISION_RT_USD   = 2.00   # comisión round-trip por contrato
+SLIPPAGE_TICKS    = 1.0    # slippage por lado (×2 lados ×TICK_VALUE)
+
+
+def _costo_trade(n_contratos: int) -> float:
+    if not INCLUIR_COSTOS:
+        return 0.0
+    return (COMISION_RT_USD + SLIPPAGE_TICKS * 2 * TICK_VALUE) * n_contratos
+
 # Umbrales para replicar SignalAgent
 SCORE_TEC_MIN = 0.2
 PROB_BUY_MIN  = 0.55
@@ -317,7 +330,10 @@ def run_backtest(simetrico: bool = True, csv_paths: list[str] | None = None,
         else:
             n_contratos = N_CONTRATOS
 
-        pnl_usd = round((pnl_pts / TICK_SIZE) * TICK_VALUE * n_contratos, 2)
+        pnl_bruto = (pnl_pts / TICK_SIZE) * TICK_VALUE * n_contratos
+        costo     = _costo_trade(n_contratos)
+        pnl_usd   = round(pnl_bruto - costo, 2)
+        ganadora  = pnl_usd > 0          # ganadora NETA de costos
         trades_sim.append({
             "timestamp":  ts.isoformat(),
             "anio":       ts.year,
@@ -328,6 +344,8 @@ def run_backtest(simetrico: bool = True, csv_paths: list[str] | None = None,
             "prob":       round(prob, 4),
             "pnl_pts":    round(pnl_pts, 2),
             "pnl_usd":    pnl_usd,
+            "pnl_bruto":  round(pnl_bruto, 2),
+            "costo":      round(costo, 2),
             "n_contratos": n_contratos,
             "resultado":  resultado,
             "ganadora":   ganadora,

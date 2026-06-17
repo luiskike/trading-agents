@@ -92,14 +92,20 @@ def simular_dia(dia: pd.DataFrame) -> dict | None:
     }
 
 
+# Costo round-trip por contrato MNQ (comisión + slippage) — neto, no bruto.
+COSTO_RT = 3.0
+
+
 def metricas(trades: list[dict]) -> dict:
     n = len(trades)
     if n == 0:
         return {"n": 0, "wr": None, "pnl": 0.0, "avg": 0.0, "pf": None, "exp": 0.0}
-    wins = [t for t in trades if t["ganadora"]]
-    g = sum(t["pnl_usd"] for t in wins)
-    p = -sum(t["pnl_usd"] for t in trades if not t["ganadora"])
-    pnl = sum(t["pnl_usd"] for t in trades)
+    # PnL NETO de costos de transacción
+    pnls = [t["pnl_usd"] - COSTO_RT for t in trades]
+    wins = [x for x in pnls if x > 0]
+    g = sum(wins)
+    p = -sum(x for x in pnls if x <= 0)
+    pnl = sum(pnls)
     return {
         "n": n,
         "wr": round(len(wins) / n * 100, 1),

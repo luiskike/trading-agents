@@ -1,0 +1,72 @@
+{
+  "sensibilidad": {
+    "$0": {
+      "n": 2216,
+      "wr": 46.7,
+      "pnl": 4666.0,
+      "avg": 2.11,
+      "pf": 1.019
+    },
+    "$2": {
+      "n": 2216,
+      "wr": 46.7,
+      "pnl": 234.0,
+      "avg": 0.11,
+      "pf": 1.001
+    },
+    "$3": {
+      "n": 2216,
+      "wr": 46.7,
+      "pnl": -1982.0,
+      "avg": -0.89,
+      "pf": 0.992
+    },
+    "$4": {
+      "n": 2216,
+      "wr": 46.7,
+      "pnl": -4198.0,
+      "avg": -1.89,
+      "pf": 0.983
+    }
+  },
+  "por_regimen_costo3": {
+    "ALTA_VOLATILIDAD": {
+      "n": 1,
+      "wr": 0.0,
+      "pnl": -442.0,
+      "avg": -442.03,
+      "pf": 0.0
+    },
+    "RANGO_LATERAL": {
+      "n": 1659,
+      "wr": 45.8,
+      "pnl": -136.0,
+      "avg": -0.08,
+      "pf": 0.999
+    },
+    "SOBREEXTENDIDO": {
+      "n": 385,
+      "wr": 50.1,
+      "pnl": 3711.0,
+      "avg": 9.64,
+      "pf": 1.095
+    },
+    "TENDENCIA_ALCISTA_FUERTE": {
+      "n": 119,
+      "wr": 42.9,
+      "pnl": -7056.0,
+      "avg": -59.3,
+      "pf": 0.635
+    },
+    "TENDENCIA_BAJISTA_FUERTE": {
+      "n": 52,
+      "wr": 61.5,
+      "pnl": 1942.0,
+      "avg": 37.34,
+      "pf": 1.313
+    }
+  },
+  "pf_bruto": 1.019,
+  "pf_real_c3": 0.992,
+  "veredicto": "NO rentable tras costos (PF<1.0)"
+}
