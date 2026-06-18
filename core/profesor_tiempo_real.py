@@ -19,16 +19,16 @@ Qué hace:
 Reutiliza la plomería existente: agent_outputs + market_data (data.db) y send_telegram.
 Entrega: consola y/o Telegram. (Dashboard = siguiente fase.) Sin dependencias nuevas.
 """
+import argparse
 import json
 import sys
-import argparse
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from data.db import connect  # noqa: E402
 from core.telegram_notifier import send_telegram  # noqa: E402
+from data.db import connect  # noqa: E402
 
 _ET = timezone(timedelta(hours=-4))  # Eastern (sin DST; suficiente para el contexto)
 AGENTES = ["RegimeAgent", "TendenciaAgent", "VolumenAgent", "SessionAgent",
@@ -62,7 +62,7 @@ def _utc_a_et(ts: str) -> str:
     try:
         dt = datetime.fromisoformat(ts.replace("T", " "))
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=UTC)
         return dt.astimezone(_ET).strftime("%Y-%m-%d %H:%M:%S-04:00")
     except Exception:
         return ts
@@ -147,7 +147,7 @@ class ProfesorTiempoReal:
         return {"vela": vela, "precio": precio, "stale_min": stale,
                 "rango": (lo, hi), "agentes": agentes,
                 "fecha_et": fecha_et, "ops_hoy": self._ops_hoy(
-                    datetime.now(timezone.utc).strftime("%Y-%m-%d"))}
+                    datetime.now(UTC).strftime("%Y-%m-%d"))}
 
     def coaching_actual(self, html: bool = False) -> str:
         e = self.estado()
@@ -215,7 +215,7 @@ class ProfesorTiempoReal:
                            "una situación que entiendas bien.")
 
         L = []
-        L.append(f"🎓 {b}PROFESOR ATLAS — en vivo{_b} ({datetime.now(timezone.utc).strftime('%H:%M')} UTC)")
+        L.append(f"🎓 {b}PROFESOR ATLAS — en vivo{_b} ({datetime.now(UTC).strftime('%H:%M')} UTC)")
         L.append(f"NQ: {e['precio']:,.2f}" + (f"  | rango día: {lo:,.0f}–{hi:,.0f}" if lo and hi else ""))
         for a in avisos:
             L.append(a)
@@ -310,7 +310,7 @@ class ProfesorTiempoReal:
     def _persistir_decision(self, direccion, tesis, precio, invalidacion, objetivo,
                             regimen, consenso, fricciones_txt, n_fric) -> int:
         dec_id = -1
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
         try:
             with connect() as conn:
                 cur = conn.execute(
@@ -332,7 +332,7 @@ class ProfesorTiempoReal:
                                 "| # | Fecha UTC | Dir | @ | Stop | Régimen | Consenso | Tesis |\n"
                                 "|---|---|---|---|---|---|---|---|\n", encoding="utf-8")
             inval_s = f"{invalidacion:,.2f}" if invalidacion else "—"
-            fila = (f"| {dec_id} | {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')} | {direccion} "
+            fila = (f"| {dec_id} | {datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} | {direccion} "
                     f"| {precio:,.2f} | {inval_s} | {regimen} | {consenso} | {tesis} |\n")
             with ruta.open("a", encoding="utf-8") as f:
                 f.write(fila)
@@ -361,7 +361,7 @@ class ProfesorTiempoReal:
         mfe = mae = 0.0
         toco_inval = toco_obj = False
         resol = None
-        for _, hi, lo, cl in candles:
+        for _, hi, lo, _cl in candles:
             hi, lo = float(hi), float(lo)
             if direccion == "BUY":
                 fav, adv = hi - entry, entry - lo
@@ -416,7 +416,7 @@ class ProfesorTiempoReal:
                     "toco_invalidacion=?, toco_objetivo=?, resultado=?, veredicto_proceso=?, "
                     "revisada_ts=? WHERE id=?",
                     (round(mfe, 1), round(mae, 1), int(toco_inval), int(toco_obj), resultado,
-                     ver, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"), row["id"]))
+                     ver, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S"), row["id"]))
                 conn.commit()
         except Exception:
             pass
@@ -427,7 +427,7 @@ class ProfesorTiempoReal:
                 f"📚 Lección: {ver}{disc}")
 
     def revisar_decisiones(self, ventana_horas: int = 6, min_edad_horas: float = 2.0) -> list[str]:
-        corte = (datetime.now(timezone.utc) - timedelta(hours=min_edad_horas)
+        corte = (datetime.now(UTC) - timedelta(hours=min_edad_horas)
                  ).strftime("%Y-%m-%dT%H:%M:%S")
         try:
             with connect() as conn:
@@ -441,7 +441,7 @@ class ProfesorTiempoReal:
                 "objetivo", "regimen", "consenso", "fricciones", "n_fricciones"]
         reviews = []
         for r in rows:
-            d = dict(zip(cols, r))
+            d = dict(zip(cols, r, strict=True))
             txt = self._revisar_una(d, ventana_horas)
             if txt:
                 reviews.append(txt)
@@ -486,7 +486,7 @@ class ProfesorTiempoReal:
                 # lecciones del learning loop (decisiones que ya maduraron)
                 for txt in self.revisar_decisiones():
                     send_telegram(txt.replace("📚", "<b>📚</b>"))
-                    print(f"[Profesor loop] lección enviada")
+                    print("[Profesor loop] lección enviada")
             except KeyboardInterrupt:
                 print("[Profesor loop] detenido."); break
             except Exception as exc:

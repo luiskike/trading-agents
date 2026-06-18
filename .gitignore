@@ -23,6 +23,9 @@ storage/backups/
 # Datos crudos Databento (~200MB, regenerables con tools/descargar_datos_databento.py)
 storage/nq_databento_*.csv
 
+# Datos cripto descargados (regenerables con training/backtest_cripto.py, varios MB c/u)
+storage/cripto_*.csv
+
 # Temporales de ediciones interrumpidas
 *.tmp.*
 

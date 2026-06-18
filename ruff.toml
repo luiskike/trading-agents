@@ -1,0 +1,24 @@
+# Ruff — linter + formateador (reemplaza black/flake8/isort).
+# Config pragmática: no rompe el código existente; enfoca errores reales.
+# Uso:  ruff check .   |   ruff format .   |   ruff check --fix .
+target-version = "py312"
+line-length = 100
+
+[lint]
+# E,F = pyflakes + errores; I = orden de imports; UP = modernizaciones seguras; B = bugbear
+select = ["E", "F", "I", "UP", "B"]
+# Ignorar ruido que no es bug real (el código actual ya funciona):
+ignore = [
+    "E501",   # línea larga — no es un bug
+    "E741",   # nombres de variable de una letra (l, I) en scripts de análisis
+    "B008",   # llamadas en defaults (común en argparse/streamlit)
+    "E701",   # varias sentencias en una línea (:) — estilo compacto deliberado
+    "E702",   # varias sentencias en una línea (;) — estilo compacto deliberado
+]
+
+[lint.per-file-ignores]
+# Los venv y datos no se lintean
+"venv/**" = ["ALL"]
+
+[format]
+quote-style = "double"

@@ -8,13 +8,14 @@ Stdlib pura (tkinter) — sin dependencias nuevas. Reutiliza ProfesorTiempoReal.
 Lanzar: python -m ui.profesor_app   (o start_profesor_app.bat)
 """
 import sys
-from pathlib import Path
-
+import threading
 import tkinter as tk
-from tkinter import ttk, scrolledtext, messagebox
+from pathlib import Path
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from core.profesor_tiempo_real import ProfesorTiempoReal  # noqa: E402
+from core.profesor_vision import ProfesorVision  # noqa: E402
 from core.telegram_notifier import send_telegram  # noqa: E402
 
 REFRESCO_MS = 15_000   # auto-refresh cada 15s
@@ -24,6 +25,7 @@ BG = "#0e1117"; FG = "#e6e6e6"; ACC = "#4da3ff"; WARN = "#ffb454"; OK = "#3fb950
 class ProfesorApp:
     def __init__(self, root: tk.Tk):
         self.prof = ProfesorTiempoReal()
+        self.vision = ProfesorVision()
         self.root = root
         root.title("🎓 Profesor ATLAS")
         root.geometry("460x720")
@@ -88,6 +90,8 @@ class ProfesorApp:
         tk.Button(fila2, text="Evaluar", command=self.on_eval, bg=ACC, fg="#06101f",
                   relief="flat", font=("Segoe UI", 9, "bold")).pack(side="left", padx=(6, 0))
         tk.Button(ev, text="🔁 Revisar mis decisiones (learning loop)", command=self.on_revisar,
+                  bg="#21262d", fg=FG, relief="flat", font=("Segoe UI", 8)).pack(fill="x", padx=6, pady=(0, 3))
+        tk.Button(ev, text="📷 Subir foto del gráfico (enséñame a leerlo)", command=self.on_foto,
                   bg="#21262d", fg=FG, relief="flat", font=("Segoe UI", 8)).pack(fill="x", padx=6, pady=(0, 5))
 
         # ── área de respuesta ──
@@ -150,6 +154,31 @@ class ProfesorApp:
         txt = self.prof.evaluar_propuesta(self.dir_var.get(), tesis,
                                           invalidacion=self._num(self.stop_var.get()),
                                           objetivo=self._num(self.obj_var.get()))
+        self._append_resp(txt)
+        if self.tg_var.get():
+            send_telegram(txt)
+
+    def on_foto(self):
+        if not self.vision.disponible:
+            messagebox.showinfo("Falta API key",
+                                "Para analizar fotos del gráfico necesitas ANTHROPIC_API_KEY en .env "
+                                "(usa visión de Claude, que cuesta por uso). Es opcional.")
+            return
+        ruta = filedialog.askopenfilename(
+            title="Elige una captura del gráfico",
+            filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.gif *.webp")])
+        if not ruta:
+            return
+        ctx = self.tesis_var.get().strip()  # reutiliza la tesis como contexto opcional
+        self._append_resp(f"📷 Analizando {Path(ruta).name}… (puede tardar unos segundos)")
+
+        def _trabajo():
+            txt = self.vision.analizar_grafico(ruta, ctx)
+            self.root.after(0, lambda: self._mostrar_foto(txt))
+
+        threading.Thread(target=_trabajo, daemon=True).start()
+
+    def _mostrar_foto(self, txt):
         self._append_resp(txt)
         if self.tg_var.get():
             send_telegram(txt)
