@@ -19,6 +19,7 @@ from ui.metrics import render_metrics
 from ui.mission_control import render_mission_control
 from ui.config_panel import render_config_panel
 from ui.atlas_profesor import render_atlas_profesor
+from ui.profesor_vivo import render_profesor_vivo
 from ui.reports_panel import render_reports_panel
 
 # ── Schema migration (runs once per session, idempotent) ──────────────────────
@@ -254,11 +255,12 @@ with st.sidebar:
             st.caption(alert)
 
 # ── 6 Pestañas principales ────────────────────────────────────────────────────
-tab_mc, tab_ops, tab_met, tab_prof, tab_rep, tab_cfg = st.tabs([
+tab_mc, tab_ops, tab_met, tab_live, tab_prof, tab_rep, tab_cfg = st.tabs([
     "🎯 Mission Control",
     "📝 Mis Operaciones",
     "📈 Métricas",
-    "🎓 ATLAS Profesor",
+    "🎓 Profesor en vivo",
+    "📚 ATLAS Profesor",
     "📋 Reportes",
     "⚙️ Configuración",
 ])
@@ -275,6 +277,9 @@ with tab_ops:
 
 with tab_met:
     render_metrics()
+
+with tab_live:
+    render_profesor_vivo()
 
 with tab_prof:
     render_atlas_profesor()
