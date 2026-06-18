@@ -30,9 +30,15 @@
 > ⚠️ No se hizo en sesión porque cambia la conexión al broker y necesita probarse con tu
 > IB Gateway corriendo. `ib_async` es drop-in (misma API), pero hay que verificar en vivo.
 - [ ] `pip install ib_async` (convive con ib_insync; no rompe nada al instalar).
-- [ ] Buscar imports: `grep -rn "ib_insync" core/ agents/ tools/ --include=*.py`
-- [ ] Cambiar `import ib_insync` → `import ib_async as ib_insync` (o renombrar usos) en
-      `core/ib_connector.py` y donde aparezca. API idéntica.
+- [ ] **Imports reales a cambiar (localizados 2026-06-18, solo 2):**
+      - `core/ib_connector.py:11` → `from ib_insync import IB, Future, MarketOrder`
+      - `tools/test_ib_conexion.py:6` → `from ib_insync import IB, Future, util`
+      `ib_async` es drop-in (misma API) → cambiar `from ib_insync import …` por
+      `from ib_async import …` en esas 2 líneas.
+- [ ] **String del logger (menor, no rompe):** `core/background_engine.py:51`
+      `logging.getLogger("ib_insync.ib")` → `"ib_async.ib"` (para seguir silenciando el ruido).
+- [ ] El resto de menciones a `ib_insync` son comentarios/docstrings (background_engine.py
+      49/231/402/1622, ib_connector.py 1/17) — no requieren cambio funcional.
 - [ ] **Probar con IB Gateway encendido**: arrancar ATLAS, confirmar conexión, datos frescos,
       y que `check_open_trades` no se cuelga (ver [[project_bugs_fixed]] — bugs históricos de threading).
 - [ ] Si algo falla, revertir el import (ib_insync sigue instalado). Commit solo si funciona en vivo.
