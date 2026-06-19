@@ -1,9 +1,11 @@
 """Consulta el vault de Obsidian para enriquecer las decisiones de los agentes."""
+
+import logging
 import re
 import time
-import logging
-import yaml
 from pathlib import Path
+
+import yaml
 
 logger = logging.getLogger("ATLAS")
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
@@ -46,20 +48,18 @@ class ObsidianConsultor:
 
     # ── patron_similar ────────────────────────────────────────────────────────
 
-    def patron_similar(self, direccion: str, regimen: str,
-                       hora: int | None = None) -> dict:
+    def patron_similar(self, direccion: str, regimen: str, hora: int | None = None) -> dict:
         """Win rate histórico de ops con misma dirección y régimen."""
         return self._cached(
-            f"patron:{direccion}:{regimen}",
-            lambda: self._patron_similar_impl(direccion, regimen))
+            f"patron:{direccion}:{regimen}", lambda: self._patron_similar_impl(direccion, regimen)
+        )
 
     # Cuántas ops recientes usar para el win rate (evita que early wins inflen el WR)
     RECENCY_WINDOW = 5
-    RECENCY_MIN    = 3  # mínimo para que el ajuste sea válido; si hay menos → neutro
+    RECENCY_MIN = 3  # mínimo para que el ajuste sea válido; si hay menos → neutro
 
     def _patron_similar_impl(self, direccion: str, regimen: str) -> dict:
-        resultado = {"total_ops": 0, "wins": 0, "losses": 0,
-                     "win_rate": 0.0, "leccion": ""}
+        resultado = {"total_ops": 0, "wins": 0, "losses": 0, "win_rate": 0.0, "leccion": ""}
         if not self.disponible:
             return resultado
 
@@ -74,10 +74,9 @@ class ObsidianConsultor:
                 texto = md.read_text(encoding="utf-8")
 
                 # Filtrar por dirección
-                dir_match = re.search(
-                    r'\|\s*Direcci[oó]n\s*\|\s*(\w+)\s*\|', texto)
+                dir_match = re.search(r"\|\s*Direcci[oó]n\s*\|\s*(\w+)\s*\|", texto)
                 if not dir_match:
-                    tags = re.search(r'## Tags\s*\n(.*)', texto)
+                    tags = re.search(r"## Tags\s*\n(.*)", texto)
                     if not tags or f"#{direccion}" not in tags.group(1):
                         continue
                 elif dir_match.group(1).upper() != direccion.upper():
@@ -87,13 +86,12 @@ class ObsidianConsultor:
                 if regimen not in texto:
                     continue
 
-                res_match = re.search(
-                    r'\|\s*Resultado\s*\|\s*\*\*(WIN|LOSS)\*\*\s*\|', texto)
+                res_match = re.search(r"\|\s*Resultado\s*\|\s*\*\*(WIN|LOSS)\*\*\s*\|", texto)
                 res = res_match.group(1) if res_match else None
 
                 lec_match = re.search(
-                    r"## Lecci[oó]n aprendida\s*\n(.*?)(?=\n##|\Z)",
-                    texto, re.DOTALL)
+                    r"## Lecci[oó]n aprendida\s*\n(.*?)(?=\n##|\Z)", texto, re.DOTALL
+                )
                 leccion = lec_match.group(1).strip()[:200] if lec_match else ""
 
                 ops_matches.append({"res": res, "leccion": leccion})
@@ -102,28 +100,31 @@ class ObsidianConsultor:
                 pass
 
         # Aplicar ventana de recencia: solo las últimas RECENCY_WINDOW ops
-        recientes = ops_matches[-self.RECENCY_WINDOW:]
+        recientes = ops_matches[-self.RECENCY_WINDOW :]
 
         # Sin muestra suficiente en notas recientes → usar stats acumuladas de
         # Wiki/rendimiento-regimenes.md (todo el histórico, sin ventana de
         # recencia) como mejor estimación disponible antes de caer a neutro.
         if len(recientes) < self.RECENCY_MIN:
             resultado["total_ops"] = len(recientes)
-            resultado["win_rate"]  = 0.5
+            resultado["win_rate"] = 0.5
             if recientes and recientes[-1]["leccion"]:
                 resultado["leccion"] = recientes[-1]["leccion"]
 
             acumulado = self.rendimiento_regimen(regimen, direccion)
             if acumulado["total_ops"] >= self.RECENCY_MIN:
                 resultado["total_ops"] = acumulado["total_ops"]
-                resultado["wins"]      = acumulado["wins"]
-                resultado["losses"]    = acumulado["losses"]
-                resultado["win_rate"]  = acumulado["win_rate"]
+                resultado["wins"] = acumulado["wins"]
+                resultado["losses"] = acumulado["losses"]
+                resultado["win_rate"] = acumulado["win_rate"]
                 logger.debug(
                     "ObsidianConsultor.patron_similar: pocas notas recientes "
                     "(%d), usando rendimiento-regimenes.md acumulado "
                     "(%d ops, WR %.0f%%)",
-                    len(recientes), acumulado["total_ops"], acumulado["win_rate"] * 100)
+                    len(recientes),
+                    acumulado["total_ops"],
+                    acumulado["win_rate"] * 100,
+                )
 
             return resultado
 
@@ -147,7 +148,8 @@ class ObsidianConsultor:
         ATLASProfesor en cada cierre de operación."""
         return self._cached(
             f"rendimiento:{regimen}:{direccion}",
-            lambda: self._rendimiento_regimen_impl(regimen, direccion))
+            lambda: self._rendimiento_regimen_impl(regimen, direccion),
+        )
 
     def _rendimiento_regimen_impl(self, regimen: str, direccion: str) -> dict:
         out = {"total_ops": 0, "wins": 0, "losses": 0, "win_rate": 0.0, "pnl": 0.0}
@@ -160,6 +162,7 @@ class ObsidianConsultor:
 
         try:
             import json
+
             texto = ruta.read_text(encoding="utf-8")
             m = re.search(r"<!--STATS:(.*?)-->", texto, re.DOTALL)
             if not m:
@@ -168,9 +171,9 @@ class ObsidianConsultor:
             v = stats.get(f"{regimen}|{direccion}")
             if not v:
                 return out
-            out["wins"]     = v.get("wins", 0)
-            out["losses"]   = v.get("losses", 0)
-            out["pnl"]      = v.get("pnl", 0.0)
+            out["wins"] = v.get("wins", 0)
+            out["losses"] = v.get("losses", 0)
+            out["pnl"] = v.get("pnl", 0.0)
             out["total_ops"] = out["wins"] + out["losses"]
             if out["total_ops"] > 0:
                 out["win_rate"] = out["wins"] / out["total_ops"]
@@ -183,9 +186,7 @@ class ObsidianConsultor:
 
     def contexto_regimen(self, regimen: str) -> dict:
         """Estrategias que funcionan y fallan para el régimen actual."""
-        return self._cached(
-            f"regimen:{regimen}",
-            lambda: self._contexto_regimen_impl(regimen))
+        return self._cached(f"regimen:{regimen}", lambda: self._contexto_regimen_impl(regimen))
 
     def _contexto_regimen_impl(self, regimen: str) -> dict:
         out = {"funcionan": [], "fallan": [], "descripcion": ""}
@@ -198,17 +199,15 @@ class ObsidianConsultor:
 
         try:
             texto = ruta.read_text(encoding="utf-8")
-            sec = re.search(
-                rf"## {re.escape(regimen)}\s*\n(.*?)(?=\n## |\Z)",
-                texto, re.DOTALL)
+            sec = re.search(rf"## {re.escape(regimen)}\s*\n(.*?)(?=\n## |\Z)", texto, re.DOTALL)
             if not sec:
                 return out
             section = sec.group(1)
 
             def _parse_list(header: str) -> list[str]:
                 m = re.search(
-                    rf"### {re.escape(header)}\s*\n(.*?)(?=\n###|\n##|\Z)",
-                    section, re.DOTALL)
+                    rf"### {re.escape(header)}\s*\n(.*?)(?=\n###|\n##|\Z)", section, re.DOTALL
+                )
                 if not m:
                     return []
                 names = []
@@ -226,12 +225,10 @@ class ObsidianConsultor:
                             names.append(name)
                 return names
 
-            out["funcionan"]   = _parse_list("Estrategias que funcionan")
-            out["fallan"]      = _parse_list("Estrategias que fallan")
+            out["funcionan"] = _parse_list("Estrategias que funcionan")
+            out["fallan"] = _parse_list("Estrategias que fallan")
 
-            que = re.search(
-                r"### Qu[eé] hacer.*?\n(.*?)(?=\n###|\n##|\Z)",
-                section, re.DOTALL)
+            que = re.search(r"### Qu[eé] hacer.*?\n(.*?)(?=\n###|\n##|\Z)", section, re.DOTALL)
             if que:
                 out["descripcion"] = que.group(1).strip()[:300]
 
@@ -244,40 +241,42 @@ class ObsidianConsultor:
 
     def contexto_modo(self, modo_actual: str) -> dict:
         """Restricciones activas del modo y log del modo en curso."""
-        return self._cached(
-            f"modo:{modo_actual}",
-            lambda: self._contexto_modo_impl(modo_actual))
+        return self._cached(f"modo:{modo_actual}", lambda: self._contexto_modo_impl(modo_actual))
 
     def _contexto_modo_impl(self, modo_actual: str) -> dict:
         out = {
-            "modo":          modo_actual,
-            "drawdown_max":  None,
+            "modo": modo_actual,
+            "drawdown_max": None,
             "horario_activo": False,
-            "descripcion":   "",
+            "descripcion": "",
             "restricciones": [],
         }
         try:
-            cfg      = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
+            cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
             modo_cfg = cfg.get("modos", {}).get(modo_actual, {})
             apex_cfg = cfg.get("apex_reglas", {})
 
-            out["drawdown_max"]   = modo_cfg.get("drawdown_max")
+            out["drawdown_max"] = modo_cfg.get("drawdown_max")
             out["horario_activo"] = modo_cfg.get("horario_activo", False)
-            out["descripcion"]    = modo_cfg.get("descripcion", "")
+            out["descripcion"] = modo_cfg.get("descripcion", "")
 
             dd = out["drawdown_max"]
             if dd is not None:
                 out["restricciones"].append(f"Drawdown máx: {dd * 100:.0f}%")
             if out["horario_activo"]:
                 ini = modo_cfg.get("horario_inicio", "09:30")
-                fin = modo_cfg.get("horario_fin",    "14:45")
+                fin = modo_cfg.get("horario_fin", "14:45")
                 out["restricciones"].append(f"Horario: {ini}–{fin} ET")
             if not modo_cfg.get("overnight", True):
                 out["restricciones"].append("Sin posiciones overnight")
             if modo_actual == "real":
-                max_dia   = modo_cfg.get("max_perdida_diaria") or apex_cfg.get("max_perdida_diaria", 1500)
-                max_total = modo_cfg.get("max_perdida_total")  or apex_cfg.get("max_perdida_total",  2500)
-                max_cont  = apex_cfg.get("max_contratos", 1)
+                max_dia = modo_cfg.get("max_perdida_diaria") or apex_cfg.get(
+                    "max_perdida_diaria", 1500
+                )
+                max_total = modo_cfg.get("max_perdida_total") or apex_cfg.get(
+                    "max_perdida_total", 2500
+                )
+                max_cont = apex_cfg.get("max_contratos", 1)
                 out["restricciones"].append(f"Pérdida diaria máx: ${max_dia}")
                 out["restricciones"].append(f"Pérdida total máx: ${max_total}")
                 out["restricciones"].append(f"Contratos máx: {max_cont}")
@@ -294,12 +293,11 @@ class ObsidianConsultor:
     def leccion_estrategia(self, estrategia: str) -> dict:
         """Profit factor y condiciones de operación de una estrategia."""
         return self._cached(
-            f"estrategia:{estrategia}",
-            lambda: self._leccion_estrategia_impl(estrategia))
+            f"estrategia:{estrategia}", lambda: self._leccion_estrategia_impl(estrategia)
+        )
 
     def _leccion_estrategia_impl(self, estrategia: str) -> dict:
-        out = {"profit_factor": None, "cuando_funciona": "",
-               "cuando_falla": ""}
+        out = {"profit_factor": None, "cuando_funciona": "", "cuando_falla": ""}
         if not self.disponible:
             return out
 
@@ -311,7 +309,9 @@ class ObsidianConsultor:
             texto = ruta.read_text(encoding="utf-8")
             sec = re.search(
                 rf"## {re.escape(estrategia)}.*?\n(.*?)(?=\n## |\Z)",
-                texto, re.DOTALL | re.IGNORECASE)
+                texto,
+                re.DOTALL | re.IGNORECASE,
+            )
             if not sec:
                 return out
             section = sec.group(1)
@@ -321,14 +321,12 @@ class ObsidianConsultor:
                 out["profit_factor"] = float(pf.group(1))
 
             fun = re.search(
-                r"### Cu[aá]ndo funciona mejor\s*\n(.*?)(?=\n###|\Z)",
-                section, re.DOTALL)
+                r"### Cu[aá]ndo funciona mejor\s*\n(.*?)(?=\n###|\Z)", section, re.DOTALL
+            )
             if fun:
                 out["cuando_funciona"] = fun.group(1).strip()[:200]
 
-            fal = re.search(
-                r"### Cu[aá]ndo falla\s*\n(.*?)(?=\n###|\Z)",
-                section, re.DOTALL)
+            fal = re.search(r"### Cu[aá]ndo falla\s*\n(.*?)(?=\n###|\Z)", section, re.DOTALL)
             if fal:
                 out["cuando_falla"] = fal.group(1).strip()[:200]
 

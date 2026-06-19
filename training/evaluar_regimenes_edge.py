@@ -8,6 +8,7 @@ media + desglose por dirección, para distinguir edge real de cherry-picking.
 Usa los 2,216 trades del backtest extendido (no re-corre). Ver
 [[validacion-estado-proyecto-2026-06]].
 """
+
 import json
 import sys
 from pathlib import Path
@@ -27,10 +28,15 @@ def _m(net: np.ndarray) -> dict:
     n = len(net)
     if n == 0:
         return {"n": 0, "wr": None, "pf": None, "avg": None, "pnl": 0.0}
-    g = net[net > 0].sum(); p = -net[net <= 0].sum()
-    return {"n": n, "wr": round((net > 0).mean() * 100, 1),
-            "pf": round(g / p, 3) if p > 0 else None,
-            "avg": round(net.mean(), 2), "pnl": round(net.sum(), 0)}
+    g = net[net > 0].sum()
+    p = -net[net <= 0].sum()
+    return {
+        "n": n,
+        "wr": round((net > 0).mean() * 100, 1),
+        "pf": round(g / p, 3) if p > 0 else None,
+        "avg": round(net.mean(), 2),
+        "pnl": round(net.sum(), 0),
+    }
 
 
 def main():
@@ -51,13 +57,15 @@ def main():
         m = _m(net)
 
         # OOS split
-        tr = _m(net[years < 2024]); te = _m(net[years >= 2024])
+        tr = _m(net[years < 2024])
+        te = _m(net[years >= 2024])
         # bootstrap IC de la media
         if len(net) >= 10:
-            boot = np.array([rng.choice(net, len(net), replace=True).mean()
-                             for _ in range(B)])
-            ci = [round(float(np.percentile(boot, 2.5)), 2),
-                  round(float(np.percentile(boot, 97.5)), 2)]
+            boot = np.array([rng.choice(net, len(net), replace=True).mean() for _ in range(B)])
+            ci = [
+                round(float(np.percentile(boot, 2.5)), 2),
+                round(float(np.percentile(boot, 97.5)), 2),
+            ]
         else:
             ci = None
         # por dirección
@@ -65,30 +73,48 @@ def main():
         # por año (PF)
         py = {int(y): _m(net[years == y])["pf"] for y in sorted(set(years.tolist()))}
 
-        res[g] = {"global": m, "oos_train": tr, "oos_test": te, "ic95_media": ci,
-                  "por_direccion": by_dir, "pf_por_anio": py}
+        res[g] = {
+            "global": m,
+            "oos_train": tr,
+            "oos_test": te,
+            "ic95_media": ci,
+            "por_direccion": by_dir,
+            "pf_por_anio": py,
+        }
 
         print(f"=== {g} ===")
-        print(f"  Global: n={m['n']} WR={m['wr']}% PF={m['pf']} avg=${m['avg']} "
-              f"PnL=${m['pnl']:+,.0f}")
-        print(f"  OOS train(19-23): n={tr['n']} PF={tr['pf']}  |  "
-              f"test(24-26): n={te['n']} PF={te['pf']}")
-        print(f"  IC95% media neta: {ci}  "
-              f"({'EXCLUYE 0' if ci and ci[0] > 0 else 'incluye 0' if ci else 'n<10'})")
-        print(f"  Por dirección: BUY n={by_dir['BUY']['n']} PF={by_dir['BUY']['pf']} | "
-              f"SELL n={by_dir['SELL']['n']} PF={by_dir['SELL']['pf']}")
+        print(
+            f"  Global: n={m['n']} WR={m['wr']}% PF={m['pf']} avg=${m['avg']} PnL=${m['pnl']:+,.0f}"
+        )
+        print(
+            f"  OOS train(19-23): n={tr['n']} PF={tr['pf']}  |  "
+            f"test(24-26): n={te['n']} PF={te['pf']}"
+        )
+        print(
+            f"  IC95% media neta: {ci}  "
+            f"({'EXCLUYE 0' if ci and ci[0] > 0 else 'incluye 0' if ci else 'n<10'})"
+        )
+        print(
+            f"  Por dirección: BUY n={by_dir['BUY']['n']} PF={by_dir['BUY']['pf']} | "
+            f"SELL n={by_dir['SELL']['n']} PF={by_dir['SELL']['pf']}"
+        )
         print(f"  PF por año: {py}")
         # veredicto
         oos_ok = (tr["pf"] or 0) > 1 and (te["pf"] or 0) > 1
         ci_ok = bool(ci and ci[0] > 0)
         n_ok = m["n"] >= 200
         votos = sum([oos_ok, ci_ok, n_ok])
-        ver = ("EDGE PLAUSIBLE" if votos == 3 else
-               "PROMETEDOR pero frágil" if votos == 2 else
-               "NO confiable (sesgo/ruido/n bajo)")
+        ver = (
+            "EDGE PLAUSIBLE"
+            if votos == 3
+            else "PROMETEDOR pero frágil"
+            if votos == 2
+            else "NO confiable (sesgo/ruido/n bajo)"
+        )
         py = {k: (float(v) if v is not None else None) for k, v in py.items()}
         res[g]["pf_por_anio"] = py
-        res[g]["veredicto"] = ver; res[g]["votos"] = int(votos)
+        res[g]["veredicto"] = ver
+        res[g]["votos"] = int(votos)
         print(f"  >>> {ver} ({votos}/3: OOS={oos_ok}, IC excluye0={ci_ok}, n>=200={n_ok})\n")
 
     out = BASE / "storage" / "edge_regimenes.json"
@@ -102,15 +128,18 @@ def _nota(res: dict):
         return
     secciones = []
     for g, r in res.items():
-        m = r["global"]; tr = r["oos_train"]; te = r["oos_test"]
+        m = r["global"]
+        tr = r["oos_train"]
+        te = r["oos_test"]
         bd = r["por_direccion"]
-        secciones.append(f"""### {g} — {r['veredicto']} ({r['votos']}/3)
-- Global (neto): n={m['n']}, WR {m['wr']}%, **PF {m['pf']}**, avg ${m['avg']}, PnL ${m['pnl']:+,.0f}
-- OOS: train 19-23 PF {tr['pf']} (n={tr['n']}) | test 24-26 PF {te['pf']} (n={te['n']})
-- IC95% media neta: {r['ic95_media']} ({'EXCLUYE 0 → señal' if r['ic95_media'] and r['ic95_media'][0] > 0 else 'incluye 0 → no concluyente'})
-- Por dirección: BUY PF {bd['BUY']['pf']} (n={bd['BUY']['n']}) | SELL PF {bd['SELL']['pf']} (n={bd['SELL']['n']})
-- PF por año: {r['pf_por_anio']}""")
-    VAULT_NOTE.write_text(f"""# Reevaluación del edge en regímenes supervivientes (2026-06-17)
+        secciones.append(f"""### {g} — {r["veredicto"]} ({r["votos"]}/3)
+- Global (neto): n={m["n"]}, WR {m["wr"]}%, **PF {m["pf"]}**, avg ${m["avg"]}, PnL ${m["pnl"]:+,.0f}
+- OOS: train 19-23 PF {tr["pf"]} (n={tr["n"]}) | test 24-26 PF {te["pf"]} (n={te["n"]})
+- IC95% media neta: {r["ic95_media"]} ({"EXCLUYE 0 → señal" if r["ic95_media"] and r["ic95_media"][0] > 0 else "incluye 0 → no concluyente"})
+- Por dirección: BUY PF {bd["BUY"]["pf"]} (n={bd["BUY"]["n"]}) | SELL PF {bd["SELL"]["pf"]} (n={bd["SELL"]["n"]})
+- PF por año: {r["pf_por_anio"]}""")
+    VAULT_NOTE.write_text(
+        f"""# Reevaluación del edge en regímenes supervivientes (2026-06-17)
 
 > Enfoque en SOBREEXTENDIDO y TENDENCIA_BAJISTA_FUERTE (los que sobrevivieron costos
 > en [[pf-real-con-costos-2026-06]]). **Todo NETO de costos (${COSTO_RT} round-trip).**
@@ -128,7 +157,9 @@ def _nota(res: dict):
   (1) confirmar con permutación/Deflated Sharpe, (2) ver si la lógica tiene sentido
   (¿mean-reversion en SOBREEXTENDIDO? ¿short en tendencia bajista?), (3) validar en
   vivo/sombra. Seguimos en recopilación; no se cambian operaciones.
-""", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
 
 
 if __name__ == "__main__":

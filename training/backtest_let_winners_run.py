@@ -20,19 +20,19 @@ Diseño — aislar el EFECTO DE LA SALIDA:
 
 Uso:  venv/Scripts/python.exe training/backtest_let_winners_run.py
 """
-import sys
-import json
+
 import glob
+import json
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).parent.parent
 STORAGE = ROOT / "storage"
-VALOR_PUNTO = 2.0   # MNQ $/punto/contrato
-K_STOP = 1.5        # múltiplos de ATR para el stop
+VALOR_PUNTO = 2.0  # MNQ $/punto/contrato
+K_STOP = 1.5  # múltiplos de ATR para el stop
 ATR_LEN = 14
 EMA_LEN = 50
 SALIDA_JSON = STORAGE / "backtest_let_winners_run.json"
@@ -45,16 +45,18 @@ def cargar_1h() -> pd.DataFrame:
     print(f"Cargando {len(archivos)} CSV de Databento (1m)...")
     partes = []
     for a in archivos:
-        df = pd.read_csv(a, usecols=["timestamp", "open", "high", "low",
-                                     "close", "volume"])
+        df = pd.read_csv(a, usecols=["timestamp", "open", "high", "low", "close", "volume"])
         partes.append(df)
     raw = pd.concat(partes, ignore_index=True)
     raw["timestamp"] = pd.to_datetime(raw["timestamp"], utc=True)
     raw = raw.set_index("timestamp").sort_index()
     print(f"  1m crudas: {len(raw):,}")
     # Resample a 1h
-    h = raw.resample("1h").agg({"open": "first", "high": "max", "low": "min",
-                                "close": "last", "volume": "sum"}).dropna()
+    h = (
+        raw.resample("1h")
+        .agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
+        .dropna()
+    )
     print(f"  velas 1h: {len(h):,}  ({h.index[0].date()} -> {h.index[-1].date()})")
     return h
 
@@ -62,11 +64,14 @@ def cargar_1h() -> pd.DataFrame:
 def indicadores(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df["ema"] = df["close"].ewm(span=EMA_LEN, adjust=False).mean()
-    tr = pd.concat([
-        df["high"] - df["low"],
-        (df["high"] - df["close"].shift()).abs(),
-        (df["low"] - df["close"].shift()).abs(),
-    ], axis=1).max(axis=1)
+    tr = pd.concat(
+        [
+            df["high"] - df["low"],
+            (df["high"] - df["close"].shift()).abs(),
+            (df["low"] - df["close"].shift()).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
     df["atr"] = tr.ewm(span=ATR_LEN, adjust=False).mean()
     return df
 
@@ -77,8 +82,7 @@ def entradas(df: pd.DataFrame) -> list[int]:
     cruce = arriba & (~arriba.shift(1).fillna(False))
     idx = np.where(cruce.values)[0]
     # exige ATR válido y al menos una barra futura
-    return [i for i in idx if i >= EMA_LEN and not np.isnan(df["atr"].iloc[i])
-            and i < len(df) - 1]
+    return [i for i in idx if i >= EMA_LEN and not np.isnan(df["atr"].iloc[i]) and i < len(df) - 1]
 
 
 def simular(df, i_entrada, politica):
@@ -144,7 +148,7 @@ def main():
     politicas = {
         "A_take_fijo_1:1": "fijo_1_1",
         "B_take_fijo_1:3": "fijo_1_3",
-        "C_trailing_ATR":  "trailing",
+        "C_trailing_ATR": "trailing",
     }
     resultados = {}
     detalle_barras = {}
@@ -159,9 +163,18 @@ def main():
         detalle_barras[nombre] = round(float(np.mean(barras)), 1)
 
     # Tabla
-    cols = [("Política", 18), ("Ops", 6), ("Win%", 7), ("PF", 7),
-            ("Expect$", 9), ("PnL$", 12), ("AvgWin", 9), ("AvgLoss", 9),
-            ("DDmax$", 11), ("BarrasProm", 10)]
+    cols = [
+        ("Política", 18),
+        ("Ops", 6),
+        ("Win%", 7),
+        ("PF", 7),
+        ("Expect$", 9),
+        ("PnL$", 12),
+        ("AvgWin", 9),
+        ("AvgLoss", 9),
+        ("DDmax$", 11),
+        ("BarrasProm", 10),
+    ]
     print("=" * 100)
     print("DEJAR CORRER GANADORES — NQ 1h, mismas entradas, distinta salida")
     print("=" * 100)
@@ -169,21 +182,31 @@ def main():
     print("  ".join("-" * c[1] for c in cols))
     for nombre, m in resultados.items():
         fila = [
-            f"{nombre:<18}", f"{m['n_ops']:<6}", f"{m['win_rate_pct']:<7}",
-            f"{m['profit_factor']:<7}", f"{m['expectativa_usd']:<9}",
-            f"{m['pnl_total_usd']:<12}", f"{m['avg_win_usd']:<9}",
-            f"{m['avg_loss_usd']:<9}", f"{m['max_drawdown_usd']:<11}",
+            f"{nombre:<18}",
+            f"{m['n_ops']:<6}",
+            f"{m['win_rate_pct']:<7}",
+            f"{m['profit_factor']:<7}",
+            f"{m['expectativa_usd']:<9}",
+            f"{m['pnl_total_usd']:<12}",
+            f"{m['avg_win_usd']:<9}",
+            f"{m['avg_loss_usd']:<9}",
+            f"{m['max_drawdown_usd']:<11}",
             f"{detalle_barras[nombre]:<10}",
         ]
         print("  ".join(fila))
     print("=" * 100)
 
     salida = {
-        "generado": datetime.now(timezone.utc).isoformat(),
-        "config": {"K_STOP": K_STOP, "ATR_LEN": ATR_LEN, "EMA_LEN": EMA_LEN,
-                   "valor_punto": VALOR_PUNTO, "timeframe": "1h",
-                   "entradas": "cruce EMA50 al alza (largo)",
-                   "n_senales": len(señales)},
+        "generado": datetime.now(UTC).isoformat(),
+        "config": {
+            "K_STOP": K_STOP,
+            "ATR_LEN": ATR_LEN,
+            "EMA_LEN": EMA_LEN,
+            "valor_punto": VALOR_PUNTO,
+            "timeframe": "1h",
+            "entradas": "cruce EMA50 al alza (largo)",
+            "n_senales": len(señales),
+        },
         "resultados": resultados,
         "barras_promedio": detalle_barras,
     }

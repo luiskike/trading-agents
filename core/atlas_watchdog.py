@@ -11,39 +11,43 @@ En caso de fallo: mata el proceso viejo → espera 12s → arranca instancia nue
 Límite: máximo 5 reinicios por hora para evitar loops infinitos.
 Estado visible en storage/watchdog.log y storage/watchdog_status.txt.
 """
-import os
-import sys
+
 import json
 import logging
+import os
 import sqlite3
 import subprocess
+import sys
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from core.telegram_notifier import alertar_reinicio, alertar_ib_desconectado
+from core.telegram_notifier import alertar_ib_desconectado, alertar_reinicio
 
 # ── Rutas ─────────────────────────────────────────────────────────────────────
-BASE         = Path(__file__).parent.parent
-VENV_PYTHON  = BASE / "venv" / "Scripts" / "python.exe"
-LAUNCHER     = BASE / "core" / "atlas_launcher.py"
-PID_FILE     = BASE / "storage" / "atlas.pid"
-LOG_FILE     = BASE / "storage" / "atlas.log"
+BASE = Path(__file__).parent.parent
+VENV_PYTHON = BASE / "venv" / "Scripts" / "python.exe"
+LAUNCHER = BASE / "core" / "atlas_launcher.py"
+PID_FILE = BASE / "storage" / "atlas.pid"
+LOG_FILE = BASE / "storage" / "atlas.log"
 WATCHDOG_LOG = BASE / "storage" / "watchdog.log"
-STATUS_FILE  = BASE / "storage" / "watchdog_status.txt"
-STATE_FILE   = BASE / "storage" / "watchdog_state.json"
-DB_FILE      = BASE / "storage" / "trading.db"
+STATUS_FILE = BASE / "storage" / "watchdog_status.txt"
+STATE_FILE = BASE / "storage" / "watchdog_state.json"
+DB_FILE = BASE / "storage" / "trading.db"
 
 # ── Umbrales ──────────────────────────────────────────────────────────────────
-CHECK_INTERVAL_S      = 60    # chequear cada 60s
-IB_DISCONNECT_ALERT_S = 180   # 3 min de IB desconectado seguido → alertar (no reiniciar, IB reconecta solo)
-MAX_HEARTBEAT_AGE_S   = 300   # 5 min sin heartbeat = congelado
-INSTANCES_WINDOW_S    = 180   # ventana para contar warnings
-INSTANCES_THRESHOLD   = 3     # nº de warnings para detectar bloqueo
-MAX_RESTARTS_PER_HOUR = 5     # evitar loop de reinicios
-RESTART_WAIT_S        = 20    # esperar antes de arrancar (IB libera conexión en ~15s)
-STARTUP_GRACE_S       = 90    # tiempo de gracia tras reinicio (no chequear)
+CHECK_INTERVAL_S = 60  # chequear cada 60s
+IB_DISCONNECT_ALERT_S = (
+    180  # 3 min de IB desconectado seguido → alertar (no reiniciar, IB reconecta solo)
+)
+MAX_HEARTBEAT_AGE_S = 300  # 5 min sin heartbeat = congelado
+INSTANCES_WINDOW_S = 180  # ventana para contar warnings
+INSTANCES_THRESHOLD = 3  # nº de warnings para detectar bloqueo
+MAX_RESTARTS_PER_HOUR = 5  # evitar loop de reinicios
+RESTART_WAIT_S = 20  # esperar antes de arrancar (IB libera conexión en ~15s)
+STARTUP_GRACE_S = 90  # tiempo de gracia tras reinicio (no chequear)
 
 # ── Logger ────────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -60,6 +64,7 @@ log.addHandler(_console)
 
 # ── Estado persistente ────────────────────────────────────────────────────────
 
+
 def _cargar_estado() -> dict:
     try:
         return json.loads(STATE_FILE.read_text())
@@ -72,18 +77,17 @@ def _guardar_estado(estado: dict):
 
 
 def _reinicios_ultima_hora(estado: dict) -> int:
-    ahora = datetime.now(timezone.utc)
+    ahora = datetime.now(UTC)
     hace_1h = ahora - timedelta(hours=1)
-    recientes = [
-        r for r in estado.get("reinicios", [])
-        if datetime.fromisoformat(r) > hace_1h
+    recientes = [r for r in estado.get("reinicios", []) if datetime.fromisoformat(r) > hace_1h]
+    estado["reinicios"] = [
+        r for r in estado.get("reinicios", []) if datetime.fromisoformat(r) > hace_1h
     ]
-    estado["reinicios"] = [r for r in estado.get("reinicios", [])
-                           if datetime.fromisoformat(r) > hace_1h]
     return len(recientes)
 
 
 # ── Checks de salud ───────────────────────────────────────────────────────────
+
 
 def _leer_pid() -> int | None:
     try:
@@ -97,7 +101,9 @@ def _atlas_corriendo() -> bool:
     try:
         result = subprocess.run(
             ["wmic", "process", "where", "name='python.exe'", "get", "commandline"],
-            capture_output=True, text=True, timeout=5
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
         return "atlas_launcher" in result.stdout.lower()
     except Exception:
@@ -109,10 +115,9 @@ def _pid_vivo(pid: int) -> bool:
     os.kill(pid, 0) lanza SystemError en algunos entornos Windows/Python 3.12."""
     try:
         import ctypes
+
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        handle = ctypes.windll.kernel32.OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION, False, pid
-        )
+        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if handle:
             ctypes.windll.kernel32.CloseHandle(handle)
             return True
@@ -128,9 +133,7 @@ def _pid_vivo(pid: int) -> bool:
 def _leer_heartbeat() -> datetime | None:
     try:
         conn = sqlite3.connect(str(DB_FILE))
-        row = conn.execute(
-            "SELECT ultimo_ciclo FROM atlas_heartbeat WHERE id=1"
-        ).fetchone()
+        row = conn.execute("SELECT ultimo_ciclo FROM atlas_heartbeat WHERE id=1").fetchone()
         conn.close()
         if row and row[0]:
             dt = datetime.fromisoformat(row[0])
@@ -148,9 +151,7 @@ def _leer_estado_ib() -> str | None:
     """Lee el campo `estado` del heartbeat — el motor reporta IB_OK / IB_DESCONECTADO."""
     try:
         conn = sqlite3.connect(str(DB_FILE))
-        row = conn.execute(
-            "SELECT estado FROM atlas_heartbeat WHERE id=1"
-        ).fetchone()
+        row = conn.execute("SELECT estado FROM atlas_heartbeat WHERE id=1").fetchone()
         conn.close()
         return row[0] if row else None
     except Exception:
@@ -163,7 +164,7 @@ def _contar_warnings_instancias(ventana_s: int) -> int:
         ahora = datetime.now()
         lineas = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
         count = 0
-        for linea in reversed(lineas[-500:]):   # revisar últimas 500 líneas
+        for linea in reversed(lineas[-500:]):  # revisar últimas 500 líneas
             # Solo contar run_cycle bloqueados; check_open_trades se bloquea normalmente durante trades
             if "maximum number of running instances" in linea and "run_cycle" in linea:
                 # Extraer timestamp HH:MM:SS del inicio de línea
@@ -175,7 +176,7 @@ def _contar_warnings_instancias(ventana_s: int) -> int:
                     if (ahora - ts).total_seconds() <= ventana_s:
                         count += 1
                     else:
-                        break   # líneas más antiguas, salir
+                        break  # líneas más antiguas, salir
                 except Exception:
                     continue
         return count
@@ -208,14 +209,14 @@ def check_health() -> tuple[bool, str]:
     n_warnings = _contar_warnings_instancias(INSTANCES_WINDOW_S)
     if n_warnings >= INSTANCES_THRESHOLD:
         return False, (
-            f"{n_warnings} warnings 'max instances' en {INSTANCES_WINDOW_S}s "
-            f"— scheduler bloqueado"
+            f"{n_warnings} warnings 'max instances' en {INSTANCES_WINDOW_S}s — scheduler bloqueado"
         )
 
     return True, "OK"
 
 
 # ── Reinicio ──────────────────────────────────────────────────────────────────
+
 
 def _matar_atlas():
     """Mata los procesos Python relacionados con ATLAS (atlas_launcher /
@@ -231,7 +232,7 @@ def _matar_atlas():
 
     if pid and pid != os.getpid() and _pid_vivo(pid):
         try:
-            os.kill(pid, 9)   # SIGKILL en Windows equivale a TerminateProcess
+            os.kill(pid, 9)  # SIGKILL en Windows equivale a TerminateProcess
             killed.append(pid)
         except Exception as exc:
             log.warning("No se pudo matar PID %d: %s", pid, exc)
@@ -241,9 +242,18 @@ def _matar_atlas():
     # su línea de comando — nunca por nombre genérico "python.exe".
     try:
         result = subprocess.run(
-            ["wmic", "process", "where", "name='python.exe'",
-             "get", "processid,commandline", "/format:csv"],
-            capture_output=True, text=True, timeout=5
+            [
+                "wmic",
+                "process",
+                "where",
+                "name='python.exe'",
+                "get",
+                "processid,commandline",
+                "/format:csv",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
         for linea in result.stdout.splitlines():
             linea_low = linea.lower()
@@ -272,13 +282,15 @@ def _arrancar_atlas() -> int | None:
     """Arranca atlas_launcher.py como proceso independiente. Retorna PID o None."""
     try:
         env = os.environ.copy()
-        env.update({
-            "PYTHONUTF8": "1",
-            "PYTHONIOENCODING": "utf-8",
-            "TF_CPP_MIN_LOG_LEVEL": "3",
-            "TF_ENABLE_ONEDNN_OPTS": "0",
-            "PYTHONWARNINGS": "ignore",
-        })
+        env.update(
+            {
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
+                "TF_CPP_MIN_LOG_LEVEL": "3",
+                "TF_ENABLE_ONEDNN_OPTS": "0",
+                "PYTHONWARNINGS": "ignore",
+            }
+        )
         proc = subprocess.Popen(
             [str(VENV_PYTHON), str(LAUNCHER)],
             cwd=str(BASE),
@@ -307,11 +319,11 @@ def _reiniciar(motivo: str, estado: dict) -> bool:
 
     _matar_atlas()
 
-    ahora_iso = datetime.now(timezone.utc).isoformat()
+    ahora_iso = datetime.now(UTC).isoformat()
     estado.setdefault("reinicios", []).append(ahora_iso)
     estado["total_reinicios"] = estado.get("total_reinicios", 0) + 1
     estado["ultimo_reinicio"] = ahora_iso
-    estado["ultimo_motivo"]   = motivo
+    estado["ultimo_motivo"] = motivo
     _guardar_estado(estado)
     try:
         alertar_reinicio(motivo, intento=estado["total_reinicios"])
@@ -323,6 +335,7 @@ def _reiniciar(motivo: str, estado: dict) -> bool:
 
 # ── Status visible ────────────────────────────────────────────────────────────
 
+
 def _escribir_status(msg: str):
     try:
         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -333,14 +346,20 @@ def _escribir_status(msg: str):
 
 # ── Loop principal ────────────────────────────────────────────────────────────
 
+
 def main():
     from core.instance_guard import salir_si_ya_corriendo
+
     salir_si_ya_corriendo("atlas_watchdog.py")
 
     log.info("=" * 60)
     log.info("ATLAS Watchdog iniciado. PID=%d", os.getpid())
-    log.info("Chequeando cada %ds | HB max %ds | instancias threshold %d",
-             CHECK_INTERVAL_S, MAX_HEARTBEAT_AGE_S, INSTANCES_THRESHOLD)
+    log.info(
+        "Chequeando cada %ds | HB max %ds | instancias threshold %d",
+        CHECK_INTERVAL_S,
+        MAX_HEARTBEAT_AGE_S,
+        INSTANCES_THRESHOLD,
+    )
     log.info("=" * 60)
 
     estado = _cargar_estado()
@@ -348,7 +367,7 @@ def main():
     # con un motor recién (re)lanzado: si el watchdog chequea antes de que el
     # motor nuevo escriba su PID/heartbeat frescos, ve el PID viejo (muerto) y
     # mata todo en cascada, incluyendo al motor recién arrancado.
-    ultimo_reinicio_ts = datetime.now(timezone.utc)
+    ultimo_reinicio_ts = datetime.now(UTC)
     ib_desconectado_desde: datetime | None = None
     ib_alerta_enviada = False
 
@@ -360,9 +379,9 @@ def main():
             estado_ib = _leer_estado_ib()
             if estado_ib == "IB_DESCONECTADO":
                 if ib_desconectado_desde is None:
-                    ib_desconectado_desde = datetime.now(timezone.utc)
+                    ib_desconectado_desde = datetime.now(UTC)
                     ib_alerta_enviada = False
-                elapsed_ib = (datetime.now(timezone.utc) - ib_desconectado_desde).total_seconds()
+                elapsed_ib = (datetime.now(UTC) - ib_desconectado_desde).total_seconds()
                 if elapsed_ib >= IB_DISCONNECT_ALERT_S and not ib_alerta_enviada:
                     log.warning("IB desconectado hace %.0fs — alertando", elapsed_ib)
                     try:
@@ -376,7 +395,7 @@ def main():
 
             # Período de gracia tras un reinicio
             if ultimo_reinicio_ts is not None:
-                elapsed = (datetime.now(timezone.utc) - ultimo_reinicio_ts).total_seconds()
+                elapsed = (datetime.now(UTC) - ultimo_reinicio_ts).total_seconds()
                 if elapsed < STARTUP_GRACE_S:
                     log.debug("Gracia post-reinicio: %.0fs / %ds", elapsed, STARTUP_GRACE_S)
                     _escribir_status(f"OK — gracia post-reinicio ({elapsed:.0f}s)")
@@ -418,12 +437,13 @@ def main():
             if not _atlas_corriendo():
                 log.warning(
                     "start_atlas.bat no reinició ATLAS en %ds — arrancando directamente",
-                    RESTART_WAIT_S)
+                    RESTART_WAIT_S,
+                )
                 _arrancar_atlas()
 
             # Esperamos STARTUP_GRACE_S antes de volver a chequear para no
             # detectar el proceso recién (re)lanzado como un nuevo fallo.
-            ultimo_reinicio_ts = datetime.now(timezone.utc)
+            ultimo_reinicio_ts = datetime.now(UTC)
 
         except Exception as exc:
             log.error("Excepción inesperada en watchdog tick: %s", exc, exc_info=True)

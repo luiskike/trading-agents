@@ -1,19 +1,22 @@
 """Panel de Reportes ATLAS — pestaña Reports del dashboard."""
+
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, timezone
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import streamlit as st
 
-from core.report_generator import ReportGenerator, REPORTS_DIR, _semana_desde_inicio
+from core.report_generator import REPORTS_DIR, ReportGenerator, _semana_desde_inicio
 from data.db import connect
 
 
 def _metricas_rapidas() -> dict:
     """Calcula métricas clave en tiempo real sin generar archivo."""
     from datetime import timedelta
-    now = datetime.now(timezone.utc)
+
+    now = datetime.now(UTC)
     since_7d = (now - timedelta(days=7)).isoformat()
     since_30d = (now - timedelta(days=30)).isoformat()
 
@@ -26,14 +29,16 @@ def _metricas_rapidas() -> dict:
         # Última semana
         rows_7d = conn.execute(
             "SELECT pnl FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
-            "AND pnl IS NOT NULL AND fecha_apertura >= ?", (since_7d,)
+            "AND pnl IS NOT NULL AND fecha_apertura >= ?",
+            (since_7d,),
         ).fetchall()
         pnls_7d = [r[0] for r in rows_7d]
 
         # Último mes
         rows_30d = conn.execute(
             "SELECT pnl FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
-            "AND pnl IS NOT NULL AND fecha_apertura >= ?", (since_30d,)
+            "AND pnl IS NOT NULL AND fecha_apertura >= ?",
+            (since_30d,),
         ).fetchall()
         pnls_30d = [r[0] for r in rows_30d]
 
@@ -45,7 +50,7 @@ def _metricas_rapidas() -> dict:
             row = conn.execute(
                 "SELECT COALESCE(SUM(pnl), 0) FROM trades WHERE autonoma=1 "
                 "AND fecha_cierre IS NOT NULL AND fecha_apertura >= ? AND fecha_apertura < ?",
-                (s, e)
+                (s, e),
             ).fetchone()
             if row[0] is not None and float(row[0]) >= 0:
                 ok_weeks += 1
@@ -59,7 +64,7 @@ def _metricas_rapidas() -> dict:
             "SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END) as wins, SUM(pnl) as total "
             "FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
             "AND fecha_apertura >= ? GROUP BY estrategia_principal",
-            (since_4w,)
+            (since_4w,),
         ).fetchall()
 
     def _stats(pnls):
@@ -98,13 +103,15 @@ def _listar_reportes_info() -> list[dict]:
     archivos = sorted(REPORTS_DIR.glob("*.txt"), reverse=True)
     infos = []
     for f in archivos:
-        mtime = datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc)
-        infos.append({
-            "nombre": f.name,
-            "ruta": str(f),
-            "fecha": mtime.strftime("%Y-%m-%d %H:%M"),
-            "tamanio": f"{f.stat().st_size / 1024:.1f} KB",
-        })
+        mtime = datetime.fromtimestamp(f.stat().st_mtime, tz=UTC)
+        infos.append(
+            {
+                "nombre": f.name,
+                "ruta": str(f),
+                "fecha": mtime.strftime("%Y-%m-%d %H:%M"),
+                "tamanio": f"{f.stat().st_size / 1024:.1f} KB",
+            }
+        )
     return infos
 
 
@@ -235,7 +242,7 @@ def render_reports_panel():
             texto = gen.leer_ultimo_reporte()
             if texto and "CRITERIOS DE GRADUACIÓN" in texto:
                 inicio = texto.index("CRITERIOS DE GRADUACIÓN")
-                bloque = texto[inicio:inicio + 2000]
+                bloque = texto[inicio : inicio + 2000]
                 st.text(bloque)
             else:
                 st.markdown("""

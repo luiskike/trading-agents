@@ -1,7 +1,9 @@
 """Crea la estructura del vault Obsidian para ATLAS y actualiza config.yaml."""
+
 import sys
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import yaml
@@ -114,9 +116,9 @@ def actualizar_config(vault: Path):
             yaml.dump(cfg, allow_unicode=True, default_flow_style=False),
             encoding="utf-8",
         )
-        print(f"  OK  config.yaml actualizado con sección obsidian")
+        print("  OK  config.yaml actualizado con sección obsidian")
     else:
-        print(f"  --  config.yaml ya tiene sección obsidian, sin cambios")
+        print("  --  config.yaml ya tiene sección obsidian, sin cambios")
 
 
 def main():

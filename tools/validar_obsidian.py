@@ -44,27 +44,29 @@ Uso manual:  venv\\Scripts\\python.exe tools\\validar_obsidian.py
 Programado:  pensado para correr a diario vía APScheduler (ver
              background_engine.py::_ejecutar_validar_obsidian)
 """
+
 import json
 import logging
 import re
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from core.telegram_notifier import send_telegram
 from core.obsidian_consultor import ObsidianConsultor
+from core.telegram_notifier import send_telegram
 from data.db import connect
 
 logger = logging.getLogger("ATLAS")
 
-BASE       = Path(__file__).parent.parent
+BASE = Path(__file__).parent.parent
 STATE_PATH = BASE / "storage" / "validar_obsidian_state.json"
 
 # Mínimo de operaciones cerradas para que un combo (estrategia, régimen)
 # tenga muestra suficiente como para comparar contra el vault sin ruido.
 MIN_OPS_PARA_EVALUAR = 5
-WIN_RATE_ALTO = 0.60   # por encima de esto, "falla" en el vault es sospechoso
-WIN_RATE_BAJO = 0.40   # por debajo de esto, "funciona" en el vault es sospechoso
+WIN_RATE_ALTO = 0.60  # por encima de esto, "falla" en el vault es sospechoso
+WIN_RATE_BAJO = 0.40  # por debajo de esto, "funciona" en el vault es sospechoso
 
 _RAZON_RE = re.compile(
     r"r[ée]gimen\s+(\w+)\s+hist[oó]ricamente adverso para\s+([\w&]+)",
@@ -73,6 +75,7 @@ _RAZON_RE = re.compile(
 
 
 # ── Régimen al momento de apertura — vía agent_outputs (estructurado, sin MD) ──
+
 
 def _regimen_en_apertura(conn, fecha_apertura: str) -> str | None:
     """Régimen que reportó RegimeAgent más cerca (y no después) de la apertura."""
@@ -91,6 +94,7 @@ def _regimen_en_apertura(conn, fecha_apertura: str) -> str | None:
 
 
 # ── Chequeo 1 — contradicciones lógicas en los cierres ya ejecutados ──────────
+
 
 def _verificar_contradicciones(conn, consultor: ObsidianConsultor) -> dict[str, str]:
     hallazgos: dict[str, str] = {}
@@ -124,8 +128,16 @@ def _verificar_contradicciones(conn, consultor: ObsidianConsultor) -> dict[str, 
 
 # ── Chequeo 2 — ¿el contenido curado sigue representando la evidencia real? ──
 
-def _propuesta_texto(estrategia: str, regimen: str, ops: list[tuple[int, float]],
-                     wins: int, losses: int, wr: float, neto: float) -> str:
+
+def _propuesta_texto(
+    estrategia: str,
+    regimen: str,
+    ops: list[tuple[int, float]],
+    wins: int,
+    losses: int,
+    wr: float,
+    neto: float,
+) -> str:
     """Resumen de datos verificados, listo para copiar al redactar la nota del
     vault — NO es prosa generada (eso requeriría un LLM); son los mismos
     números que ya verificó el chequeo, formateados para ahorrar el primer
@@ -158,18 +170,18 @@ def _verificar_contenido_desactualizado(conn, consultor: ObsidianConsultor) -> d
     for (estrategia, regimen), ops in combos.items():
         if len(ops) < MIN_OPS_PARA_EVALUAR:
             continue
-        pnls   = [p for _, p in ops]
-        wins   = sum(1 for p in pnls if p > 0)
+        pnls = [p for _, p in ops]
+        wins = sum(1 for p in pnls if p > 0)
         losses = len(pnls) - wins
-        wr     = wins / len(pnls)
-        neto   = sum(pnls)
+        wr = wins / len(pnls)
+        neto = sum(pnls)
         propuesta = _propuesta_texto(estrategia, regimen, ops, wins, losses, wr, neto)
 
         if regimen not in contexto_cache:
             contexto_cache[regimen] = consultor.contexto_regimen(regimen)
         ctx = contexto_cache[regimen]
         funciona = estrategia in ctx["funcionan"]
-        falla    = estrategia in ctx["fallan"]
+        falla = estrategia in ctx["fallan"]
         clave = f"desactualizado:{estrategia}:{regimen}"
 
         if funciona and wr <= WIN_RATE_BAJO:
@@ -200,6 +212,7 @@ def _verificar_contenido_desactualizado(conn, consultor: ObsidianConsultor) -> d
 
 # ── Estado — para avisar solo hallazgos nuevos, sin repetir ruido ────────────
 
+
 def _cargar_estado() -> set[str]:
     try:
         return set(json.loads(STATE_PATH.read_text(encoding="utf-8")).get("activos", []))
@@ -215,6 +228,7 @@ def _guardar_estado(claves_activas: set[str]):
 
 
 # ── Punto de entrada ──────────────────────────────────────────────────────────
+
 
 def validar() -> dict:
     """Corre los dos chequeos y avisa por Telegram solo los hallazgos NUEVOS
@@ -251,8 +265,9 @@ def validar() -> dict:
         for h in mensajes:
             logger.warning("validar_obsidian: %s", h)
     else:
-        logger.info("validar_obsidian: sin hallazgos nuevos (%d activos sin cambios)",
-                    len(claves_actuales))
+        logger.info(
+            "validar_obsidian: sin hallazgos nuevos (%d activos sin cambios)", len(claves_actuales)
+        )
 
     _guardar_estado(claves_actuales)
     return {"disponible": True, "hallazgos": hallazgos, "nuevos": nuevos}
@@ -271,8 +286,10 @@ if __name__ == "__main__":
     elif not resultado["hallazgos"]:
         print("✅ Sin hallazgos — el contenido del vault es consistente con la evidencia real.")
     else:
-        print(f"\n{len(resultado['hallazgos'])} hallazgo(s) total(es), "
-              f"{len(resultado['nuevos'])} nuevo(s) (recién avisados por Telegram):\n")
+        print(
+            f"\n{len(resultado['hallazgos'])} hallazgo(s) total(es), "
+            f"{len(resultado['nuevos'])} nuevo(s) (recién avisados por Telegram):\n"
+        )
         for clave, msg in resultado["hallazgos"].items():
             marca = "🆕" if clave in resultado["nuevos"] else "  "
             print(f"{marca} {msg}\n")

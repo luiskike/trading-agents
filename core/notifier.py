@@ -1,9 +1,11 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 try:
     from plyer import notification as _notif
+
     _PLYER_OK = True
 except Exception:
     _PLYER_OK = False
@@ -24,14 +26,13 @@ def _toast(title: str, message: str, timeout: int = 8):
         print(f"[NOTIF-ERROR] {exc} | {title} — {message}")
 
 
-def notify_signal(direction: str, confidence: float, strategy: str, price: float,
-                  stop: float = 0.0):
+def notify_signal(
+    direction: str, confidence: float, strategy: str, price: float, stop: float = 0.0
+):
     title = f"ATLAS — Nueva señal {direction}"
     conf_pct = int(confidence * 100) if confidence <= 1 else int(confidence)
-    message = (
-        f"{strategy} detectó entrada. Precio: {price:,.0f}\n"
-        f"Confianza: {conf_pct}%"
-        + (f" | Stop: {stop:,.0f}" if stop else "")
+    message = f"{strategy} detectó entrada. Precio: {price:,.0f}\nConfianza: {conf_pct}%" + (
+        f" | Stop: {stop:,.0f}" if stop else ""
     )
     _toast(title, message)
 

@@ -16,18 +16,17 @@ primer cierre de 1m que rompe el rango (11:00-13:00 ET); stop = lado opuesto del
 rango; salida al cierre (15:55 ET) si no salta el stop. MNQ = $2/punto.
 NO usa dependencias nuevas (pandas + numpy).
 """
+
 import glob
 import json
-import sys
-from pathlib import Path
 from datetime import time
+from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 BASE = Path(__file__).parent.parent
-VALOR_PUNTO = 2.0          # MNQ $/punto
-MIN_RANGE_PTS = 50         # mismo umbral que orb_strategy.py
+VALOR_PUNTO = 2.0  # MNQ $/punto
+MIN_RANGE_PTS = 50  # mismo umbral que orb_strategy.py
 OR_START, OR_END = time(9, 30), time(11, 0)
 ENTRY_END = time(13, 0)
 EOD = time(15, 55)
@@ -53,7 +52,7 @@ def simular_dia(dia: pd.DataFrame) -> dict | None:
         return None
     midpoint = (orb_high + orb_low) / 2.0
     or_close = float(or_bars["close"].iloc[-1])
-    dir_up = or_close > midpoint        # dirección interna del ORB
+    dir_up = or_close > midpoint  # dirección interna del ORB
 
     ventana = dia.between_time(OR_END, ENTRY_END)
     side = entry = entry_ts = None
@@ -73,9 +72,11 @@ def simular_dia(dia: pd.DataFrame) -> dict | None:
     salida = None
     for _, row in resto.iterrows():
         if side == "BUY" and row["low"] <= stop:
-            salida = stop; break
+            salida = stop
+            break
         if side == "SELL" and row["high"] >= stop:
-            salida = stop; break
+            salida = stop
+            break
     if salida is None:
         salida = float(resto["close"].iloc[-1]) if len(resto) else entry
 
@@ -84,7 +85,9 @@ def simular_dia(dia: pd.DataFrame) -> dict | None:
     return {
         "fecha": dia.index[0].strftime("%Y-%m-%d"),
         "weekday": dia.index[0].weekday(),
-        "side": side, "dir_up": dir_up, "aligned": aligned,
+        "side": side,
+        "dir_up": dir_up,
+        "aligned": aligned,
         "orb_range": round(orb_range, 1),
         "pnl_pts": round(pnl_pts, 2),
         "pnl_usd": round(pnl_pts * VALOR_PUNTO, 2),
@@ -141,11 +144,11 @@ def main():
     print(f"\nTotal trades ORB simulados: {len(trades)}")
 
     variantes = {
-        "Baseline (todos)":          trades,
-        "F1 dirección alineada":     [t for t in trades if t["aligned"]],
-        "F2 sin miércoles":          [t for t in trades if t["weekday"] != 2],
-        "F2 solo Lun/Vie":           [t for t in trades if t["weekday"] in (0, 4)],
-        "F1+F2 (alin. y sin miérc.)":[t for t in trades if t["aligned"] and t["weekday"] != 2],
+        "Baseline (todos)": trades,
+        "F1 dirección alineada": [t for t in trades if t["aligned"]],
+        "F2 sin miércoles": [t for t in trades if t["weekday"] != 2],
+        "F2 solo Lun/Vie": [t for t in trades if t["weekday"] in (0, 4)],
+        "F1+F2 (alin. y sin miérc.)": [t for t in trades if t["aligned"] and t["weekday"] != 2],
     }
     print("\n" + "=" * 74)
     print(f"{'Variante':<30}{'N':>6}{'WinRate':>9}{'PnL$':>11}{'Avg$':>8}{'PF':>7}")
@@ -175,8 +178,10 @@ def main():
     print("\nRobustez del patrón por día — split temporal (PF):")
     print(f"{'Día':<6}{'Train 19-23 (N/PF)':>22}{'Test 24-26 (N/PF)':>22}")
     print("-" * 50)
+
     def _split(wd, ini, fin):
         return [t for t in trades if t["weekday"] == wd and ini <= t["fecha"][:4] <= fin]
+
     oos = {}
     for wd in range(5):
         mtr = metricas(_split(wd, "2019", "2023"))
@@ -188,12 +193,21 @@ def main():
     print("(PF>1 en AMBOS periodos = patrón robusto; si solo en uno = probable ruido)")
 
     out = BASE / "storage" / "backtest_orb_filtros.json"
-    out.write_text(json.dumps(
-        {"variantes": resultados, "por_dia": por_dia, "oos_por_dia": oos,
-         "n_total": len(trades),
-         "definicion": "ORB 09:30-11:00 ET, entrada 11:00-13:00, stop lado opuesto, "
-                       "salida 15:55 ET, MNQ $2/pt, min_range 50pts"},
-        indent=2, ensure_ascii=False), encoding="utf-8")
+    out.write_text(
+        json.dumps(
+            {
+                "variantes": resultados,
+                "por_dia": por_dia,
+                "oos_por_dia": oos,
+                "n_total": len(trades),
+                "definicion": "ORB 09:30-11:00 ET, entrada 11:00-13:00, stop lado opuesto, "
+                "salida 15:55 ET, MNQ $2/pt, min_range 50pts",
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
     print(f"\nGuardado: {out}")
 
 

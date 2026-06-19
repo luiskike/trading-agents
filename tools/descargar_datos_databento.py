@@ -7,10 +7,13 @@ Uso:
     python tools/descargar_datos_databento.py --start 2023-01-01 --end 2023-12-31
     python tools/descargar_datos_databento.py --preview   # estima costo sin descargar
 """
-import sys
+
 import argparse
+import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
 
 # ── Cargar .env ───────────────────────────────────────────────────────────────
 def _leer_api_key() -> str:
@@ -48,15 +51,14 @@ def _estimar_costo(client, start: str, end: str, symbol: str, dataset: str) -> N
 
 def descargar(start: str, end: str, preview: bool = False) -> None:
     import databento as db
-    import pandas as pd
 
     DATASET = "GLBX.MDP3"
-    SYMBOL  = "NQ.c.0"          # contrato continuo NQ
-    SCHEMA  = "ohlcv-1m"
-    OUT     = Path(__file__).parent.parent / "storage" / f"nq_databento_{start[:4]}.csv"
+    SYMBOL = "NQ.c.0"  # contrato continuo NQ
+    SCHEMA = "ohlcv-1m"
+    OUT = Path(__file__).parent.parent / "storage" / f"nq_databento_{start[:4]}.csv"
 
     api_key = _leer_api_key()
-    client  = db.Historical(api_key)
+    client = db.Historical(api_key)
 
     print("=" * 55)
     print("ATLAS — Descarga Databento")
@@ -104,11 +106,11 @@ def descargar(start: str, end: str, preview: bool = False) -> None:
     df = df.reset_index()
     rename = {
         "ts_event": "timestamp",
-        "open":     "open",
-        "high":     "high",
-        "low":      "low",
-        "close":    "close",
-        "volume":   "volume",
+        "open": "open",
+        "high": "high",
+        "low": "low",
+        "close": "close",
+        "volume": "volume",
     }
     df = df.rename(columns={k: v for k, v in rename.items() if k in df.columns})
 
@@ -119,19 +121,18 @@ def descargar(start: str, end: str, preview: bool = False) -> None:
             df[col] = df[col] / 1e9
 
     # Seleccionar solo columnas necesarias
-    cols = [c for c in ["timestamp", "open", "high", "low", "close", "volume"]
-            if c in df.columns]
+    cols = [c for c in ["timestamp", "open", "high", "low", "close", "volume"] if c in df.columns]
     df = df[cols]
 
     # ── Guardar CSV ───────────────────────────────────────────────────────────
     OUT.parent.mkdir(exist_ok=True)
     df.to_csv(OUT, index=False)
 
-    print(f"\nResultado:")
+    print("\nResultado:")
     print(f"  Filas descargadas: {len(df):,}")
     print(f"  Periodo real:      {df['timestamp'].iloc[0]} -> {df['timestamp'].iloc[-1]}")
     print(f"  Guardado en:       {OUT}")
-    print(f"\n  Primeras 3 filas:")
+    print("\n  Primeras 3 filas:")
     print(df.head(3).to_string(index=False))
     print()
     print("Listo. Usa training/train_lstm.py --csv storage/nq_databento_2024.csv")
@@ -140,9 +141,9 @@ def descargar(start: str, end: str, preview: bool = False) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Descarga datos NQ desde Databento")
-    parser.add_argument("--start",   default="2024-01-01", help="Fecha inicio YYYY-MM-DD")
-    parser.add_argument("--end",     default="2024-12-31", help="Fecha fin YYYY-MM-DD")
-    parser.add_argument("--preview", action="store_true",  help="Solo estima costo, no descarga")
+    parser.add_argument("--start", default="2024-01-01", help="Fecha inicio YYYY-MM-DD")
+    parser.add_argument("--end", default="2024-12-31", help="Fecha fin YYYY-MM-DD")
+    parser.add_argument("--preview", action="store_true", help="Solo estima costo, no descarga")
     args = parser.parse_args()
 
     descargar(args.start, args.end, preview=args.preview)

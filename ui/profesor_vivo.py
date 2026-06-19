@@ -3,6 +3,7 @@
 Vista interactiva del ProfesorTiempoReal: contexto vivo, evaluación de propuestas con
 fricciones, y la revisión proceso-vs-resultado. Enseña razonamiento, NUNCA predice.
 """
+
 import sys
 from pathlib import Path
 
@@ -19,7 +20,9 @@ def _historial_revisadas(limite: int = 10):
             return conn.execute(
                 "SELECT id, direccion, tesis, precio_entrada, resultado, mfe_pts, mae_pts, "
                 "veredicto_proceso FROM decisiones_profesor WHERE estado='revisada' "
-                "ORDER BY id DESC LIMIT ?", (limite,)).fetchall()
+                "ORDER BY id DESC LIMIT ?",
+                (limite,),
+            ).fetchall()
     except Exception:
         return []
 
@@ -30,7 +33,8 @@ def _abiertas(limite: int = 10):
             return conn.execute(
                 "SELECT id, direccion, tesis, precio_entrada, invalidacion, regimen "
                 "FROM decisiones_profesor WHERE estado='abierta' ORDER BY id DESC LIMIT ?",
-                (limite,)).fetchall()
+                (limite,),
+            ).fetchall()
     except Exception:
         return []
 
@@ -42,8 +46,10 @@ def render_profesor_vivo():
     reg = ag.get("RegimeAgent", {}).get("data", {}).get("regimen", "?")
 
     st.subheader("🎓 Profesor en vivo")
-    st.caption("Enseña contexto y razonamiento para que desarrolles tu criterio. "
-               "**Nunca predice** — el proyecto demostró que las señales OHLCV no tienen edge.")
+    st.caption(
+        "Enseña contexto y razonamiento para que desarrolles tu criterio. "
+        "**Nunca predice** — el proyecto demostró que las señales OHLCV no tienen edge."
+    )
 
     c = st.columns(4)
     c[0].metric("NQ", f"{e['precio']:,.2f}")
@@ -52,8 +58,10 @@ def render_profesor_vivo():
     c[2].metric("Régimen", reg)
     c[3].metric("Ops hoy", e["ops_hoy"])
     if e["stale_min"] > 5:
-        st.warning(f"⏸ Datos con {e['stale_min']:.0f} min de antigüedad "
-                   "(¿mercado cerrado/pausa?). Se muestra el último estado conocido.")
+        st.warning(
+            f"⏸ Datos con {e['stale_min']:.0f} min de antigüedad "
+            "(¿mercado cerrado/pausa?). Se muestra el último estado conocido."
+        )
 
     # ── coaching narrativo ──
     st.markdown("#### 📊 Coaching del momento")
@@ -63,21 +71,26 @@ def render_profesor_vivo():
 
     # ── evaluar propuesta ──
     st.markdown("#### 🧪 Evalúa tu propuesta")
-    st.caption("Registra tu tesis y stop. El profesor señala fricciones (no aprueba) y lo "
-               "guarda para revisarlo luego contra el mercado real.")
+    st.caption(
+        "Registra tu tesis y stop. El profesor señala fricciones (no aprueba) y lo "
+        "guarda para revisarlo luego contra el mercado real."
+    )
     with st.form("eval_propuesta", clear_on_submit=False):
         cc = st.columns([1, 1, 1])
         direccion = cc[0].selectbox("Dirección", ["BUY", "SELL"])
         stop = cc[1].number_input("Stop / invalidación", value=0.0, step=1.0, format="%.2f")
         target = cc[2].number_input("Objetivo (opcional)", value=0.0, step=1.0, format="%.2f")
-        tesis = st.text_input("Tu tesis en UNA frase", placeholder="ej: rechazo en resistencia con volumen")
+        tesis = st.text_input(
+            "Tu tesis en UNA frase", placeholder="ej: rechazo en resistencia con volumen"
+        )
         enviar = st.form_submit_button("Evaluar y registrar")
     if enviar:
         if not tesis.strip():
             st.error("Escribe tu tesis primero — si no la puedes articular, no operes.")
         else:
-            txt = prof.evaluar_propuesta(direccion, tesis,
-                                         invalidacion=stop or None, objetivo=target or None)
+            txt = prof.evaluar_propuesta(
+                direccion, tesis, invalidacion=stop or None, objetivo=target or None
+            )
             st.info(txt)
 
     st.divider()
@@ -96,21 +109,41 @@ def render_profesor_vivo():
     if abiertas:
         st.markdown("**Decisiones abiertas (esperando resultado):**")
         st.dataframe(
-            [{"#": r[0], "Dir": r[1], "Entrada": f"{r[3]:,.2f}",
-              "Stop": f"{r[4]:,.2f}" if r[4] else "—", "Régimen": r[5], "Tesis": r[2]}
-             for r in abiertas],
-            use_container_width=True, hide_index=True)
+            [
+                {
+                    "#": r[0],
+                    "Dir": r[1],
+                    "Entrada": f"{r[3]:,.2f}",
+                    "Stop": f"{r[4]:,.2f}" if r[4] else "—",
+                    "Régimen": r[5],
+                    "Tesis": r[2],
+                }
+                for r in abiertas
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
 
     revisadas = _historial_revisadas()
     if revisadas:
         st.markdown("**Historial revisado (tu aprendizaje):**")
         st.dataframe(
-            [{"#": r[0], "Dir": r[1], "Resultado": r[4],
-              "MFE": f"+{r[5]:.0f}" if r[5] is not None else "—",
-              "MAE": f"-{r[6]:.0f}" if r[6] is not None else "—",
-              "Lección": (r[7] or "")[:90] + "…" if r[7] and len(r[7]) > 90 else (r[7] or ""),
-              "Tesis": r[2]}
-             for r in revisadas],
-            use_container_width=True, hide_index=True)
+            [
+                {
+                    "#": r[0],
+                    "Dir": r[1],
+                    "Resultado": r[4],
+                    "MFE": f"+{r[5]:.0f}" if r[5] is not None else "—",
+                    "MAE": f"-{r[6]:.0f}" if r[6] is not None else "—",
+                    "Lección": (r[7] or "")[:90] + "…" if r[7] and len(r[7]) > 90 else (r[7] or ""),
+                    "Tesis": r[2],
+                }
+                for r in revisadas
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
     elif not abiertas:
-        st.caption("Aún no hay decisiones registradas. Usa el formulario de arriba antes de operar.")
+        st.caption(
+            "Aún no hay decisiones registradas. Usa el formulario de arriba antes de operar."
+        )

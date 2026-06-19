@@ -12,8 +12,10 @@ acción de escritura debe pasar por revisión humana explícita.
 Uso (registrar como servidor MCP local, transporte stdio):
     venv\\Scripts\\python.exe tools\\mcp_atlas_server.py
 """
+
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import yaml
@@ -41,12 +43,12 @@ def atlas_estado() -> dict:
     hb = leer_heartbeat() or {}
     cfg = _cfg()
     return {
-        "modo_actual":        cfg.get("sistema", {}).get("modo_actual"),
-        "ultimo_ciclo":       hb.get("ultimo_ciclo"),
-        "ultimo_precio":      hb.get("ultimo_precio"),
-        "ultima_vela":        hb.get("ultima_vela"),
+        "modo_actual": cfg.get("sistema", {}).get("modo_actual"),
+        "ultimo_ciclo": hb.get("ultimo_ciclo"),
+        "ultimo_precio": hb.get("ultimo_precio"),
+        "ultima_vela": hb.get("ultima_vela"),
         "ciclos_completados": hb.get("ciclos_completados"),
-        "estado":             hb.get("estado"),
+        "estado": hb.get("estado"),
     }
 
 
@@ -61,28 +63,29 @@ def atlas_metricas() -> dict:
             "SELECT pnl FROM trades "
             "WHERE autonoma=1 AND fecha_cierre IS NOT NULL AND pnl IS NOT NULL"
         ).fetchall()
-    pnls      = [float(r[0]) for r in rows]
-    total     = len(pnls)
-    wins      = sum(1 for p in pnls if p > 0)
-    losses    = total - wins
+    pnls = [float(r[0]) for r in rows]
+    total = len(pnls)
+    wins = sum(1 for p in pnls if p > 0)
+    losses = total - wins
     ganancias = sum(p for p in pnls if p > 0)
-    perdidas  = sum(-p for p in pnls if p < 0)
-    wr  = (wins / total * 100) if total else 0.0
-    pf  = (ganancias / perdidas) if perdidas > 0 else None
-    avg_win  = (ganancias / wins) if wins else 0.0
+    perdidas = sum(-p for p in pnls if p < 0)
+    wr = (wins / total * 100) if total else 0.0
+    pf = (ganancias / perdidas) if perdidas > 0 else None
+    avg_win = (ganancias / wins) if wins else 0.0
     avg_loss = (perdidas / losses) if losses else 0.0
     return {
         "operaciones_cerradas": total,
-        "wins":            wins,
-        "losses":          losses,
-        "win_rate_pct":    round(wr, 1),
-        "profit_factor":   round(pf, 2) if pf is not None else None,
-        "avg_win_usd":     round(avg_win, 2),
-        "avg_loss_usd":    round(avg_loss, 2),
-        "ratio_loss_win":  round(avg_loss / avg_win, 2) if avg_win else None,
+        "wins": wins,
+        "losses": losses,
+        "win_rate_pct": round(wr, 1),
+        "profit_factor": round(pf, 2) if pf is not None else None,
+        "avg_win_usd": round(avg_win, 2),
+        "avg_loss_usd": round(avg_loss, 2),
+        "ratio_loss_win": round(avg_loss / avg_win, 2) if avg_win else None,
         "progreso_transicion": (
-            f"{total}/200 ops · WR {wr:.1f}% (req >52%) · "
-            f"PF {pf:.2f} (req >1.0)" if pf is not None else f"{total}/200 ops"
+            f"{total}/200 ops · WR {wr:.1f}% (req >52%) · PF {pf:.2f} (req >1.0)"
+            if pf is not None
+            else f"{total}/200 ops"
         ),
     }
 
@@ -94,12 +97,12 @@ def atlas_trades_abiertos() -> list[dict]:
     abiertos = obtener_trades_autonomos_abiertos()
     return [
         {
-            "id":             t[0],
-            "direccion":      t[1],
+            "id": t[0],
+            "direccion": t[1],
             "precio_entrada": t[2],
-            "stop":           t[3],
-            "take":           t[4],
-            "estrategia":     t[5],
+            "stop": t[3],
+            "take": t[4],
+            "estrategia": t[5],
         }
         for t in abiertos
     ]
@@ -121,14 +124,14 @@ def atlas_trades_recientes(n: int = 10) -> list[dict]:
         ).fetchall()
     return [
         {
-            "id":           r[0],
+            "id": r[0],
             "fecha_cierre": r[1],
-            "direccion":    r[2],
-            "entrada":      r[3],
-            "salida":       r[4],
-            "motivo":       r[5],
-            "pnl":          r[6],
-            "estrategia":   r[7],
+            "direccion": r[2],
+            "entrada": r[3],
+            "salida": r[4],
+            "motivo": r[5],
+            "pnl": r[6],
+            "estrategia": r[7],
         }
         for r in rows
     ]
@@ -142,14 +145,10 @@ def atlas_actividad_reciente(n: int = 15) -> list[dict]:
     n = max(1, min(n, 100))
     with connect() as conn:
         rows = conn.execute(
-            "SELECT timestamp, tipo, agente, mensaje FROM activity_log "
-            "ORDER BY id DESC LIMIT ?",
+            "SELECT timestamp, tipo, agente, mensaje FROM activity_log ORDER BY id DESC LIMIT ?",
             (n,),
         ).fetchall()
-    return [
-        {"timestamp": r[0], "tipo": r[1], "agente": r[2], "mensaje": r[3]}
-        for r in rows
-    ]
+    return [{"timestamp": r[0], "tipo": r[1], "agente": r[2], "mensaje": r[3]} for r in rows]
 
 
 if __name__ == "__main__":

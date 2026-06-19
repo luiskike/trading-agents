@@ -1,12 +1,13 @@
 """Pestaña ATLAS Profesor — sistema de aprendizaje personalizado."""
-import sys
+
 import json
+import sys
 from pathlib import Path
-from datetime import datetime, timezone
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import streamlit as st
 import plotly.graph_objects as go
+import streamlit as st
 
 from data.db import (
     connect,
@@ -147,180 +148,345 @@ ESTRATEGIAS_INFO = {
 }
 
 GLOSARIO = [
-    ("ATR", "Average True Range",
-     "Mide la volatilidad promedio del mercado en N velas. Si el ATR del NQ es 25 puntos, "
-     "el mercado se mueve en promedio 25 puntos por vela.",
-     "RiskAgent", "Stop loss y take profit"),
-    ("Backtesting", "Backtesting",
-     "Probar una estrategia con datos históricos para ver cómo hubiera funcionado en el pasado. "
-     "ATLAS probó sus 5 estrategias en 2 años de velas horarias del NQ.",
-     "Todas", "Validación de estrategias"),
-    ("Bollinger Bands", "Bandas de Bollinger",
-     "Envuelven el precio a ±2 desviaciones estándar de la media. "
-     "Cuando el precio toca la banda superior, puede estar sobrecomprado. "
-     "En el NQ: si el precio supera la banda superior en 20,000, señal de sobrecompra.",
-     "TechnicalAgent", "Filtro de extremos"),
-    ("Breakout", "Breakout / Ruptura",
-     "El precio rompe un nivel clave (resistencia o soporte) con fuerza y volumen. "
-     "Ejemplo: NQ rompió 20,000 al alza después de 3 días rondando ese nivel.",
-     "ORB, FirstPullback", "Entrada de tendencia"),
-    ("BUY", "Señal de Compra",
-     "El sistema detecta condiciones para comprar (ir largo). "
-     "Ganas si el precio sube. En MNQ: cada punto vale $2.",
-     "SignalAgent", "Dirección de operación"),
-    ("Demand Zone", "Zona de Demanda",
-     "Nivel de precio donde compradores institucionales entraron masivamente en el pasado. "
-     "Cuando el NQ regresa a 19,200 (zona de demanda), suele rebotar al alza.",
-     "SupplyDemand", "Entrada de compra"),
-    ("Divergencia", "Divergencia",
-     "El precio hace un nuevo máximo pero el indicador (RSI, MACD) no lo acompaña. "
-     "Señal de que el movimiento puede agotarse. Ejemplo: NQ en 20,500 máximo pero RSI en 65 (no 75).",
-     "TechnicalAgent", "Señal de debilidad"),
-    ("Drawdown", "Drawdown / Pérdida máxima",
-     "La caída máxima desde un pico hasta un valle en la curva de capital. "
-     "Si tenías $10,000 y caíste a $9,200, tu drawdown fue $800 (8%).",
-     "RiskAgent", "Control de riesgo"),
-    ("EMA", "Media Móvil Exponencial",
-     "Promedio del precio que da más peso a las velas recientes. "
-     "EMA 20 en NQ: promedio de los últimos 20 períodos ponderando los más recientes.",
-     "EMA Strategy", "Seguimiento de tendencia"),
-    ("Futuros", "Contratos de Futuros",
-     "Acuerdos para comprar/vender un activo en una fecha futura a un precio acordado hoy. "
-     "NQ y MNQ son futuros del Nasdaq 100.",
-     "Todas", "Instrumento de trading"),
-    ("HOLD", "Señal de Espera",
-     "El sistema no detecta condiciones claras para operar. "
-     "Es la señal más frecuente — no operar es una decisión válida.",
-     "SignalAgent", "Estado neutral"),
-    ("Liquidez", "Liquidez",
-     "Qué tan fácil es entrar y salir de una posición sin mover el precio. "
-     "El NQ es muy líquido durante RTH (9:30-16:00 ET). A las 2am, la liquidez es baja.",
-     "Todas", "Calidad de ejecución"),
-    ("LSTM", "Long Short-Term Memory",
-     "Red neuronal especializada en encontrar patrones en secuencias de tiempo. "
-     "ATLAS usa LSTM para predecir si el NQ subirá o bajará en la próxima vela.",
-     "PredictionAgent", "Predicción"),
-    ("MACD", "MACD",
-     "Indicador de momentum basado en diferencia de dos EMAs. "
-     "Cuando la línea MACD cruza la señal al alza, es señal de compra. "
-     "En NQ: MACD cruzando en 19,500 dio señal que resultó en +80 puntos.",
-     "TechnicalAgent", "Momentum"),
-    ("MNQ", "Micro Nasdaq",
-     "Contrato de futuros = 1/10 del NQ. Cada punto vale $2 (vs $20 del NQ). "
-     "Ideal para traders con capital menor a $50,000. ATLAS opera MNQ.",
-     "Todas", "Instrumento"),
-    ("Modo Paper Trading", "Paper Trading",
-     "Operar con dinero ficticio para practicar sin riesgo real. "
-     "ATLAS opera en paper trading: genera señales reales pero no ejecuta en mercado.",
-     "BackgroundEngine", "Simulación"),
-    ("NQ", "Nasdaq 100 Futures (E-mini)",
-     "Contrato de futuros sobre el índice Nasdaq 100. Incluye Apple, Microsoft, Nvidia, etc. "
-     "Cada punto vale $20. El NQ cotiza 23 horas al día en CME.",
-     "Todas", "Activo principal"),
-    ("PnL", "Profit and Loss",
-     "Ganancia o pérdida de una operación o período. "
-     "PnL = (precio salida - precio entrada) × tamaño × valor por punto. "
-     "En MNQ: si entras en 19,000 y sales en 19,050, PnL = 50 × 1 × $2 = $100.",
-     "Todas", "Resultado"),
-    ("Profit Factor", "Factor de Ganancia",
-     "Total ganancias / Total pérdidas. PF > 1 = sistema rentable. "
-     "VWAP tiene PF 2.54: por cada $1 perdido, gana $2.54 en promedio.",
-     "Métricas", "Calidad del sistema"),
-    ("Prop Firm", "Empresa de Fondeo",
-     "Empresa que te da capital para operar a cambio de compartir ganancias. "
-     "Apex Trader Funding es la más popular en NQ/MNQ.",
-     "Contexto", "Fuente de capital"),
-    ("Pullback", "Pullback / Retroceso",
-     "Movimiento temporal contra la tendencia principal antes de continuar. "
-     "Ejemplo: NQ sube de 19,000 a 19,200, retrocede a 19,150 (pullback), luego sigue a 19,400.",
-     "FirstPullback", "Entrada de continuación"),
-    ("RSI", "Relative Strength Index",
-     "Mide si el mercado está sobrecomprado (>70) o sobrevendido (<30) de 0 a 100. "
-     "RSI 28 en NQ = posible rebote. RSI 72 = posible caída.",
-     "TechnicalAgent", "Señal de extremos"),
-    ("RTH", "Regular Trading Hours",
-     "Horario regular de mercado: 9:30am - 4:00pm ET. "
-     "Es donde ocurre el 80% del volumen del NQ. Las estrategias de ATLAS funcionan mejor en RTH.",
-     "Todas", "Horario"),
-    ("Rollover", "Rollover de contratos",
-     "Cada trimestre los contratos de futuros vencen y hay que cambiar al siguiente. "
-     "NQ vence en marzo, junio, septiembre y diciembre.",
-     "Contexto", "Gestión de contratos"),
-    ("SELL", "Señal de Venta",
-     "El sistema detecta condiciones para vender (ir corto). "
-     "Ganas si el precio baja. En MNQ: cada punto bajado vale $2.",
-     "SignalAgent", "Dirección de operación"),
-    ("Sesión", "Sesión de mercado",
-     "Período del día con características distintas. "
-     "Pre-market (4am-9:30am ET), RTH (9:30am-4pm ET), After-hours (4pm-8pm ET). "
-     "ATLAS es más activo durante RTH.",
-     "Todas", "Período de trading"),
-    ("Slippage", "Slippage / Deslizamiento",
-     "Diferencia entre el precio esperado de ejecución y el real. "
-     "En NQ líquido durante RTH el slippage es mínimo (1-2 ticks = $0.50-$1).",
-     "Contexto", "Costo de ejecución"),
-    ("SMA", "Media Móvil Simple",
-     "Promedio aritmético del precio en N períodos. "
-     "SMA 50 del NQ: promedio de los últimos 50 cierres. Actúa como soporte/resistencia dinámico.",
-     "TechnicalAgent", "Tendencia"),
-    ("Soporte", "Soporte",
-     "Nivel de precio donde la caída tiende a detenerse porque hay compradores. "
-     "El NQ encontró soporte en 19,000 tres veces en el último mes.",
-     "SupplyDemand", "Nivel clave"),
-    ("Spread", "Spread Bid-Ask",
-     "Diferencia entre el mejor precio de compra (bid) y venta (ask). "
-     "En NQ el spread es de 1 tick ($12.50). En MNQ: 1 tick = $0.50.",
-     "Contexto", "Costo implícito"),
-    ("Stop Loss", "Stop Loss",
-     "Orden automática que cierra la operación si el precio va en tu contra X puntos. "
-     "Stop en 19,000 significa: si el precio cae a 19,000, cierra automáticamente.",
-     "RiskAgent", "Gestión de riesgo"),
-    ("Supply Zone", "Zona de Oferta",
-     "Nivel donde vendedores institucionales entraron masivamente. "
-     "Si el NQ sube hasta 20,200 (zona de oferta) y rechaza, es señal de venta.",
-     "SupplyDemand", "Entrada de venta"),
-    ("Take Profit", "Take Profit",
-     "Nivel donde cierras la operación con ganancia. "
-     "Take en 19,200 significa: si el precio sube a 19,200, toma las ganancias.",
-     "RiskAgent", "Objetivo de ganancia"),
-    ("Tendencia", "Tendencia",
-     "Dirección sostenida del precio en el tiempo. "
-     "NQ en tendencia alcista: máximos y mínimos cada vez más altos. "
-     "Tendencia bajista: máximos y mínimos cada vez más bajos.",
-     "EMA, SignalAgent", "Contexto de mercado"),
-    ("Tick", "Tick",
-     "Mínimo movimiento de precio. En NQ/MNQ: 0.25 puntos = 1 tick. "
-     "Stop de 20 ticks = 5 puntos = $10 en MNQ o $100 en NQ.",
-     "Todas", "Unidad de precio"),
-    ("VWAP", "VWAP",
-     "Volume Weighted Average Price — precio promedio ponderado por volumen del día. "
-     "Si NQ está en 19,100 y el VWAP del día es 19,000, el precio está 100 puntos sobre el promedio.",
-     "VWAP Strategy", "Precio de referencia"),
-    ("Win Rate", "Tasa de Acierto",
-     "Porcentaje de operaciones ganadoras. "
-     "Win rate 62% significa que de cada 10 operaciones, 6 terminan en ganancia. "
-     "VWAP tiene el mejor win rate: 62.33% en backtesting.",
-     "Métricas", "Rendimiento"),
-    ("Sobrecomprado", "Sobrecomprado",
-     "El precio subió demasiado rápido y puede corregir. RSI > 70 = sobrecomprado. "
-     "No significa que baje inmediatamente — puede seguir subiendo en tendencias fuertes.",
-     "TechnicalAgent", "Condición extrema"),
-    ("Sobrevendido", "Sobrevendido",
-     "El precio bajó demasiado rápido y puede rebotar. RSI < 30 = sobrevendido. "
-     "Señal de posible compra cuando se combina con zona de demanda.",
-     "TechnicalAgent", "Condición extrema"),
-    ("Rango", "Mercado en Rango",
-     "El precio oscila entre un soporte y una resistencia sin dirección clara. "
-     "NQ en rango: lleva 3 días entre 19,000 y 19,300. VWAP funciona mejor en rango.",
-     "Contexto", "Régimen de mercado"),
-    ("Apex", "Apex Trader Funding",
-     "Empresa de prop trading popular entre traders de futuros NQ/MNQ. "
-     "Ofrece cuentas de evaluación: si pasas los objetivos, te dan capital real para operar.",
-     "Contexto", "Fuente de capital"),
+    (
+        "ATR",
+        "Average True Range",
+        "Mide la volatilidad promedio del mercado en N velas. Si el ATR del NQ es 25 puntos, "
+        "el mercado se mueve en promedio 25 puntos por vela.",
+        "RiskAgent",
+        "Stop loss y take profit",
+    ),
+    (
+        "Backtesting",
+        "Backtesting",
+        "Probar una estrategia con datos históricos para ver cómo hubiera funcionado en el pasado. "
+        "ATLAS probó sus 5 estrategias en 2 años de velas horarias del NQ.",
+        "Todas",
+        "Validación de estrategias",
+    ),
+    (
+        "Bollinger Bands",
+        "Bandas de Bollinger",
+        "Envuelven el precio a ±2 desviaciones estándar de la media. "
+        "Cuando el precio toca la banda superior, puede estar sobrecomprado. "
+        "En el NQ: si el precio supera la banda superior en 20,000, señal de sobrecompra.",
+        "TechnicalAgent",
+        "Filtro de extremos",
+    ),
+    (
+        "Breakout",
+        "Breakout / Ruptura",
+        "El precio rompe un nivel clave (resistencia o soporte) con fuerza y volumen. "
+        "Ejemplo: NQ rompió 20,000 al alza después de 3 días rondando ese nivel.",
+        "ORB, FirstPullback",
+        "Entrada de tendencia",
+    ),
+    (
+        "BUY",
+        "Señal de Compra",
+        "El sistema detecta condiciones para comprar (ir largo). "
+        "Ganas si el precio sube. En MNQ: cada punto vale $2.",
+        "SignalAgent",
+        "Dirección de operación",
+    ),
+    (
+        "Demand Zone",
+        "Zona de Demanda",
+        "Nivel de precio donde compradores institucionales entraron masivamente en el pasado. "
+        "Cuando el NQ regresa a 19,200 (zona de demanda), suele rebotar al alza.",
+        "SupplyDemand",
+        "Entrada de compra",
+    ),
+    (
+        "Divergencia",
+        "Divergencia",
+        "El precio hace un nuevo máximo pero el indicador (RSI, MACD) no lo acompaña. "
+        "Señal de que el movimiento puede agotarse. Ejemplo: NQ en 20,500 máximo pero RSI en 65 (no 75).",
+        "TechnicalAgent",
+        "Señal de debilidad",
+    ),
+    (
+        "Drawdown",
+        "Drawdown / Pérdida máxima",
+        "La caída máxima desde un pico hasta un valle en la curva de capital. "
+        "Si tenías $10,000 y caíste a $9,200, tu drawdown fue $800 (8%).",
+        "RiskAgent",
+        "Control de riesgo",
+    ),
+    (
+        "EMA",
+        "Media Móvil Exponencial",
+        "Promedio del precio que da más peso a las velas recientes. "
+        "EMA 20 en NQ: promedio de los últimos 20 períodos ponderando los más recientes.",
+        "EMA Strategy",
+        "Seguimiento de tendencia",
+    ),
+    (
+        "Futuros",
+        "Contratos de Futuros",
+        "Acuerdos para comprar/vender un activo en una fecha futura a un precio acordado hoy. "
+        "NQ y MNQ son futuros del Nasdaq 100.",
+        "Todas",
+        "Instrumento de trading",
+    ),
+    (
+        "HOLD",
+        "Señal de Espera",
+        "El sistema no detecta condiciones claras para operar. "
+        "Es la señal más frecuente — no operar es una decisión válida.",
+        "SignalAgent",
+        "Estado neutral",
+    ),
+    (
+        "Liquidez",
+        "Liquidez",
+        "Qué tan fácil es entrar y salir de una posición sin mover el precio. "
+        "El NQ es muy líquido durante RTH (9:30-16:00 ET). A las 2am, la liquidez es baja.",
+        "Todas",
+        "Calidad de ejecución",
+    ),
+    (
+        "LSTM",
+        "Long Short-Term Memory",
+        "Red neuronal especializada en encontrar patrones en secuencias de tiempo. "
+        "ATLAS usa LSTM para predecir si el NQ subirá o bajará en la próxima vela.",
+        "PredictionAgent",
+        "Predicción",
+    ),
+    (
+        "MACD",
+        "MACD",
+        "Indicador de momentum basado en diferencia de dos EMAs. "
+        "Cuando la línea MACD cruza la señal al alza, es señal de compra. "
+        "En NQ: MACD cruzando en 19,500 dio señal que resultó en +80 puntos.",
+        "TechnicalAgent",
+        "Momentum",
+    ),
+    (
+        "MNQ",
+        "Micro Nasdaq",
+        "Contrato de futuros = 1/10 del NQ. Cada punto vale $2 (vs $20 del NQ). "
+        "Ideal para traders con capital menor a $50,000. ATLAS opera MNQ.",
+        "Todas",
+        "Instrumento",
+    ),
+    (
+        "Modo Paper Trading",
+        "Paper Trading",
+        "Operar con dinero ficticio para practicar sin riesgo real. "
+        "ATLAS opera en paper trading: genera señales reales pero no ejecuta en mercado.",
+        "BackgroundEngine",
+        "Simulación",
+    ),
+    (
+        "NQ",
+        "Nasdaq 100 Futures (E-mini)",
+        "Contrato de futuros sobre el índice Nasdaq 100. Incluye Apple, Microsoft, Nvidia, etc. "
+        "Cada punto vale $20. El NQ cotiza 23 horas al día en CME.",
+        "Todas",
+        "Activo principal",
+    ),
+    (
+        "PnL",
+        "Profit and Loss",
+        "Ganancia o pérdida de una operación o período. "
+        "PnL = (precio salida - precio entrada) × tamaño × valor por punto. "
+        "En MNQ: si entras en 19,000 y sales en 19,050, PnL = 50 × 1 × $2 = $100.",
+        "Todas",
+        "Resultado",
+    ),
+    (
+        "Profit Factor",
+        "Factor de Ganancia",
+        "Total ganancias / Total pérdidas. PF > 1 = sistema rentable. "
+        "VWAP tiene PF 2.54: por cada $1 perdido, gana $2.54 en promedio.",
+        "Métricas",
+        "Calidad del sistema",
+    ),
+    (
+        "Prop Firm",
+        "Empresa de Fondeo",
+        "Empresa que te da capital para operar a cambio de compartir ganancias. "
+        "Apex Trader Funding es la más popular en NQ/MNQ.",
+        "Contexto",
+        "Fuente de capital",
+    ),
+    (
+        "Pullback",
+        "Pullback / Retroceso",
+        "Movimiento temporal contra la tendencia principal antes de continuar. "
+        "Ejemplo: NQ sube de 19,000 a 19,200, retrocede a 19,150 (pullback), luego sigue a 19,400.",
+        "FirstPullback",
+        "Entrada de continuación",
+    ),
+    (
+        "RSI",
+        "Relative Strength Index",
+        "Mide si el mercado está sobrecomprado (>70) o sobrevendido (<30) de 0 a 100. "
+        "RSI 28 en NQ = posible rebote. RSI 72 = posible caída.",
+        "TechnicalAgent",
+        "Señal de extremos",
+    ),
+    (
+        "RTH",
+        "Regular Trading Hours",
+        "Horario regular de mercado: 9:30am - 4:00pm ET. "
+        "Es donde ocurre el 80% del volumen del NQ. Las estrategias de ATLAS funcionan mejor en RTH.",
+        "Todas",
+        "Horario",
+    ),
+    (
+        "Rollover",
+        "Rollover de contratos",
+        "Cada trimestre los contratos de futuros vencen y hay que cambiar al siguiente. "
+        "NQ vence en marzo, junio, septiembre y diciembre.",
+        "Contexto",
+        "Gestión de contratos",
+    ),
+    (
+        "SELL",
+        "Señal de Venta",
+        "El sistema detecta condiciones para vender (ir corto). "
+        "Ganas si el precio baja. En MNQ: cada punto bajado vale $2.",
+        "SignalAgent",
+        "Dirección de operación",
+    ),
+    (
+        "Sesión",
+        "Sesión de mercado",
+        "Período del día con características distintas. "
+        "Pre-market (4am-9:30am ET), RTH (9:30am-4pm ET), After-hours (4pm-8pm ET). "
+        "ATLAS es más activo durante RTH.",
+        "Todas",
+        "Período de trading",
+    ),
+    (
+        "Slippage",
+        "Slippage / Deslizamiento",
+        "Diferencia entre el precio esperado de ejecución y el real. "
+        "En NQ líquido durante RTH el slippage es mínimo (1-2 ticks = $0.50-$1).",
+        "Contexto",
+        "Costo de ejecución",
+    ),
+    (
+        "SMA",
+        "Media Móvil Simple",
+        "Promedio aritmético del precio en N períodos. "
+        "SMA 50 del NQ: promedio de los últimos 50 cierres. Actúa como soporte/resistencia dinámico.",
+        "TechnicalAgent",
+        "Tendencia",
+    ),
+    (
+        "Soporte",
+        "Soporte",
+        "Nivel de precio donde la caída tiende a detenerse porque hay compradores. "
+        "El NQ encontró soporte en 19,000 tres veces en el último mes.",
+        "SupplyDemand",
+        "Nivel clave",
+    ),
+    (
+        "Spread",
+        "Spread Bid-Ask",
+        "Diferencia entre el mejor precio de compra (bid) y venta (ask). "
+        "En NQ el spread es de 1 tick ($12.50). En MNQ: 1 tick = $0.50.",
+        "Contexto",
+        "Costo implícito",
+    ),
+    (
+        "Stop Loss",
+        "Stop Loss",
+        "Orden automática que cierra la operación si el precio va en tu contra X puntos. "
+        "Stop en 19,000 significa: si el precio cae a 19,000, cierra automáticamente.",
+        "RiskAgent",
+        "Gestión de riesgo",
+    ),
+    (
+        "Supply Zone",
+        "Zona de Oferta",
+        "Nivel donde vendedores institucionales entraron masivamente. "
+        "Si el NQ sube hasta 20,200 (zona de oferta) y rechaza, es señal de venta.",
+        "SupplyDemand",
+        "Entrada de venta",
+    ),
+    (
+        "Take Profit",
+        "Take Profit",
+        "Nivel donde cierras la operación con ganancia. "
+        "Take en 19,200 significa: si el precio sube a 19,200, toma las ganancias.",
+        "RiskAgent",
+        "Objetivo de ganancia",
+    ),
+    (
+        "Tendencia",
+        "Tendencia",
+        "Dirección sostenida del precio en el tiempo. "
+        "NQ en tendencia alcista: máximos y mínimos cada vez más altos. "
+        "Tendencia bajista: máximos y mínimos cada vez más bajos.",
+        "EMA, SignalAgent",
+        "Contexto de mercado",
+    ),
+    (
+        "Tick",
+        "Tick",
+        "Mínimo movimiento de precio. En NQ/MNQ: 0.25 puntos = 1 tick. "
+        "Stop de 20 ticks = 5 puntos = $10 en MNQ o $100 en NQ.",
+        "Todas",
+        "Unidad de precio",
+    ),
+    (
+        "VWAP",
+        "VWAP",
+        "Volume Weighted Average Price — precio promedio ponderado por volumen del día. "
+        "Si NQ está en 19,100 y el VWAP del día es 19,000, el precio está 100 puntos sobre el promedio.",
+        "VWAP Strategy",
+        "Precio de referencia",
+    ),
+    (
+        "Win Rate",
+        "Tasa de Acierto",
+        "Porcentaje de operaciones ganadoras. "
+        "Win rate 62% significa que de cada 10 operaciones, 6 terminan en ganancia. "
+        "VWAP tiene el mejor win rate: 62.33% en backtesting.",
+        "Métricas",
+        "Rendimiento",
+    ),
+    (
+        "Sobrecomprado",
+        "Sobrecomprado",
+        "El precio subió demasiado rápido y puede corregir. RSI > 70 = sobrecomprado. "
+        "No significa que baje inmediatamente — puede seguir subiendo en tendencias fuertes.",
+        "TechnicalAgent",
+        "Condición extrema",
+    ),
+    (
+        "Sobrevendido",
+        "Sobrevendido",
+        "El precio bajó demasiado rápido y puede rebotar. RSI < 30 = sobrevendido. "
+        "Señal de posible compra cuando se combina con zona de demanda.",
+        "TechnicalAgent",
+        "Condición extrema",
+    ),
+    (
+        "Rango",
+        "Mercado en Rango",
+        "El precio oscila entre un soporte y una resistencia sin dirección clara. "
+        "NQ en rango: lleva 3 días entre 19,000 y 19,300. VWAP funciona mejor en rango.",
+        "Contexto",
+        "Régimen de mercado",
+    ),
+    (
+        "Apex",
+        "Apex Trader Funding",
+        "Empresa de prop trading popular entre traders de futuros NQ/MNQ. "
+        "Ofrece cuentas de evaluación: si pasas los objetivos, te dan capital real para operar.",
+        "Contexto",
+        "Fuente de capital",
+    ),
 ]
 
 
 # ── Helpers de datos ──────────────────────────────────────────────────────────
+
 
 def _tournament_data() -> dict:
     if not TOURNAMENT_PATH.exists():
@@ -344,7 +510,7 @@ def _ops_reales_estrategia(nombre: str, n: int = 10):
             "FROM trades WHERE estrategia_principal=? "
             "AND fecha_cierre IS NOT NULL AND pnl IS NOT NULL "
             "ORDER BY fecha_cierre DESC LIMIT ?",
-            (nombre, n)
+            (nombre, n),
         ).fetchall()
     return rows
 
@@ -378,9 +544,10 @@ def _badge(stats: dict | None, ganadora: str, nombre: str) -> str:
 
 # ── Sub-sección 1: Biblioteca de estrategias ──────────────────────────────────
 
+
 def _render_biblioteca():
     tournament = _tournament_data()
-    ganadora   = tournament.get("ganadora", "VWAP")
+    ganadora = tournament.get("ganadora", "VWAP")
 
     nombres = list(ESTRATEGIAS_INFO.keys())
     sel = st.selectbox(
@@ -389,7 +556,7 @@ def _render_biblioteca():
         format_func=lambda n: f"{ESTRATEGIAS_INFO[n]['emoji']} {ESTRATEGIAS_INFO[n]['titulo']}",
     )
 
-    info  = ESTRATEGIAS_INFO[sel]
+    info = ESTRATEGIAS_INFO[sel]
     stats = _stats_backtest(sel, tournament)
     badge = _badge(stats, ganadora, sel)
 
@@ -400,9 +567,9 @@ def _render_biblioteca():
     c1, c2, c3, c4 = st.columns(4)
     if stats:
         c1.metric("Win rate (backtest)", f"{stats['win_rate']:.1f}%")
-        c2.metric("Profit Factor",       f"{stats['profit_factor']:.2f}")
-        c3.metric("PnL backtest",        f"${stats['pnl_total']:+,.0f}")
-        c4.metric("Ops backtest",        stats['n_ops'])
+        c2.metric("Profit Factor", f"{stats['profit_factor']:.2f}")
+        c3.metric("PnL backtest", f"${stats['pnl_total']:+,.0f}")
+        c4.metric("Ops backtest", stats["n_ops"])
     else:
         st.info("Sin datos de backtesting para esta estrategia.")
 
@@ -411,13 +578,16 @@ def _render_biblioteca():
     if ops_reales:
         pnls_r = [float(r[4] or 0) for r in ops_reales]
         wins_r = sum(1 for p in pnls_r if p > 0)
-        wr_r   = wins_r / len(pnls_r) * 100
-        pnl_r  = sum(pnls_r)
+        wr_r = wins_r / len(pnls_r) * 100
+        pnl_r = sum(pnls_r)
         rc1, rc2, rc3 = st.columns(3)
-        rc1.metric("Win rate real (ATLAS)", f"{wr_r:.1f}%",
-                   delta=f"{wr_r - stats['win_rate']:.1f}%" if stats else None)
-        rc2.metric("PnL real (ATLAS)",      f"${pnl_r:+,.2f}")
-        rc3.metric("Ops reales",            len(ops_reales))
+        rc1.metric(
+            "Win rate real (ATLAS)",
+            f"{wr_r:.1f}%",
+            delta=f"{wr_r - stats['win_rate']:.1f}%" if stats else None,
+        )
+        rc2.metric("PnL real (ATLAS)", f"${pnl_r:+,.2f}")
+        rc3.metric("Ops reales", len(ops_reales))
 
     st.divider()
 
@@ -462,8 +632,7 @@ def _render_biblioteca():
                     st.error(
                         f"**#{r[0]}** | {(r[1] or '')[:16]}  \n"
                         f"Entrada: {float(r[2] or 0):,.2f} → {float(r[3] or 0):,.2f}  \n"
-                        f"PnL: **${pnl:+.2f}**"
-                        + (f"  \n_{ctx}_" if ctx else "")
+                        f"PnL: **${pnl:+.2f}**" + (f"  \n_{ctx}_" if ctx else "")
                     )
 
         # Replay
@@ -471,10 +640,7 @@ def _render_biblioteca():
         st.markdown("#### ▶ Replay de operación")
         from core.replay_engine import listar_trades_con_replay, replay_trade
 
-        trades_replay = [
-            t for t in listar_trades_con_replay(50)
-            if (t["estrategia"] or "") == sel
-        ]
+        trades_replay = [t for t in listar_trades_con_replay(50) if (t["estrategia"] or "") == sel]
         if not trades_replay:
             st.caption("No hay operaciones con esta estrategia para reproducir.")
         else:
@@ -496,41 +662,52 @@ def _render_biblioteca():
                         st.warning("Sin velas en DB para este período.")
                     else:
                         st.session_state[f"replay_frames_{sel}"] = frames
-                        st.session_state[f"replay_idx_{sel}"]    = 0
-                        st.session_state[f"replay_trade_{sel}"]  = data["trade"]
+                        st.session_state[f"replay_idx_{sel}"] = 0
+                        st.session_state[f"replay_trade_{sel}"] = data["trade"]
 
             key_frames = f"replay_frames_{sel}"
-            key_idx    = f"replay_idx_{sel}"
-            key_trade  = f"replay_trade_{sel}"
+            key_idx = f"replay_idx_{sel}"
+            key_trade = f"replay_trade_{sel}"
 
             if key_frames in st.session_state:
-                frames    = st.session_state[key_frames]
-                idx       = st.session_state.get(key_idx, 0)
+                frames = st.session_state[key_frames]
+                idx = st.session_state.get(key_idx, 0)
                 trade_rep = st.session_state.get(key_trade, {})
-                total     = len(frames)
+                total = len(frames)
 
                 frame = frames[idx]
-                vela  = frame["vela"]
+                vela = frame["vela"]
 
-                st.markdown(f"**Frame {idx+1}/{total}** — `{vela['ts'][:16]}`")
+                st.markdown(f"**Frame {idx + 1}/{total}** — `{vela['ts'][:16]}`")
 
                 col_v, col_a = st.columns([3, 2])
                 with col_v:
-                    fig_r = go.Figure(go.Candlestick(
-                        x=[vela["ts"]],
-                        open=[vela["open"]], high=[vela["high"]],
-                        low=[vela["low"]], close=[vela["close"]],
-                    ))
+                    fig_r = go.Figure(
+                        go.Candlestick(
+                            x=[vela["ts"]],
+                            open=[vela["open"]],
+                            high=[vela["high"]],
+                            low=[vela["low"]],
+                            close=[vela["close"]],
+                        )
+                    )
                     if trade_rep.get("stop"):
-                        fig_r.add_hline(y=float(trade_rep["stop"]),
-                                        line_color="red", line_dash="dash",
-                                        annotation_text="Stop")
+                        fig_r.add_hline(
+                            y=float(trade_rep["stop"]),
+                            line_color="red",
+                            line_dash="dash",
+                            annotation_text="Stop",
+                        )
                     if trade_rep.get("take"):
-                        fig_r.add_hline(y=float(trade_rep["take"]),
-                                        line_color="green", line_dash="dash",
-                                        annotation_text="Take")
+                        fig_r.add_hline(
+                            y=float(trade_rep["take"]),
+                            line_color="green",
+                            line_dash="dash",
+                            annotation_text="Take",
+                        )
                     fig_r.update_layout(
-                        height=200, template="plotly_dark",
+                        height=200,
+                        template="plotly_dark",
                         margin=dict(l=5, r=5, t=5, b=5),
                         xaxis_rangeslider_visible=False,
                     )
@@ -543,8 +720,9 @@ def _render_biblioteca():
                     else:
                         st.error(f"PnL flotante: **${pnl_f:+.2f}**")
                     for out in frame["outputs"]:
-                        st.caption(f"**{out['agente']}**: "
-                                   f"{out['output'].get('explicacion', '')[:100]}")
+                        st.caption(
+                            f"**{out['agente']}**: {out['output'].get('explicacion', '')[:100]}"
+                        )
 
                 b1, b2, b3 = st.columns(3)
                 with b1:
@@ -552,7 +730,7 @@ def _render_biblioteca():
                         st.session_state[key_idx] = idx - 1
                         st.rerun()
                 with b2:
-                    st.markdown(f"`{idx+1} / {total}`")
+                    st.markdown(f"`{idx + 1} / {total}`")
                 with b3:
                     if st.button("⏭ Siguiente", key=f"next_{sel}") and idx < total - 1:
                         st.session_state[key_idx] = idx + 1
@@ -563,27 +741,36 @@ def _render_biblioteca():
         if not ops_all:
             st.info("Sin operaciones reales para visualizar.")
         else:
-            import pandas as pd
             pnls = [float(r[4] or 0) for r in ops_all]
             fechas = [r[1] for r in ops_all]
 
             fig_eq = go.Figure()
-            fig_eq.add_trace(go.Scatter(
-                x=fechas, y=[sum(pnls[:i+1]) for i in range(len(pnls))],
-                mode="lines+markers", name="Equity",
-                line=dict(color="royalblue", width=2),
-            ))
-            fig_eq.update_layout(height=200, template="plotly_dark",
-                                  margin=dict(l=5, r=5, t=10, b=5))
+            fig_eq.add_trace(
+                go.Scatter(
+                    x=fechas,
+                    y=[sum(pnls[: i + 1]) for i in range(len(pnls))],
+                    mode="lines+markers",
+                    name="Equity",
+                    line=dict(color="royalblue", width=2),
+                )
+            )
+            fig_eq.update_layout(
+                height=200, template="plotly_dark", margin=dict(l=5, r=5, t=10, b=5)
+            )
             st.plotly_chart(fig_eq, use_container_width=True)
 
-            fig_hist = go.Figure(go.Histogram(
-                x=pnls, nbinsx=20,
-                marker_color=["limegreen" if p > 0 else "crimson" for p in pnls],
-            ))
+            fig_hist = go.Figure(
+                go.Histogram(
+                    x=pnls,
+                    nbinsx=20,
+                    marker_color=["limegreen" if p > 0 else "crimson" for p in pnls],
+                )
+            )
             fig_hist.update_layout(
-                height=180, template="plotly_dark",
-                xaxis_title="PnL ($)", yaxis_title="Frecuencia",
+                height=180,
+                template="plotly_dark",
+                xaxis_title="PnL ($)",
+                yaxis_title="Frecuencia",
                 margin=dict(l=5, r=5, t=10, b=5),
             )
             st.plotly_chart(fig_hist, use_container_width=True)
@@ -592,11 +779,12 @@ def _render_biblioteca():
                 bm = stats["best_month"]
                 wm = stats["worst_month"]
                 mb1, mb2 = st.columns(2)
-                mb1.metric("Mejor mes (backtest)",  f"{bm['month']}", f"${bm['pnl']:+,.0f}")
-                mb2.metric("Peor mes (backtest)",   f"{wm['month']}", f"${wm['pnl']:+,.0f}")
+                mb1.metric("Mejor mes (backtest)", f"{bm['month']}", f"${bm['pnl']:+,.0f}")
+                mb2.metric("Peor mes (backtest)", f"{wm['month']}", f"${wm['pnl']:+,.0f}")
 
 
 # ── Sub-sección 2: Lección del día ────────────────────────────────────────────
+
 
 def _render_leccion_dia():
     lesson = obtener_lesson_reciente()
@@ -606,6 +794,7 @@ def _render_leccion_dia():
         if st.button("🔄 Generar lección ahora", type="primary"):
             with st.spinner("Analizando la sesión de hoy..."):
                 from core.lesson_generator import generate_daily_lesson
+
                 generate_daily_lesson()
             st.rerun()
 
@@ -622,7 +811,7 @@ def _render_leccion_dia():
             peor = min(
                 tournament.get("strategies", []),
                 key=lambda s: s.get("profit_factor", 99),
-                default=None
+                default=None,
             )
             if peor:
                 nombre = peor["strategy"]
@@ -640,10 +829,10 @@ def _render_leccion_dia():
 
     with st.container(border=True):
         c1, c2, c3 = st.columns(3)
-        c1.metric("Régimen del día",   lesson["regimen"] or "—")
+        c1.metric("Régimen del día", lesson["regimen"] or "—")
         c2.metric("Estrategia activa", lesson["estrategia"] or "—")
         generado = (lesson.get("generado_en") or "")[:16]
-        c3.metric("Generada",          generado or "—")
+        c3.metric("Generada", generado or "—")
 
     contenido = lesson.get("contenido", {})
 
@@ -670,12 +859,14 @@ def _render_leccion_dia():
 
 # ── Sub-sección 3: Mi perfil de trader ───────────────────────────────────────
 
+
 def _render_perfil():
     col_an, _ = st.columns([2, 1])
     with col_an:
         if st.button("🔄 Actualizar mi perfil", type="primary"):
             with st.spinner("Analizando tus operaciones..."):
                 from core.lesson_generator import analyze_trader_profile
+
                 analyze_trader_profile()
             st.rerun()
 
@@ -688,9 +879,9 @@ def _render_perfil():
         atlas_rows = conn.execute(
             "SELECT pnl FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL AND pnl IS NOT NULL"
         ).fetchall()
-    atlas_pnl  = sum(float(r[0]) for r in atlas_rows)
+    atlas_pnl = sum(float(r[0]) for r in atlas_rows)
     atlas_wins = sum(1 for r in atlas_rows if float(r[0]) > 0)
-    atlas_wr   = (atlas_wins / len(atlas_rows) * 100) if atlas_rows else 0
+    atlas_wr = (atlas_wins / len(atlas_rows) * 100) if atlas_rows else 0
 
     if total == 0 and not profile:
         st.info(
@@ -710,25 +901,31 @@ def _render_perfil():
 
     # Métricas comparativas
     st.subheader("📊 Tu rendimiento vs ATLAS")
-    user_pnl  = sum(float(r[6] or 0) for r in ops_usuario) if ops_usuario else 0
+    user_pnl = sum(float(r[6] or 0) for r in ops_usuario) if ops_usuario else 0
     user_wins = sum(1 for r in ops_usuario if float(r[6] or 0) > 0)
-    user_wr   = (user_wins / total * 100) if total > 0 else 0
+    user_wr = (user_wins / total * 100) if total > 0 else 0
 
     col1, col2 = st.columns(2)
     with col1:
         st.markdown("**👤 Tú (operaciones manuales)**")
         u1, u2, u3 = st.columns(3)
         u1.metric("Operaciones", total)
-        u2.metric("Win rate",    f"{user_wr:.1f}%")
-        u3.metric("PnL total",   f"${user_pnl:+,.2f}")
+        u2.metric("Win rate", f"{user_wr:.1f}%")
+        u3.metric("PnL total", f"${user_pnl:+,.2f}")
     with col2:
         st.markdown("**🤖 ATLAS (autónomo)**")
         a1, a2, a3 = st.columns(3)
         a1.metric("Operaciones", len(atlas_rows))
-        a2.metric("Win rate",    f"{atlas_wr:.1f}%",
-                  delta=f"{atlas_wr - user_wr:+.1f}%" if total > 0 else None)
-        a3.metric("PnL total",   f"${atlas_pnl:+,.2f}",
-                  delta=f"${atlas_pnl - user_pnl:+.2f}" if total > 0 else None)
+        a2.metric(
+            "Win rate",
+            f"{atlas_wr:.1f}%",
+            delta=f"{atlas_wr - user_wr:+.1f}%" if total > 0 else None,
+        )
+        a3.metric(
+            "PnL total",
+            f"${atlas_pnl:+,.2f}",
+            delta=f"${atlas_pnl - user_pnl:+.2f}" if total > 0 else None,
+        )
 
     st.divider()
 
@@ -759,6 +956,7 @@ def _render_perfil():
 
 # ── Sub-sección 4: Glosario ───────────────────────────────────────────────────
 
+
 def _render_glosario():
     busqueda = st.text_input(
         "🔍 Buscar término",
@@ -770,13 +968,14 @@ def _render_glosario():
         with connect() as conn:
             row = conn.execute(
                 "SELECT output_json, timestamp FROM agent_outputs "
-                "WHERE agent_name=? ORDER BY timestamp DESC LIMIT 1", (nombre,)
+                "WHERE agent_name=? ORDER BY timestamp DESC LIMIT 1",
+                (nombre,),
             ).fetchone()
         if not row:
             return ""
         try:
             data = json.loads(row[0])
-            ts   = row[1][:16]
+            ts = row[1][:16]
             # Extraer un dato relevante
             if "rsi" in data:
                 return f"RSI = {data['rsi']} (hace unos minutos)"
@@ -789,9 +988,14 @@ def _render_glosario():
         return ""
 
     filtrados = [
-        t for t in GLOSARIO
-        if (not busqueda or busqueda in t[0].lower() or busqueda in t[1].lower()
-            or busqueda in t[2].lower())
+        t
+        for t in GLOSARIO
+        if (
+            not busqueda
+            or busqueda in t[0].lower()
+            or busqueda in t[1].lower()
+            or busqueda in t[2].lower()
+        )
     ]
 
     st.caption(f"{len(filtrados)} términos encontrados")
@@ -816,16 +1020,19 @@ def _render_glosario():
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
+
 def render_atlas_profesor():
     st.header("🎓 ATLAS Profesor")
     st.caption("Aprende trading con tus propias operaciones como referencia.")
 
-    tab_bib, tab_lec, tab_per, tab_glos = st.tabs([
-        "📚 Biblioteca de estrategias",
-        "📖 Lección del día",
-        "👤 Mi perfil de trader",
-        "📝 Glosario interactivo",
-    ])
+    tab_bib, tab_lec, tab_per, tab_glos = st.tabs(
+        [
+            "📚 Biblioteca de estrategias",
+            "📖 Lección del día",
+            "👤 Mi perfil de trader",
+            "📝 Glosario interactivo",
+        ]
+    )
 
     with tab_bib:
         _render_biblioteca()

@@ -4,10 +4,11 @@ Ensayo completo de arranque del sistema — ATLAS
 Ejecuta la simulacion, verifica DB, archivos criticos y librerias.
 No modifica datos de produccion.
 """
+
 import os
-import sys
 import subprocess
-from datetime import datetime, timezone
+import sys
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
@@ -20,21 +21,22 @@ if hasattr(sys.stdout, "reconfigure"):
 os.system("")
 
 GREEN = "\033[92m"
-RED   = "\033[91m"
-CYAN  = "\033[96m"
-BOLD  = "\033[1m"
-DIM   = "\033[2m"
+RED = "\033[91m"
+CYAN = "\033[96m"
+BOLD = "\033[1m"
+DIM = "\033[2m"
 RESET = "\033[0m"
 
-OK   = f"{GREEN}✅{RESET}"
+OK = f"{GREEN}✅{RESET}"
 FAIL = f"{RED}❌{RESET}"
-SEP  = "═" * 51
+SEP = "═" * 51
 SEP2 = "─" * 51
 
 _results: dict = {}
 
 
 # ─── Utilidades ─────────────────────────────────────────────
+
 
 def _icon(cond: bool) -> str:
     return OK if cond else FAIL
@@ -47,6 +49,7 @@ def _hdr(n: int, titulo: str) -> None:
 
 
 # ─── 1. Simulacion pre-mercado ───────────────────────────────
+
 
 def run_simulacion() -> bool:
     _hdr(1, "Simulacion pre-mercado  (tests/simulacion_pre_mercado.py)")
@@ -70,8 +73,9 @@ def run_simulacion() -> bool:
         print(f"  {line}")
 
     if proc.returncode != 0 and proc.stderr:
-        stderr_lines = [l for l in proc.stderr.splitlines()
-                        if not l.startswith(("WARNING:", "I0000", "w0000"))]
+        stderr_lines = [
+            l for l in proc.stderr.splitlines() if not l.startswith(("WARNING:", "I0000", "w0000"))
+        ]
         if stderr_lines:
             print(f"\n  {DIM}[stderr relevante]{RESET}")
             for line in stderr_lines[:6]:
@@ -79,12 +83,12 @@ def run_simulacion() -> bool:
 
     ok = proc.returncode == 0
     _results["sim_ok"] = ok
-    print(f"\n  Resultado simulacion : {_icon(ok)}  "
-          f"(exit code {proc.returncode})")
+    print(f"\n  Resultado simulacion : {_icon(ok)}  (exit code {proc.returncode})")
     return ok
 
 
 # ─── 2. Estado de la base de datos ──────────────────────────
+
 
 def check_db() -> bool:
     _hdr(2, "Base de datos  (storage/trading.db)")
@@ -100,15 +104,16 @@ def check_db() -> bool:
     from data.db import connect, leer_heartbeat
 
     with connect() as conn:
+
         def _q(sql, *p):
             return conn.execute(sql, p).fetchone()
 
         cnt_1h, max_1h = _q("SELECT COUNT(*), MAX(timestamp) FROM market_data WHERE interval='1h'")
         cnt_1m, max_1m = _q("SELECT COUNT(*), MAX(timestamp) FROM market_data WHERE interval='1m'")
         cnt_1d, max_1d = _q("SELECT COUNT(*), MAX(timestamp) FROM market_data WHERE interval='1d'")
-        cnt_trades,    = _q("SELECT COUNT(*) FROM trades")
-        cnt_outputs,   = _q("SELECT COUNT(*) FROM agent_outputs")
-        cnt_activity,  = _q("SELECT COUNT(*) FROM activity_log")
+        (cnt_trades,) = _q("SELECT COUNT(*) FROM trades")
+        (cnt_outputs,) = _q("SELECT COUNT(*) FROM agent_outputs")
+        (cnt_activity,) = _q("SELECT COUNT(*) FROM activity_log")
 
     max_1h = (max_1h or "—")[:19]
     max_1m = (max_1m or "—")[:19]
@@ -124,7 +129,9 @@ def check_db() -> bool:
     print(f"  Archivo          : {_icon(True)}  {db_path.name}  ({size_mb:.1f} MB)")
     print(f"  Velas 1h         : {_icon(ok_1h)}  {cnt_1h:>8,} filas  →  más reciente: {max_1h}")
     print(f"  Velas 1m         : {_icon(ok_1m)}  {cnt_1m:>8,} filas  →  más reciente: {max_1m}")
-    print(f"  Velas 1d         : {_icon(cnt_1d > 0)}  {cnt_1d:>8,} filas  →  más reciente: {max_1d}")
+    print(
+        f"  Velas 1d         : {_icon(cnt_1d > 0)}  {cnt_1d:>8,} filas  →  más reciente: {max_1d}"
+    )
     print(f"  Trades           : {_icon(True)}  {cnt_trades:>8,} registros")
     print(f"  Outputs agentes  : {_icon(True)}  {cnt_outputs:>8,} registros")
     print(f"  Activity log     : {_icon(True)}  {cnt_activity:>8,} registros")
@@ -153,24 +160,24 @@ def check_db() -> bool:
     else:
         print(f"  Heartbeat        : {FAIL}  NO EXISTE  (motor nunca ha corrido)")
 
-    _results["db_ok"]    = ok_all
-    _results["hb_ok"]    = hb_ok
-    _results["cnt_1h"]   = cnt_1h
-    _results["cnt_1m"]   = cnt_1m
-    _results["max_1h"]   = max_1h
-    _results["max_1m"]   = max_1m
+    _results["db_ok"] = ok_all
+    _results["hb_ok"] = hb_ok
+    _results["cnt_1h"] = cnt_1h
+    _results["cnt_1m"] = cnt_1m
+    _results["max_1h"] = max_1h
+    _results["max_1m"] = max_1m
     return ok_all
 
 
 # ─── 3. Archivos criticos ────────────────────────────────────
 
 ARCHIVOS_CRITICOS = [
-    ("models/lstm_nq.keras",   "Modelo LSTM (NQ Futures)"),
-    ("storage/trading.db",     "Base de datos SQLite"),
-    ("config.yaml",            "Configuracion principal"),
-    ("core/atlas_runner.py",   "Motor ATLAS runner"),
-    ("start_atlas.bat",        "Arranque motor (BAT)"),
-    ("start_dashboard.bat",    "Arranque dashboard (BAT)"),
+    ("models/lstm_nq.keras", "Modelo LSTM (NQ Futures)"),
+    ("storage/trading.db", "Base de datos SQLite"),
+    ("config.yaml", "Configuracion principal"),
+    ("core/atlas_runner.py", "Motor ATLAS runner"),
+    ("start_atlas.bat", "Arranque motor (BAT)"),
+    ("start_dashboard.bat", "Arranque dashboard (BAT)"),
 ]
 
 
@@ -201,13 +208,13 @@ def check_archivos() -> bool:
 # ─── 4. Librerias criticas ───────────────────────────────────
 
 LIBRERIAS = [
-    ("yfinance",          "yfinance",           "Datos de mercado"),
-    ("pandas",            "pandas",             "DataFrames"),
-    ("tensorflow",        "tensorflow",         "Red neuronal LSTM"),
-    ("streamlit",         "streamlit",          "Dashboard web"),
-    ("sklearn",           "sklearn",            "Metricas ML"),
-    ("apscheduler",       "apscheduler",        "Scheduler del motor"),
-    ("plyer",             "plyer",              "Notificaciones"),
+    ("yfinance", "yfinance", "Datos de mercado"),
+    ("pandas", "pandas", "DataFrames"),
+    ("tensorflow", "tensorflow", "Red neuronal LSTM"),
+    ("streamlit", "streamlit", "Dashboard web"),
+    ("sklearn", "sklearn", "Metricas ML"),
+    ("apscheduler", "apscheduler", "Scheduler del motor"),
+    ("plyer", "plyer", "Notificaciones"),
 ]
 
 
@@ -234,17 +241,16 @@ def check_librerias() -> bool:
 
 # ─── 5. Resumen final ────────────────────────────────────────
 
+
 def print_resumen() -> None:
-    sim_ok   = _results.get("sim_ok",      False)
-    db_ok    = _results.get("db_ok",       False)
-    arch_ok  = _results.get("archivos_ok", False)
-    libs_ok  = _results.get("libs_ok",     False)
-    todo_ok  = sim_ok and db_ok and arch_ok and libs_ok
+    sim_ok = _results.get("sim_ok", False)
+    db_ok = _results.get("db_ok", False)
+    arch_ok = _results.get("archivos_ok", False)
+    libs_ok = _results.get("libs_ok", False)
+    todo_ok = sim_ok and db_ok and arch_ok and libs_ok
 
     resultado_str = (
-        f"{GREEN}{BOLD}LISTO PARA MAÑANA{RESET}"
-        if todo_ok else
-        f"{RED}{BOLD}REVISAR{RESET}"
+        f"{GREEN}{BOLD}LISTO PARA MAÑANA{RESET}" if todo_ok else f"{RED}{BOLD}REVISAR{RESET}"
     )
 
     max_1h = _results.get("max_1h", "—")
@@ -254,8 +260,7 @@ def print_resumen() -> None:
     print(f"  {BOLD}ENSAYO PRE-MERCADO{RESET}")
     print(SEP)
     print(f"  {'Simulacion:':<18} {_icon(sim_ok)}")
-    print(f"  {'Base de datos:':<18} {_icon(db_ok)}  "
-          f"1h→{max_1h}  1m→{max_1m}")
+    print(f"  {'Base de datos:':<18} {_icon(db_ok)}  1h→{max_1h}  1m→{max_1m}")
     print(f"  {'Archivos:':<18} {_icon(arch_ok)}")
     print(f"  {'Librerias:':<18} {_icon(libs_ok)}")
     print(f"  {'Resultado:':<18} {resultado_str}")
@@ -264,20 +269,23 @@ def print_resumen() -> None:
     if not todo_ok:
         print(f"\n  {RED}Puntos pendientes:{RESET}")
         if not sim_ok:
-            print(f"    • Simulacion de señal no paso — revisar tests/simulacion_pre_mercado.py")
+            print("    • Simulacion de señal no paso — revisar tests/simulacion_pre_mercado.py")
         if not db_ok:
             if not _results.get("hb_ok"):
-                print(f"    • Heartbeat ausente — ¿ha corrido el motor alguna vez?")
+                print("    • Heartbeat ausente — ¿ha corrido el motor alguna vez?")
             if _results.get("cnt_1h", 0) <= 100:
-                print(f"    • Pocas velas 1h ({_results.get('cnt_1h', 0)}) — ejecutar descarga de datos")
+                print(
+                    f"    • Pocas velas 1h ({_results.get('cnt_1h', 0)}) — ejecutar descarga de datos"
+                )
         if not arch_ok:
-            print(f"    • Faltan archivos criticos — ver seccion 3")
+            print("    • Faltan archivos criticos — ver seccion 3")
         if not libs_ok:
-            print(f"    • Faltan librerias — ejecutar: pip install -r requirements.txt")
+            print("    • Faltan librerias — ejecutar: pip install -r requirements.txt")
         print()
 
 
 # ─── Main ────────────────────────────────────────────────────
+
 
 def main() -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -292,12 +300,14 @@ def main() -> None:
     check_librerias()
     print_resumen()
 
-    todo_ok = all([
-        _results.get("sim_ok"),
-        _results.get("db_ok"),
-        _results.get("archivos_ok"),
-        _results.get("libs_ok"),
-    ])
+    todo_ok = all(
+        [
+            _results.get("sim_ok"),
+            _results.get("db_ok"),
+            _results.get("archivos_ok"),
+            _results.get("libs_ok"),
+        ]
+    )
     sys.exit(0 if todo_ok else 1)
 
 

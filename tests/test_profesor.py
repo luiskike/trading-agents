@@ -2,6 +2,7 @@
 y smoke del coaching. Usa datos reales de market_data; se salta si no hay suficientes
 (p. ej. en CI sin la DB). No borra decisiones ajenas: solo limpia las que inserta.
 """
+
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,7 +19,9 @@ def _velas_recientes(n=300):
         with connect() as c:
             return c.execute(
                 "SELECT timestamp, close FROM market_data WHERE interval='1m' "
-                "ORDER BY timestamp DESC LIMIT ?", (n,)).fetchall()
+                "ORDER BY timestamp DESC LIMIT ?",
+                (n,),
+            ).fetchall()
     except Exception:
         return []
 
@@ -42,8 +45,9 @@ def test_evaluar_sin_stop_avisa(prof):
     rows = _velas_recientes(1)
     if not rows:
         pytest.skip("sin market_data disponible")
-    txt = prof.evaluar_propuesta("BUY", "tesis suficientemente larga para no ser vaga",
-                                 invalidacion=None)
+    txt = prof.evaluar_propuesta(
+        "BUY", "tesis suficientemente larga para no ser vaga", invalidacion=None
+    )
     assert "No definiste invalidación" in txt
     _limpiar_ultima()
 
@@ -64,7 +68,19 @@ def test_learning_loop_cuatro_cuadrantes(prof):
                 "INSERT INTO decisiones_profesor (ts_utc,direccion,tesis,precio_entrada,"
                 "invalidacion,objetivo,regimen,consenso,fricciones,n_fricciones,estado) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?, 'abierta')",
-                (ts_utc, direc, "tesis test", entry, inval, obj, "RANGO_LATERAL", "MIXTO", fric, nfric))
+                (
+                    ts_utc,
+                    direc,
+                    "tesis test",
+                    entry,
+                    inval,
+                    obj,
+                    "RANGO_LATERAL",
+                    "MIXTO",
+                    fric,
+                    nfric,
+                ),
+            )
             c.commit()
             return cur.lastrowid
 
@@ -78,6 +94,7 @@ def test_learning_loop_cuatro_cuadrantes(prof):
         revs = prof.revisar_decisiones(ventana_horas=6, min_edad_horas=0)
         by = {}
         import re
+
         for r in revs:
             m = re.search(r"#(\d+)", r)
             if m:
@@ -88,8 +105,9 @@ def test_learning_loop_cuatro_cuadrantes(prof):
         assert "MATERIALIZARON" in by.get(ids["adv_con"], "")
     finally:
         with connect() as c:
-            c.executemany("DELETE FROM decisiones_profesor WHERE id=?",
-                          [(i,) for i in ids.values()])
+            c.executemany(
+                "DELETE FROM decisiones_profesor WHERE id=?", [(i,) for i in ids.values()]
+            )
             c.commit()
 
 
@@ -97,8 +115,9 @@ def _limpiar_ultima():
     """Borra la última decisión 'abierta' creada por un test de evaluación."""
     try:
         with connect() as c:
-            row = c.execute("SELECT id FROM decisiones_profesor WHERE estado='abierta' "
-                            "ORDER BY id DESC LIMIT 1").fetchone()
+            row = c.execute(
+                "SELECT id FROM decisiones_profesor WHERE estado='abierta' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
             if row:
                 c.execute("DELETE FROM decisiones_profesor WHERE id=?", (row[0],))
                 c.commit()

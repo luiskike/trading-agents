@@ -1,7 +1,8 @@
 """Test: registrar_observacion_vela escribe correctamente en el vault de Obsidian."""
+
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, timezone
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -19,12 +20,12 @@ if not prof.activo:
 
 # ── 3 velas de prueba ────────────────────────────────────────────────────────
 casos = [
-    ("BUY",  0.67, "TENDENCIA_ALCISTA", "NUEVA_YORK",   1.8, "ALCISTA"),
-    ("HOLD", 0.48, "RANGO_LATERAL",     "ALMUERZO_NY",  0.9, "MIXTO"),
-    ("SELL", 0.72, "ALTA_VOLATILIDAD",  "CIERRE_NY",    2.3, "BAJISTA"),
+    ("BUY", 0.67, "TENDENCIA_ALCISTA", "NUEVA_YORK", 1.8, "ALCISTA"),
+    ("HOLD", 0.48, "RANGO_LATERAL", "ALMUERZO_NY", 0.9, "MIXTO"),
+    ("SELL", 0.72, "ALTA_VOLATILIDAD", "CIERRE_NY", 2.3, "BAJISTA"),
 ]
 
-fecha = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+fecha = datetime.now(UTC).strftime("%Y-%m-%d")
 archivo = prof.vault_path / "Observaciones" / f"{fecha}.md"
 
 # Borrar archivo previo del día para partir limpio
@@ -33,7 +34,7 @@ if archivo.exists():
     print(f"Archivo anterior borrado: {archivo}")
 
 for senal, conf, regimen, sesion, vol, tend in casos:
-    ts = str(datetime.now(timezone.utc))
+    ts = str(datetime.now(UTC))
     precio = 21_045.50 + casos.index((senal, conf, regimen, sesion, vol, tend)) * 10
     prof.registrar_observacion_vela(
         ts=ts,
@@ -41,12 +42,12 @@ for senal, conf, regimen, sesion, vol, tend in casos:
         senal=senal,
         confianza=conf,
         contexto={
-            "regimen":            regimen,
-            "sesion":             sesion,
-            "volumen_relativo":   vol,
+            "regimen": regimen,
+            "sesion": sesion,
+            "volumen_relativo": vol,
             "tendencia_consenso": tend,
-            "tendencia_1h":       tend,
-        }
+            "tendencia_1h": tend,
+        },
     )
     print(f"  Vela registrada: {senal} {conf:.0%} | {regimen}")
 
@@ -64,11 +65,11 @@ if archivo.exists():
 
     # Validaciones
     assert "# Observaciones" in contenido, "Falta encabezado H1"
-    assert "| Hora UTC |" in contenido,    "Falta cabecera de tabla"
-    assert "BUY"  in contenido,            "Falta fila BUY"
-    assert "HOLD" in contenido,            "Falta fila HOLD"
-    assert "SELL" in contenido,            "Falta fila SELL"
-    assert "ALCISTA" in contenido,         "Falta tendencia ALCISTA"
+    assert "| Hora UTC |" in contenido, "Falta cabecera de tabla"
+    assert "BUY" in contenido, "Falta fila BUY"
+    assert "HOLD" in contenido, "Falta fila HOLD"
+    assert "SELL" in contenido, "Falta fila SELL"
+    assert "ALCISTA" in contenido, "Falta tendencia ALCISTA"
     data_rows = [l for l in lineas if l.startswith("| ") and "Hora" not in l and "---" not in l]
     assert len(data_rows) == 3, f"Esperadas 3 filas de datos, encontradas {len(data_rows)}"
     print()

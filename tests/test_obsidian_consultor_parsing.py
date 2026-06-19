@@ -7,6 +7,7 @@ entere — estos tests existen para detectarlo antes de que llegue a producción
 
 Corren con: venv\\Scripts\\python.exe -m pytest tests/test_obsidian_consultor_parsing.py -v
 """
+
 import sys
 from pathlib import Path
 
@@ -34,6 +35,7 @@ def _escribir(base: Path, rel: str, contenido: str):
 
 
 # ── disponible ────────────────────────────────────────────────────────────
+
 
 def test_disponible_falso_si_vault_no_existe(tmp_path):
     c = ObsidianConsultor()
@@ -65,20 +67,25 @@ def _escribir_operaciones(base: Path, ops: list[tuple[str, str, str, str]]):
     """ops: lista de (direccion, resultado, regimen, leccion). Nombradas para orden cronológico."""
     for i, (direccion, resultado, regimen, leccion) in enumerate(ops, start=1):
         _escribir(
-            base, f"Operaciones/op{i:03d}.md",
-            OP_TEMPLATE.format(n=i, direccion=direccion, resultado=resultado,
-                               regimen=regimen, leccion=leccion)
+            base,
+            f"Operaciones/op{i:03d}.md",
+            OP_TEMPLATE.format(
+                n=i, direccion=direccion, resultado=resultado, regimen=regimen, leccion=leccion
+            ),
         )
 
 
 def test_patron_similar_cuenta_wins_y_losses(consultor, tmp_path):
-    _escribir_operaciones(tmp_path, [
-        ("BUY",  "WIN",  "RANGO_LATERAL", "Entrar con confluencia fuerte"),
-        ("BUY",  "WIN",  "RANGO_LATERAL", "Esperar pullback al VWAP"),
-        ("BUY",  "LOSS", "RANGO_LATERAL", "No perseguir el precio"),
-        ("BUY",  "WIN",  "RANGO_LATERAL", "Confirmar con volumen"),
-        ("SELL", "WIN",  "RANGO_LATERAL", "irrelevante — otra dirección"),
-    ])
+    _escribir_operaciones(
+        tmp_path,
+        [
+            ("BUY", "WIN", "RANGO_LATERAL", "Entrar con confluencia fuerte"),
+            ("BUY", "WIN", "RANGO_LATERAL", "Esperar pullback al VWAP"),
+            ("BUY", "LOSS", "RANGO_LATERAL", "No perseguir el precio"),
+            ("BUY", "WIN", "RANGO_LATERAL", "Confirmar con volumen"),
+            ("SELL", "WIN", "RANGO_LATERAL", "irrelevante — otra dirección"),
+        ],
+    )
 
     res = consultor._patron_similar_impl("BUY", "RANGO_LATERAL")
     assert res["total_ops"] == 4
@@ -89,10 +96,13 @@ def test_patron_similar_cuenta_wins_y_losses(consultor, tmp_path):
 
 
 def test_patron_similar_filtra_por_direccion_y_regimen(consultor, tmp_path):
-    _escribir_operaciones(tmp_path, [
-        ("SELL", "WIN", "TENDENCIA_BAJISTA_FUERTE", "x"),
-        ("BUY",  "WIN", "RANGO_LATERAL",            "y"),
-    ])
+    _escribir_operaciones(
+        tmp_path,
+        [
+            ("SELL", "WIN", "TENDENCIA_BAJISTA_FUERTE", "x"),
+            ("BUY", "WIN", "RANGO_LATERAL", "y"),
+        ],
+    )
 
     # Pide BUY/RANGO_LATERAL — solo debe contar la segunda operación
     res = consultor._patron_similar_impl("BUY", "RANGO_LATERAL")
@@ -111,8 +121,7 @@ def test_patron_similar_neutro_si_pocas_ops(consultor, tmp_path):
 
 def test_patron_similar_vault_vacio(consultor):
     res = consultor._patron_similar_impl("BUY", "RANGO_LATERAL")
-    assert res == {"total_ops": 0, "wins": 0, "losses": 0,
-                   "win_rate": 0.0, "leccion": ""}
+    assert res == {"total_ops": 0, "wins": 0, "losses": 0, "win_rate": 0.0, "leccion": ""}
 
 
 # ── contexto_regimen — el que alimenta Auto-ObsidianContexto ─────────────

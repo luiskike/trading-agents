@@ -1,36 +1,50 @@
-import sys
-import json
 import logging
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from datetime import datetime, timezone, timedelta
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import re
+
 import pytz
 import requests
+
 from agents.base import AgentBase
 from data.db import connect
 from data.yfinance_loader import yf_download_seguro
 
 log = logging.getLogger("MacroAgent")
 
-EASTERN  = pytz.timezone("America/New_York")
+EASTERN = pytz.timezone("America/New_York")
 COLOMBIA = pytz.timezone("America/Bogota")
 
-FF_URL   = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
-TIMEOUT  = 8  # segundos
+FF_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+TIMEOUT = 8  # segundos
 
 # Palabras clave de eventos que afectan el NQ
 NQ_KEYWORDS = [
-    "fed interest rate", "fomc", "non-farm payroll", "nfarm", "nfp",
-    "cpi", "consumer price", "gdp", "gross domestic",
-    "ism manufacturing", "ism services", "ism non-manufacturing",
-    "jobless claims", "initial claims",
-    "pce", "retail sales", "unemployment",
+    "fed interest rate",
+    "fomc",
+    "non-farm payroll",
+    "nfarm",
+    "nfp",
+    "cpi",
+    "consumer price",
+    "gdp",
+    "gross domestic",
+    "ism manufacturing",
+    "ism services",
+    "ism non-manufacturing",
+    "jobless claims",
+    "initial claims",
+    "pce",
+    "retail sales",
+    "unemployment",
 ]
 
-BLOQUEO_ANTES_MIN   = 20   # bloquear N min antes de cualquier evento high
-BLOQUEO_DESPUES_MIN = 15   # bloquear N min después
+BLOQUEO_ANTES_MIN = 20  # bloquear N min antes de cualquier evento high
+BLOQUEO_DESPUES_MIN = 15  # bloquear N min después
 VENTANA_CRITICA_MIN = 120  # ventana de alerta para eventos críticos NFP/CPI/FOMC
 
 # Ruta al bloque parseable en Obsidian
@@ -39,8 +53,15 @@ _OBSIDIAN_WIKI = (
 )
 
 # Keywords que clasifican un evento como "crítico" (nivel máximo)
-CRITICAL_KEYWORDS = ["nfp", "non-farm payroll", "cpi", "consumer price",
-                     "fomc", "fed interest rate", "fomc_press"]
+CRITICAL_KEYWORDS = [
+    "nfp",
+    "non-farm payroll",
+    "cpi",
+    "consumer price",
+    "fomc",
+    "fed interest rate",
+    "fomc_press",
+]
 
 
 def _es_evento_nq(nombre: str) -> bool:
@@ -68,8 +89,8 @@ class MacroAgent(AgentBase):
         super().__init__("MacroAgent")
         self._cache: list = []
         self._cache_ts: datetime | None = None
-        self._vix_actual:  float          = 0.0
-        self._vix_cambio:  float          = 0.0
+        self._vix_actual: float = 0.0
+        self._vix_cambio: float = 0.0
         self._vix_cache_ts: datetime | None = None
 
     # ── Descargar y guardar calendario ───────────────────────────────────────
@@ -87,10 +108,10 @@ class MacroAgent(AgentBase):
         eventos_nq = []
         with connect() as conn:
             for ev in data:
-                nombre  = ev.get("title", "")
+                nombre = ev.get("title", "")
                 impacto = ev.get("impact", "").lower()
-                fecha   = ev.get("date", "")
-                hora    = ev.get("time", "")
+                fecha = ev.get("date", "")
+                hora = ev.get("time", "")
 
                 if impacto not in ("high", "medium"):
                     continue
@@ -101,39 +122,46 @@ class MacroAgent(AgentBase):
                     conn.execute(
                         "INSERT OR IGNORE INTO macro_events "
                         "(fecha, hora_et, nombre, impacto) VALUES (?, ?, ?, ?)",
-                        (fecha, hora, nombre, impacto)
+                        (fecha, hora, nombre, impacto),
                     )
                 except Exception:
                     pass
 
                 dt_et = _parse_hora_et(fecha, hora)
-                eventos_nq.append({
-                    "nombre": nombre,
-                    "fecha":  fecha,
-                    "hora_et": hora,
-                    "impacto": impacto,
-                    "dt_et":   dt_et,
-                })
+                eventos_nq.append(
+                    {
+                        "nombre": nombre,
+                        "fecha": fecha,
+                        "hora_et": hora,
+                        "impacto": impacto,
+                        "dt_et": dt_et,
+                    }
+                )
 
-        self._cache    = eventos_nq
-        self._cache_ts = datetime.now(timezone.utc)
+        self._cache = eventos_nq
+        self._cache_ts = datetime.now(UTC)
         log.info(f"fetch_calendar: {len(eventos_nq)} eventos NQ de la semana.")
         return eventos_nq
 
     def _cargar_cache_local(self) -> list:
         """Lee eventos de la semana actual desde SQLite."""
-        hoy     = datetime.now(EASTERN)
-        lunes   = (hoy - timedelta(days=hoy.weekday())).strftime("%m-%d-%Y")
+        hoy = datetime.now(EASTERN)
+        lunes = (hoy - timedelta(days=hoy.weekday())).strftime("%m-%d-%Y")
         viernes = (hoy + timedelta(days=4 - hoy.weekday())).strftime("%m-%d-%Y")
         with connect() as conn:
             rows = conn.execute(
                 "SELECT fecha, hora_et, nombre, impacto FROM macro_events "
                 "WHERE fecha >= ? AND fecha <= ? ORDER BY fecha, hora_et",
-                (lunes, viernes)
+                (lunes, viernes),
             ).fetchall()
         return [
-            {"nombre": r[2], "fecha": r[0], "hora_et": r[1], "impacto": r[3],
-             "dt_et": _parse_hora_et(r[0], r[1])}
+            {
+                "nombre": r[2],
+                "fecha": r[0],
+                "hora_et": r[1],
+                "impacto": r[3],
+                "dt_et": _parse_hora_et(r[0], r[1]),
+            }
             for r in rows
         ]
 
@@ -154,10 +182,7 @@ class MacroAgent(AgentBase):
             return []
 
         # Extraer contenido entre <!-- atlas:critical_events y -->
-        match = re.search(
-            r"<!--\s*atlas:critical_events\s*\n(.*?)\n-->",
-            texto, re.DOTALL
-        )
+        match = re.search(r"<!--\s*atlas:critical_events\s*\n(.*?)\n-->", texto, re.DOTALL)
         if not match:
             return []
 
@@ -173,7 +198,7 @@ class MacroAgent(AgentBase):
             fecha_str, hora_str, nombre = m.group(1), m.group(2), m.group(3)
             try:
                 dt_naive = datetime.strptime(f"{fecha_str} {hora_str}", "%Y-%m-%d %H:%M")
-                dt_et    = EASTERN.localize(dt_naive)
+                dt_et = EASTERN.localize(dt_naive)
                 criticos.append({"nombre": nombre, "dt_et": dt_et})
             except Exception:
                 continue
@@ -186,9 +211,9 @@ class MacroAgent(AgentBase):
     def check_upcoming_events(self, df=None) -> dict:
         """Retorna si hay evento próximo, si se debe bloquear, y si hay evento crítico."""
         ahora_et = datetime.now(EASTERN)
-        eventos  = self.get_weekly_events()
+        eventos = self.get_weekly_events()
 
-        proximo  = None
+        proximo = None
         bloquear = False
 
         for ev in eventos:
@@ -202,10 +227,10 @@ class MacroAgent(AgentBase):
                 if proximo is None or diff_min < (proximo.get("minutos_para_evento", 999)):
                     dt_col = dt_et.astimezone(COLOMBIA)
                     proximo = {
-                        "nombre":              ev["nombre"],
-                        "hora_ny":             dt_et.strftime("%I:%M %p ET"),
-                        "hora_colombia":       dt_col.strftime("%I:%M %p"),
-                        "impacto":             ev["impacto"],
+                        "nombre": ev["nombre"],
+                        "hora_ny": dt_et.strftime("%I:%M %p ET"),
+                        "hora_colombia": dt_col.strftime("%I:%M %p"),
+                        "impacto": ev["impacto"],
                         "minutos_para_evento": int(diff_min),
                     }
                 bloquear = True
@@ -216,17 +241,17 @@ class MacroAgent(AgentBase):
                 if proximo is None:
                     dt_col = dt_et.astimezone(COLOMBIA)
                     proximo = {
-                        "nombre":              ev["nombre"],
-                        "hora_ny":             dt_et.strftime("%I:%M %p ET"),
-                        "hora_colombia":       dt_col.strftime("%I:%M %p"),
-                        "impacto":             ev["impacto"],
+                        "nombre": ev["nombre"],
+                        "hora_ny": dt_et.strftime("%I:%M %p ET"),
+                        "hora_colombia": dt_col.strftime("%I:%M %p"),
+                        "impacto": ev["impacto"],
                         "minutos_para_evento": int(diff_min),
                     }
 
         # ── Evento crítico (NFP/CPI/FOMC) en ventana de 120 min ──────────────
-        evento_critico    = False
+        evento_critico = False
         mins_para_critico = None
-        nombre_critico    = None
+        nombre_critico = None
 
         criticos = self._leer_criticos_obsidian()
         # También buscar en los eventos semanales de ForexFactory por keywords críticos
@@ -240,32 +265,36 @@ class MacroAgent(AgentBase):
         # Deduplicar por nombre+fecha y buscar el más próximo dentro de la ventana
         vistos = set()
         for ev_c in criticos:
-            dt_et_c  = ev_c["dt_et"]
+            dt_et_c = ev_c["dt_et"]
             diff_min = (dt_et_c - ahora_et).total_seconds() / 60
-            clave    = (ev_c["nombre"], dt_et_c.date())
+            clave = (ev_c["nombre"], dt_et_c.date())
             if clave in vistos:
                 continue
             vistos.add(clave)
 
             if 0 < diff_min <= VENTANA_CRITICA_MIN:
                 if mins_para_critico is None or diff_min < mins_para_critico:
-                    evento_critico    = True
+                    evento_critico = True
                     mins_para_critico = int(diff_min)
-                    nombre_critico    = ev_c["nombre"]
+                    nombre_critico = ev_c["nombre"]
             # Ventana post-evento: 30 min después sigue siendo crítico
             elif -30 <= diff_min <= 0:
                 if not evento_critico:
-                    evento_critico    = True
+                    evento_critico = True
                     mins_para_critico = int(diff_min)
-                    nombre_critico    = ev_c["nombre"]
+                    nombre_critico = ev_c["nombre"]
 
         if evento_critico and nombre_critico and mins_para_critico is not None:
             if mins_para_critico > 0:
-                log.info("MacroAgent: evento crítico %s en %d min",
-                         nombre_critico, mins_para_critico)
+                log.info(
+                    "MacroAgent: evento crítico %s en %d min", nombre_critico, mins_para_critico
+                )
             else:
-                log.info("MacroAgent: evento crítico %s ocurrió hace %d min",
-                         nombre_critico, abs(mins_para_critico))
+                log.info(
+                    "MacroAgent: evento crítico %s ocurrió hace %d min",
+                    nombre_critico,
+                    abs(mins_para_critico),
+                )
 
         # ── Próximo evento de la semana (informativo) ─────────────────────────
         proximo_semana = None
@@ -275,10 +304,10 @@ class MacroAgent(AgentBase):
             if dt_et and dt_et > ahora_et:
                 dt_col = dt_et.astimezone(COLOMBIA)
                 proximo_semana = {
-                    "nombre":        ev["nombre"],
-                    "hora_ny":       dt_et.strftime("%I:%M %p ET"),
+                    "nombre": ev["nombre"],
+                    "hora_ny": dt_et.strftime("%I:%M %p ET"),
                     "hora_colombia": dt_col.strftime("%I:%M %p"),
-                    "impacto":       ev["impacto"],
+                    "impacto": ev["impacto"],
                 }
                 break
 
@@ -287,22 +316,24 @@ class MacroAgent(AgentBase):
             if mins > 0:
                 razon = f"{proximo['nombre']} en {mins} min. No operar."
             else:
-                razon = f"{proximo['nombre']} ocurrió hace {abs(mins)} min. Esperando estabilización."
+                razon = (
+                    f"{proximo['nombre']} ocurrió hace {abs(mins)} min. Esperando estabilización."
+                )
         else:
             razon = ""
 
         return {
-            "operar":             not bloquear,
-            "razon":              razon,
-            "proximo_evento":     proximo,
-            "proximo_semana":     proximo_semana,
-            "eventos_semana":     [
+            "operar": not bloquear,
+            "razon": razon,
+            "proximo_evento": proximo,
+            "proximo_semana": proximo_semana,
+            "eventos_semana": [
                 {"nombre": e["nombre"], "hora_ny": e["hora_et"], "impacto": e["impacto"]}
                 for e in eventos
             ],
-            "evento_critico":     evento_critico,
+            "evento_critico": evento_critico,
             "minutos_para_evento": mins_para_critico,
-            "nombre_critico":     nombre_critico,
+            "nombre_critico": nombre_critico,
         }
 
     # ── analizar ─────────────────────────────────────────────────────────────
@@ -310,8 +341,8 @@ class MacroAgent(AgentBase):
     def analizar(self, df=None) -> dict:
         # Refrescar caché cada 6 horas
         necesita_refresh = (
-            self._cache_ts is None or
-            (datetime.now(timezone.utc) - self._cache_ts).total_seconds() > 6 * 3600
+            self._cache_ts is None
+            or (datetime.now(UTC) - self._cache_ts).total_seconds() > 6 * 3600
         )
         if necesita_refresh:
             try:
@@ -324,20 +355,23 @@ class MacroAgent(AgentBase):
         psem = resultado.get("proximo_semana")
 
         # VIX — caché de 5 min + timeout de 10s para no bloquear el scheduler
-        vix_actual    = self._vix_actual
-        vix_cambio    = self._vix_cambio
-        alerta_vix    = False
+        vix_actual = self._vix_actual
+        vix_cambio = self._vix_cambio
+        alerta_vix = False
         no_operar_vix = False
         _vix_necesita_refresh = (
-            self._vix_cache_ts is None or
-            (datetime.now(timezone.utc) - self._vix_cache_ts).total_seconds() > self._VIX_TTL
+            self._vix_cache_ts is None
+            or (datetime.now(UTC) - self._vix_cache_ts).total_seconds() > self._VIX_TTL
         )
         if _vix_necesita_refresh:
             try:
                 _vix = yf_download_seguro(
-                    "^VIX", timeout=10,
-                    period="1d", interval="1m",
-                    progress=False, auto_adjust=True,
+                    "^VIX",
+                    timeout=10,
+                    period="1d",
+                    interval="1m",
+                    progress=False,
+                    auto_adjust=True,
                 )
                 if _vix is not None and not _vix.empty:
                     if hasattr(_vix.columns, "nlevels") and _vix.columns.nlevels > 1:
@@ -347,9 +381,9 @@ class MacroAgent(AgentBase):
                         vix_actual = round(float(_vc.iloc[-1]), 2)
                         if len(_vc) >= 60:
                             vix_cambio = round(vix_actual - float(_vc.iloc[-60]), 2)
-                        self._vix_actual   = vix_actual
-                        self._vix_cambio   = vix_cambio
-                        self._vix_cache_ts = datetime.now(timezone.utc)
+                        self._vix_actual = vix_actual
+                        self._vix_cambio = vix_cambio
+                        self._vix_cache_ts = datetime.now(UTC)
                         if vix_actual > 25:
                             log.warning("VIX alto: %.1f — bloqueando operaciones.", vix_actual)
                         elif vix_cambio > 2.0:
@@ -357,7 +391,7 @@ class MacroAgent(AgentBase):
             except Exception as _exc:
                 log.debug("VIX download falló: %s", _exc)
         no_operar_vix = vix_actual > 25
-        alerta_vix    = vix_cambio > 2.0
+        alerta_vix = vix_cambio > 2.0
 
         if not resultado["operar"] and pev:
             mins = pev["minutos_para_evento"]
@@ -378,12 +412,12 @@ class MacroAgent(AgentBase):
                 f"Próximo evento relevante: {psem['nombre']} a las {psem['hora_ny']}."
             )
         else:
-            explicacion = f"✅ Sin eventos de alto impacto para el NQ esta semana."
+            explicacion = "✅ Sin eventos de alto impacto para el NQ esta semana."
 
         operar_final = resultado["operar"] and not no_operar_vix
-        razon_final  = resultado["razon"]
+        razon_final = resultado["razon"]
         if no_operar_vix:
-            razon_vix  = f"VIX alto: {vix_actual:.1f} (umbral >25)."
+            razon_vix = f"VIX alto: {vix_actual:.1f} (umbral >25)."
             explicacion = f"⚠️ {razon_vix} {explicacion}"
             if not resultado["razon"]:  # eventos OK pero VIX bloquea
                 razon_final = razon_vix
@@ -391,18 +425,18 @@ class MacroAgent(AgentBase):
             explicacion += f" ⚠️ Alerta VIX: subió +{vix_cambio:.1f} pts en la última hora."
 
         output = {
-            "operar":              operar_final,
-            "razon":               razon_final,
-            "proximo_evento":      pev,
-            "proximo_semana":      psem,
-            "eventos_semana":      resultado["eventos_semana"],
-            "explicacion":         explicacion,
-            "vix_actual":          vix_actual,
-            "vix_cambio":          vix_cambio,
-            "alerta_vix":          alerta_vix,
-            "evento_critico":      resultado.get("evento_critico",      False),
+            "operar": operar_final,
+            "razon": razon_final,
+            "proximo_evento": pev,
+            "proximo_semana": psem,
+            "eventos_semana": resultado["eventos_semana"],
+            "explicacion": explicacion,
+            "vix_actual": vix_actual,
+            "vix_cambio": vix_cambio,
+            "alerta_vix": alerta_vix,
+            "evento_critico": resultado.get("evento_critico", False),
             "minutos_para_evento": resultado.get("minutos_para_evento", None),
-            "nombre_critico":      resultado.get("nombre_critico",      None),
+            "nombre_critico": resultado.get("nombre_critico", None),
         }
         confianza = 1.0 if operar_final else 0.0
         self.guardar_output(output, confianza)
@@ -411,6 +445,7 @@ class MacroAgent(AgentBase):
 
 if __name__ == "__main__":
     from data.db import crear_tablas
+
     crear_tablas()
     agente = MacroAgent()
     out = agente.analizar()

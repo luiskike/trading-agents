@@ -1,6 +1,6 @@
 import sqlite3
 
-conn = sqlite3.connect('storage/trading.db')
+conn = sqlite3.connect("storage/trading.db")
 cur = conn.cursor()
 
 cur.execute("""
@@ -25,7 +25,7 @@ else:
         precio, ts = precio_row
         trade_id, direccion, entrada, stop, take, estrategia, apertura = row
 
-        pnl = (precio - entrada) * 2 if direccion == 'BUY' else (entrada - precio) * 2
+        pnl = (precio - entrada) * 2 if direccion == "BUY" else (entrada - precio) * 2
 
         print(f"Operacion #{trade_id} — {direccion} | {estrategia}")
         print(f"Apertura:  {str(apertura)[:16]}")
@@ -36,7 +36,7 @@ else:
         print(f"PnL:       ${pnl:.2f}")
         print()
 
-        if direccion == 'BUY':
+        if direccion == "BUY":
             if precio <= stop:
                 print(">>> STOP LOSS SE ACTIVARIA <<<")
             elif precio >= take:
@@ -44,7 +44,7 @@ else:
             else:
                 print(f"En curso — faltan {take - precio:.2f} pts al take")
                 print(f"En curso — faltan {precio - stop:.2f} pts al stop")
-        elif direccion == 'SELL':
+        elif direccion == "SELL":
             if precio >= stop:
                 print(">>> STOP LOSS SE ACTIVARIA <<<")
             elif precio <= take:

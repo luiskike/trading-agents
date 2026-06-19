@@ -3,7 +3,7 @@
 # Correr a mano:      pre-commit run --all-files
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.9.6
+    rev: v0.15.17   # alineado con el ruff del venv (resultados idénticos local/hook)
     hooks:
       - id: ruff           # lint (con --fix)
         args: [--fix]

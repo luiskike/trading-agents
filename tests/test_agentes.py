@@ -1,15 +1,16 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from data.yfinance_loader import cargar_dataframe
-from data.db import connect
-from agents.technical_agent import TechnicalAgent
 from agents.prediction_agent import PredictionAgent
 from agents.risk_agent import RiskAgent
 from agents.signal_agent import SignalAgent
+from agents.technical_agent import TechnicalAgent
+from data.db import connect
+from data.yfinance_loader import cargar_dataframe
 
-SEP  = "=" * 60
+SEP = "=" * 60
 SEP2 = "-" * 60
 
 
@@ -64,24 +65,32 @@ def main():
 
     agentes_esperados = {"TechnicalAgent", "PredictionAgent", "RiskAgent", "SignalAgent"}
     encontrados = {r[0] for r in rows}
-    faltantes   = agentes_esperados - encontrados
+    faltantes = agentes_esperados - encontrados
     if faltantes:
         print(f"\n  ADVERTENCIA: faltan outputs de {faltantes}")
     else:
-        print(f"\n  Todos los agentes guardaron outputs correctamente.")
+        print("\n  Todos los agentes guardaron outputs correctamente.")
 
     # ── Resumen del pipeline ─────────────────────────────────────────────
     print(f"\n{SEP}")
     print("  RESUMEN DEL PIPELINE")
     print(SEP)
-    print(f"  TechnicalAgent  score    : {res_tech['score']:+.4f}  "
-          f"({res_tech['explicacion'].split('.')[0]})")
-    print(f"  PredictionAgent prob     : {res_pred['probabilidad_subida']:.4f}  "
-          f"dir={res_pred['direccion_esperada']}")
-    print(f"  RiskAgent       operar   : {res_risk['operar']}  "
-          f"ATR={res_risk['atr']:.1f}  stop={res_risk['stop_loss']:.2f}")
-    print(f"  SignalAgent     SENAL    : *** {res_signal['senal']} ***  "
-          f"confianza={res_signal['confianza']:.4f}")
+    print(
+        f"  TechnicalAgent  score    : {res_tech['score']:+.4f}  "
+        f"({res_tech['explicacion'].split('.')[0]})"
+    )
+    print(
+        f"  PredictionAgent prob     : {res_pred['probabilidad_subida']:.4f}  "
+        f"dir={res_pred['direccion_esperada']}"
+    )
+    print(
+        f"  RiskAgent       operar   : {res_risk['operar']}  "
+        f"ATR={res_risk['atr']:.1f}  stop={res_risk['stop_loss']:.2f}"
+    )
+    print(
+        f"  SignalAgent     SENAL    : *** {res_signal['senal']} ***  "
+        f"confianza={res_signal['confianza']:.4f}"
+    )
     print(f"\n  {res_signal['explicacion']}")
     print(SEP)
 

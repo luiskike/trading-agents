@@ -1,26 +1,27 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 import time
+from datetime import UTC, datetime
+
 import pytz
 import streamlit as st
-from datetime import datetime, timezone
 
-from data.db import connect, crear_tablas, obtener_ultima_actividad, leer_heartbeat
-from data.yfinance_loader import cargar_dataframe
-from agents.technical_agent import TechnicalAgent
 from agents.prediction_agent import PredictionAgent
 from agents.risk_agent import RiskAgent
 from agents.signal_agent import SignalAgent
-from ui.panels import render_dashboard
-from ui.trades import render_trades
+from agents.technical_agent import TechnicalAgent
+from data.db import connect, crear_tablas, leer_heartbeat
+from data.yfinance_loader import cargar_dataframe
+from ui.atlas_profesor import render_atlas_profesor
+from ui.config_panel import render_config_panel
 from ui.metrics import render_metrics
 from ui.mission_control import render_mission_control
-from ui.config_panel import render_config_panel
-from ui.atlas_profesor import render_atlas_profesor
 from ui.profesor_vivo import render_profesor_vivo
 from ui.reports_panel import render_reports_panel
+from ui.trades import render_trades
 
 # ── Schema migration (runs once per session, idempotent) ──────────────────────
 crear_tablas()
@@ -32,13 +33,14 @@ st.set_page_config(
     page_icon="🎯",
 )
 
+
 # ── Agentes cargados una sola vez ─────────────────────────────────────────────
 @st.cache_resource
 def get_agents():
     return {
-        "tech":   TechnicalAgent(),
-        "pred":   PredictionAgent(),
-        "risk":   RiskAgent(),
+        "tech": TechnicalAgent(),
+        "pred": PredictionAgent(),
+        "risk": RiskAgent(),
         "signal": SignalAgent(),
     }
 
@@ -47,9 +49,9 @@ def run_agents(df):
     agents = get_agents()
     results = {}
     for key, agent in [
-        ("tech",   agents["tech"]),
-        ("pred",   agents["pred"]),
-        ("risk",   agents["risk"]),
+        ("tech", agents["tech"]),
+        ("pred", agents["pred"]),
+        ("risk", agents["risk"]),
     ]:
         try:
             results[key] = agent.analizar(df)
@@ -70,7 +72,7 @@ def _get_today_stats():
             "COALESCE(SUM(CASE WHEN pnl < 0 THEN pnl ELSE 0 END), 0.0) "
             "FROM trades WHERE fecha_apertura LIKE ? AND fecha_cierre IS NOT NULL "
             "AND (simulado IS NULL OR simulado = 0)",
-            (today + "%",)
+            (today + "%",),
         ).fetchone()
     return int(row[0] or 0), float(row[1] or 0.0), float(row[2] or 0.0)
 
@@ -95,6 +97,7 @@ def _motor_status():
 def _intervalo_config() -> int:
     try:
         import yaml
+
         with open(Path(__file__).parent / "config.yaml") as f:
             cfg = yaml.safe_load(f)
         return int(cfg.get("sistema", {}).get("intervalo_actualizacion", 60))
@@ -105,6 +108,7 @@ def _intervalo_config() -> int:
 def _leer_modo_aprendizaje() -> bool:
     try:
         import yaml
+
         with open(Path(__file__).parent / "config.yaml") as f:
             cfg = yaml.safe_load(f)
         return bool(cfg.get("sistema", {}).get("modo_aprendizaje", False))
@@ -122,11 +126,7 @@ with st.sidebar:
         ts = hb["ultimo_ciclo"]
         segs = int((datetime.now() - ts).total_seconds())
         precio = hb.get("ultimo_precio") or 0.0
-        st.success(
-            f"🟢 ATLAS activo | "
-            f"Última vela: hace {segs}s | "
-            f"NQ: {precio:,.2f}"
-        )
+        st.success(f"🟢 ATLAS activo | Última vela: hace {segs}s | NQ: {precio:,.2f}")
         st.caption(f"Ciclos: {hb.get('ciclos_completados', 0)}")
     elif motor_estado == "pausado" and hb:
         ts = hb["ultimo_ciclo"]
@@ -146,11 +146,17 @@ with st.sidebar:
         format_func=lambda x: f"Cada {x} s",
     )
     capital = st.number_input(
-        "Capital ($)", min_value=1_000, max_value=1_000_000,
-        value=10_000, step=1_000,
+        "Capital ($)",
+        min_value=1_000,
+        max_value=1_000_000,
+        value=10_000,
+        step=1_000,
     )
     drawdown_limit = st.slider(
-        "Límite drawdown diario (%)", min_value=1, max_value=5, value=3,
+        "Límite drawdown diario (%)",
+        min_value=1,
+        max_value=5,
+        value=3,
     )
 
     st.divider()
@@ -188,7 +194,7 @@ st.divider()
 # ── Cargar datos y ejecutar agentes ───────────────────────────────────────────
 with st.spinner("Ejecutando agentes..."):
     df = cargar_dataframe(400, interval="1h")
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     usar_1m = False
     antiguedad_min = None
     if df.empty:
@@ -213,10 +219,9 @@ if "alert_log" not in st.session_state:
 
 EASTERN = pytz.timezone("America/New_York")
 current_signal = results.get("signal", {}).get("senal", "HOLD")
-if (st.session_state.prev_signal is not None
-        and current_signal != st.session_state.prev_signal):
+if st.session_state.prev_signal is not None and current_signal != st.session_state.prev_signal:
     hora_ny = datetime.now(EASTERN).strftime("%I:%M%p")
-    conf    = results.get("signal", {}).get("confianza", 0)
+    conf = results.get("signal", {}).get("confianza", 0)
     if current_signal in ("BUY", "SELL"):
         msg = f"{hora_ny} — Nueva señal: {current_signal} con {conf:.0%} confianza"
         st.balloons()
@@ -227,7 +232,7 @@ if (st.session_state.prev_signal is not None
 st.session_state.prev_signal = current_signal
 
 # ── Progreso del día en sidebar ───────────────────────────────────────────────
-MAX_OPS      = 3
+MAX_OPS = 3
 ops_hoy, pnl_hoy, perdidas_hoy = _get_today_stats()
 max_loss_usd = capital * drawdown_limit / 100
 
@@ -235,7 +240,7 @@ with st.sidebar:
     st.divider()
     st.markdown("**📊 Progreso del día:**")
 
-    ops_ratio  = min(ops_hoy / MAX_OPS, 1.0)
+    ops_ratio = min(ops_hoy / MAX_OPS, 1.0)
     loss_ratio = min(abs(perdidas_hoy) / max_loss_usd, 1.0) if max_loss_usd > 0 else 0.0
 
     st.progress(ops_ratio, text=f"Operaciones: {ops_hoy}/{MAX_OPS}")
@@ -255,15 +260,17 @@ with st.sidebar:
             st.caption(alert)
 
 # ── 6 Pestañas principales ────────────────────────────────────────────────────
-tab_mc, tab_ops, tab_met, tab_live, tab_prof, tab_rep, tab_cfg = st.tabs([
-    "🎯 Mission Control",
-    "📝 Mis Operaciones",
-    "📈 Métricas",
-    "🎓 Profesor en vivo",
-    "📚 ATLAS Profesor",
-    "📋 Reportes",
-    "⚙️ Configuración",
-])
+tab_mc, tab_ops, tab_met, tab_live, tab_prof, tab_rep, tab_cfg = st.tabs(
+    [
+        "🎯 Mission Control",
+        "📝 Mis Operaciones",
+        "📈 Métricas",
+        "🎓 Profesor en vivo",
+        "📚 ATLAS Profesor",
+        "📋 Reportes",
+        "⚙️ Configuración",
+    ]
+)
 
 with tab_mc:
     render_mission_control(results.get("signal", {}))

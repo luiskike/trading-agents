@@ -10,26 +10,70 @@ ver memoria del proyecto).
 Uso:
     python tools/sentiment_collector.py
 """
+
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import yfinance as yf
+
 from data.db import crear_tablas, guardar_sentiment
 
 TICKERS = ["^IXIC", "QQQ"]
 
 POSITIVAS = [
-    "rally", "rallies", "surge", "soar", "jump", "jumps", "gain", "gains",
-    "rebound", "climb", "climbs", "record high", "bullish", "optimis",
-    "beat", "beats", "recovery", "rises", "rose", "upbeat", "strong",
-    "boost", "advances",
+    "rally",
+    "rallies",
+    "surge",
+    "soar",
+    "jump",
+    "jumps",
+    "gain",
+    "gains",
+    "rebound",
+    "climb",
+    "climbs",
+    "record high",
+    "bullish",
+    "optimis",
+    "beat",
+    "beats",
+    "recovery",
+    "rises",
+    "rose",
+    "upbeat",
+    "strong",
+    "boost",
+    "advances",
 ]
 NEGATIVAS = [
-    "drop", "drops", "fall", "falls", "plunge", "slump", "sell-off",
-    "selloff", "tumble", "decline", "crash", "recession", "bearish",
-    "fear", "fears", "losses", "lower", "downgrade", "weak", "warns",
-    "warn", "risk", "concern", "concerns", "slide", "slides",
+    "drop",
+    "drops",
+    "fall",
+    "falls",
+    "plunge",
+    "slump",
+    "sell-off",
+    "selloff",
+    "tumble",
+    "decline",
+    "crash",
+    "recession",
+    "bearish",
+    "fear",
+    "fears",
+    "losses",
+    "lower",
+    "downgrade",
+    "weak",
+    "warns",
+    "warn",
+    "risk",
+    "concern",
+    "concerns",
+    "slide",
+    "slides",
 ]
 
 
@@ -56,10 +100,14 @@ def recolectar() -> dict:
             if not titulo:
                 continue
             s = _score_titular(f"{titulo} {resumen}")
-            detalle.append({
-                "ticker": ticker, "titulo": titulo,
-                "fecha": c.get("pubDate", ""), "score": s,
-            })
+            detalle.append(
+                {
+                    "ticker": ticker,
+                    "titulo": titulo,
+                    "fecha": c.get("pubDate", ""),
+                    "score": s,
+                }
+            )
 
     if not detalle:
         print("[SentimentCollector] Sin titulares disponibles.")
@@ -69,8 +117,7 @@ def recolectar() -> dict:
     n = len(detalle)
     score_norm = max(-1.0, min(1.0, total / n))
 
-    guardar_sentiment(fuente="yfinance_news", score=score_norm,
-                       n_titulares=n, detalle=detalle)
+    guardar_sentiment(fuente="yfinance_news", score=score_norm, n_titulares=n, detalle=detalle)
 
     print(f"[SentimentCollector] {n} titulares | score promedio: {score_norm:+.2f}")
     for d in detalle:

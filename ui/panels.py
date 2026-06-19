@@ -1,23 +1,26 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import json
-import pytz
+from datetime import datetime
+
 import pandas as pd
 import pandas_ta as ta
 import plotly.graph_objects as go
+import pytz
 import streamlit as st
-from datetime import datetime
 
 from data.db import connect
 
-EASTERN    = pytz.timezone("America/New_York")
-TICK_SIZE  = 0.25
+EASTERN = pytz.timezone("America/New_York")
+TICK_SIZE = 0.25
 TICK_VALUE = 0.50  # MNQ $/tick/contrato
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
 
 def _now_et():
     return datetime.now(EASTERN)
@@ -57,25 +60,26 @@ def _get_today_ops_count():
             "SELECT COUNT(*) FROM trades "
             "WHERE fecha_apertura LIKE ? AND fecha_cierre IS NOT NULL "
             "AND (simulado IS NULL OR simulado = 0)",
-            (today + "%",)
+            (today + "%",),
         ).fetchone()
     return int(row[0]) if row else 0
 
 
 # ── Mejora 2: Barra de estado del mercado ─────────────────────────────────────
 
+
 def _render_market_bar(df):
     if df.empty:
         return
-    price   = float(df["close"].iloc[-1])
-    prev    = float(df["close"].iloc[-2]) if len(df) > 1 else price
-    chg     = price - prev
+    price = float(df["close"].iloc[-1])
+    prev = float(df["close"].iloc[-2]) if len(df) > 1 else price
+    chg = price - prev
     chg_pct = chg / prev * 100 if prev > 0 else 0.0
-    arrow   = "▲" if chg >= 0 else "▼"
+    arrow = "▲" if chg >= 0 else "▼"
     chg_clr = "#26a69a" if chg >= 0 else "#ef5350"
 
     session, sess_icon = _session_status()
-    hora_ny   = _now_et().strftime("%I:%M %p")
+    hora_ny = _now_et().strftime("%I:%M %p")
     vol_label = _volatility_label(df)
 
     st.markdown(
@@ -97,34 +101,37 @@ def _render_market_bar(df):
 
 # ── Mejora 1: Semáforo de decisión ────────────────────────────────────────────
 
+
 def _render_semaforo(results, df):
-    sig  = results.get("signal", {})
+    sig = results.get("signal", {})
     risk = results.get("risk", {})
     tech = results.get("tech", {})
     pred = results.get("pred", {})
 
-    senal     = sig.get("senal", "HOLD")
+    senal = sig.get("senal", "HOLD")
     confianza = float(sig.get("confianza", 0))
     riesgo_ok = bool(risk.get("operar", False))
-    price     = float(df["close"].iloc[-1]) if not df.empty else 0.0
-    stop      = float(risk.get("stop_loss", 0))
-    take      = float(risk.get("take_profit", 0))
+    price = float(df["close"].iloc[-1]) if not df.empty else 0.0
+    stop = float(risk.get("stop_loss", 0))
+    take = float(risk.get("take_profit", 0))
     contratos = int(risk.get("tamano_posicion", 1))
 
     tech_score = float(tech.get("score", 0)) if "error" not in tech else 0.0
-    pred_dir   = pred.get("direccion_esperada", "lateral") if "error" not in pred else "lateral"
+    pred_dir = pred.get("direccion_esperada", "lateral") if "error" not in pred else "lateral"
 
-    has_signal   = senal in ("BUY", "SELL")
-    high_conf    = confianza >= 0.6
+    has_signal = senal in ("BUY", "SELL")
+    high_conf = confianza >= 0.6
     tech_aligned = (senal == "BUY" and tech_score > 0.1) or (senal == "SELL" and tech_score < -0.1)
-    pred_aligned = (senal == "BUY" and pred_dir == "alcista") or (senal == "SELL" and pred_dir == "bajista")
+    pred_aligned = (senal == "BUY" and pred_dir == "alcista") or (
+        senal == "SELL" and pred_dir == "bajista"
+    )
 
     conditions = [
-        (f"Señal {senal} detectada",         has_signal),
-        (f"Confianza {confianza:.0%}",        high_conf),
-        ("Riesgo aprobado",                   riesgo_ok),
-        ("Análisis técnico alineado",         tech_aligned),
-        ("Predicción LSTM alineada",          pred_aligned),
+        (f"Señal {senal} detectada", has_signal),
+        (f"Confianza {confianza:.0%}", high_conf),
+        ("Riesgo aprobado", riesgo_ok),
+        ("Análisis técnico alineado", tech_aligned),
+        ("Predicción LSTM alineada", pred_aligned),
     ]
     n_ok = sum(v for _, v in conditions)
 
@@ -169,6 +176,7 @@ def _render_semaforo(results, df):
 
 # ── Mejora 3: Paneles de agentes rediseñados ──────────────────────────────────
 
+
 def _render_tech_panel(tech):
     with st.container(border=True):
         st.subheader("🔍 Análisis Técnico")
@@ -176,9 +184,9 @@ def _render_tech_panel(tech):
             st.error(f"Error: {tech['error']}")
             return
 
-        score   = float(tech.get("score", 0))
-        rsi     = float(tech.get("rsi", 50))
-        macd    = float(tech.get("macd", 0))
+        score = float(tech.get("score", 0))
+        rsi = float(tech.get("rsi", 50))
+        macd = float(tech.get("macd", 0))
         signals = tech.get("senales_activas", [])
 
         if score > 0.1:
@@ -229,7 +237,7 @@ def _render_pred_panel(pred):
             st.error(f"Error: {pred['error']}")
             return
 
-        prob      = float(pred.get("probabilidad_subida", 0.5))
+        prob = float(pred.get("probabilidad_subida", 0.5))
         direccion = pred.get("direccion_esperada", "lateral")
         confianza = float(pred.get("confianza", 0))
 
@@ -275,12 +283,12 @@ def _render_risk_panel(risk, df):
             st.error(f"Error: {risk['error']}")
             return
 
-        operar    = bool(risk.get("operar", False))
+        operar = bool(risk.get("operar", False))
         contratos = int(risk.get("tamano_posicion", 1))
-        stop      = float(risk.get("stop_loss", 0))
-        take      = float(risk.get("take_profit", 0))
-        dd_hoy    = float(risk.get("drawdown_hoy", 0))
-        price     = float(df["close"].iloc[-1]) if not df.empty else 0.0
+        stop = float(risk.get("stop_loss", 0))
+        take = float(risk.get("take_profit", 0))
+        dd_hoy = float(risk.get("drawdown_hoy", 0))
+        price = float(df["close"].iloc[-1]) if not df.empty else 0.0
 
         if operar:
             st.markdown("**Estado:** ✅ PUEDES OPERAR")
@@ -289,9 +297,9 @@ def _render_risk_panel(risk, df):
         st.divider()
 
         if price > 0 and stop > 0:
-            risk_usd   = abs(price - stop) / TICK_SIZE * TICK_VALUE * contratos
+            risk_usd = abs(price - stop) / TICK_SIZE * TICK_VALUE * contratos
             reward_usd = abs(take - price) / TICK_SIZE * TICK_VALUE * contratos if take > 0 else 0.0
-            ratio      = reward_usd / risk_usd if risk_usd > 0 else 0.0
+            ratio = reward_usd / risk_usd if risk_usd > 0 else 0.0
 
             st.markdown("**Si entras ahora:**")
             st.markdown(f"• Contratos: **{contratos} MNQ**")
@@ -312,10 +320,10 @@ def _render_signal_panel(sig):
             st.error(f"Error: {sig['error']}")
             return
 
-        senal    = sig.get("senal", "HOLD")
+        senal = sig.get("senal", "HOLD")
         confianza = float(sig.get("confianza", 0))
-        votos    = sig.get("votos", {})
-        lider    = sig.get("estrategia_lider")
+        votos = sig.get("votos", {})
+        lider = sig.get("estrategia_lider")
         consenso = sig.get("consenso", 0)
 
         s_emoji = {"BUY": "🟢", "SELL": "🔴", "HOLD": "⚪"}.get(senal, "⚪")
@@ -325,9 +333,9 @@ def _render_signal_panel(sig):
         if votos and isinstance(votos, dict):
             st.markdown("**Votación de estrategias:**")
             for nombre, v in votos.items():
-                v_sig    = v.get("signal", "HOLD")
+                v_sig = v.get("signal", "HOLD")
                 v_weight = float(v.get("weight", 0))
-                v_emoji  = {"BUY": "🟢", "SELL": "🔴", "HOLD": "⚪"}.get(v_sig, "⚪")
+                v_emoji = {"BUY": "🟢", "SELL": "🔴", "HOLD": "⚪"}.get(v_sig, "⚪")
                 if nombre == lider:
                     prefix = "🏆"
                 elif v_sig == "HOLD":
@@ -348,6 +356,7 @@ def _render_signal_panel(sig):
 
 # ── Gráfico de precios ────────────────────────────────────────────────────────
 
+
 def _render_chart(df):
     st.subheader("📉 NQ=F — Últimas 100 velas horarias + SMA20/50")
     if df.empty:
@@ -363,20 +372,32 @@ def _render_chart(df):
     chart_df.index.name = "Datetime"
     chart_df = chart_df.reset_index()
 
-    fig = go.Figure(data=[
-        go.Candlestick(
-            x=chart_df["Datetime"],
-            open=chart_df["open"], high=chart_df["high"],
-            low=chart_df["low"],  close=chart_df["close"],
-            name="NQ=F",
-            increasing_line_color="#26a69a",
-            decreasing_line_color="#ef5350",
-        ),
-        go.Scatter(x=chart_df["Datetime"], y=chart_df["SMA20"],
-                   line=dict(color="orange", width=1), name="SMA20"),
-        go.Scatter(x=chart_df["Datetime"], y=chart_df["SMA50"],
-                   line=dict(color="royalblue", width=1), name="SMA50"),
-    ])
+    fig = go.Figure(
+        data=[
+            go.Candlestick(
+                x=chart_df["Datetime"],
+                open=chart_df["open"],
+                high=chart_df["high"],
+                low=chart_df["low"],
+                close=chart_df["close"],
+                name="NQ=F",
+                increasing_line_color="#26a69a",
+                decreasing_line_color="#ef5350",
+            ),
+            go.Scatter(
+                x=chart_df["Datetime"],
+                y=chart_df["SMA20"],
+                line=dict(color="orange", width=1),
+                name="SMA20",
+            ),
+            go.Scatter(
+                x=chart_df["Datetime"],
+                y=chart_df["SMA50"],
+                line=dict(color="royalblue", width=1),
+                name="SMA50",
+            ),
+        ]
+    )
 
     try:
         with connect() as conn:
@@ -385,7 +406,7 @@ def _render_chart(df):
                 "WHERE agent_name='SignalAgent' ORDER BY timestamp DESC LIMIT 30"
             ).fetchall()
         for ts_str, out_str in sig_rows:
-            out   = json.loads(out_str)
+            out = json.loads(out_str)
             senal = out.get("senal", "HOLD")
             if senal == "HOLD":
                 continue
@@ -396,17 +417,22 @@ def _render_chart(df):
             dt_col = chart_df["Datetime"]
             if ts < dt_col.iloc[0] or ts > dt_col.iloc[-1]:
                 continue
-            row_idx   = (dt_col - ts).abs().idxmin()
+            row_idx = (dt_col - ts).abs().idxmin()
             bar_close = chart_df["close"].iloc[row_idx]
-            color  = "lime" if senal == "BUY" else "crimson"
+            color = "lime" if senal == "BUY" else "crimson"
             symbol = "triangle-up" if senal == "BUY" else "triangle-down"
-            fig.add_trace(go.Scatter(
-                x=[chart_df["Datetime"].iloc[row_idx]], y=[bar_close],
-                mode="markers",
-                marker=dict(color=color, symbol=symbol, size=18,
-                            line=dict(width=1, color="white")),
-                name=senal, showlegend=False,
-            ))
+            fig.add_trace(
+                go.Scatter(
+                    x=[chart_df["Datetime"].iloc[row_idx]],
+                    y=[bar_close],
+                    mode="markers",
+                    marker=dict(
+                        color=color, symbol=symbol, size=18, line=dict(width=1, color="white")
+                    ),
+                    name=senal,
+                    showlegend=False,
+                )
+            )
     except Exception:
         pass
 
@@ -423,9 +449,12 @@ def _render_chart(df):
 
 # ── Main render ───────────────────────────────────────────────────────────────
 
+
 def render_dashboard(df: pd.DataFrame, results: dict, learning_mode: bool = False):
     if learning_mode:
-        st.info("🎓 **Modo Aprendizaje activo** — Las operaciones se registran como simuladas y no afectan tus métricas reales.")
+        st.info(
+            "🎓 **Modo Aprendizaje activo** — Las operaciones se registran como simuladas y no afectan tus métricas reales."
+        )
 
     _render_market_bar(df)
     _render_semaforo(results, df)

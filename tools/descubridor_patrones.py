@@ -10,6 +10,7 @@ como propuestas — NO se activan solas: el humano decide cuáles convertir en
 estrategia/filtro. Diseñado para correr a diario sin coste: si no hay datos
 suficientes (MIN_MUESTRAS), sale en silencio.
 """
+
 import json
 import logging
 import sys
@@ -22,10 +23,10 @@ import yaml
 
 logger = logging.getLogger("ATLAS")
 
-MIN_MUESTRAS = 500       # mínimo de señales etiquetadas para intentar entrenar
-UMBRAL_WIN_PTS = 5.0     # pts a 30 min para considerar "win" (cubre ruido/spread)
-MIN_SOPORTE_HOJA = 30    # muestras mínimas por hoja del árbol
-WIN_RATE_REGLA = 0.60    # hoja con win rate >= esto → regla candidata
+MIN_MUESTRAS = 500  # mínimo de señales etiquetadas para intentar entrenar
+UMBRAL_WIN_PTS = 5.0  # pts a 30 min para considerar "win" (cubre ruido/spread)
+MIN_SOPORTE_HOJA = 30  # muestras mínimas por hoja del árbol
+WIN_RATE_REGLA = 0.60  # hoja con win rate >= esto → regla candidata
 WIN_RATE_ANTIREGLA = 0.35  # hoja con win rate <= esto → anti-regla (evitar)
 
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
@@ -44,6 +45,7 @@ def _vault_path() -> Path | None:
 def _cargar_dataset():
     """DataFrame de señales contrafactuales etiquetadas con features y label."""
     import pandas as pd
+
     from data.db import connect
 
     with connect() as conn:
@@ -58,42 +60,50 @@ def _cargar_dataset():
         return None
 
     datos = []
-    for (ts, cand, senal_final, bloq, conf, umbral, precio,
-         ctx_json, p30) in rows:
+    for ts, cand, _senal_final, bloq, conf, umbral, precio, ctx_json, p30 in rows:
         try:
             ctx = json.loads(ctx_json) if ctx_json else {}
         except Exception:
             ctx = {}
         desglose = ctx.get("desglose_confianza") or {}
         ret = (p30 - precio) if cand == "BUY" else (precio - p30)
-        datos.append({
-            "candidato":        cand,
-            "bloqueado_por":    bloq or "ninguno",
-            "confianza":        float(conf or 0),
-            "umbral":           float(umbral or 0),
-            "consenso":         int(ctx.get("consenso") or 0),
-            "regimen":          ctx.get("regimen") or "DESCONOCIDO",
-            "momento_sesion":   ctx.get("momento_sesion") or "?",
-            "tendencia_1m":     ctx.get("tendencia_1m") or "NEUTRAL",
-            "tendencia_15m":    ctx.get("tendencia_15m") or "NEUTRAL",
-            "tendencia_1h":     ctx.get("tendencia_1h") or "NEUTRAL",
-            "tendencia_fuerza": float(ctx.get("tendencia_fuerza") or 0),
-            "volumen_relativo": float(ctx.get("volumen_relativo") or 1.0),
-            "presion_bajista":  int(ctx.get("presion_bajista") or 0),
-            "f1": float(desglose.get("f1_tecnico") or 0),
-            "f2": float(desglose.get("f2_prediccion") or 0),
-            "f3": float(desglose.get("f3_consenso") or 0),
-            "f4": float(desglose.get("f4_regimen") or 0),
-            "f5": float(desglose.get("f5_sesion") or 0),
-            "hora_utc":  int(str(ts)[11:13] or 0),
-            "ret_30m":   ret,
-            "win":       int(ret > UMBRAL_WIN_PTS),
-        })
+        datos.append(
+            {
+                "candidato": cand,
+                "bloqueado_por": bloq or "ninguno",
+                "confianza": float(conf or 0),
+                "umbral": float(umbral or 0),
+                "consenso": int(ctx.get("consenso") or 0),
+                "regimen": ctx.get("regimen") or "DESCONOCIDO",
+                "momento_sesion": ctx.get("momento_sesion") or "?",
+                "tendencia_1m": ctx.get("tendencia_1m") or "NEUTRAL",
+                "tendencia_15m": ctx.get("tendencia_15m") or "NEUTRAL",
+                "tendencia_1h": ctx.get("tendencia_1h") or "NEUTRAL",
+                "tendencia_fuerza": float(ctx.get("tendencia_fuerza") or 0),
+                "volumen_relativo": float(ctx.get("volumen_relativo") or 1.0),
+                "presion_bajista": int(ctx.get("presion_bajista") or 0),
+                "f1": float(desglose.get("f1_tecnico") or 0),
+                "f2": float(desglose.get("f2_prediccion") or 0),
+                "f3": float(desglose.get("f3_consenso") or 0),
+                "f4": float(desglose.get("f4_regimen") or 0),
+                "f5": float(desglose.get("f5_sesion") or 0),
+                "hora_utc": int(str(ts)[11:13] or 0),
+                "ret_30m": ret,
+                "win": int(ret > UMBRAL_WIN_PTS),
+            }
+        )
     return pd.DataFrame(datos)
 
 
-_CATEGORICAS = ["candidato", "bloqueado_por", "regimen", "momento_sesion",
-                "tendencia_1m", "tendencia_15m", "tendencia_1h"]
+_CATEGORICAS = [
+    "candidato",
+    "bloqueado_por",
+    "regimen",
+    "momento_sesion",
+    "tendencia_1m",
+    "tendencia_15m",
+    "tendencia_1h",
+]
 
 
 def _extraer_reglas(arbol, feature_names, X_hold, y_hold):
@@ -121,12 +131,16 @@ def _extraer_reglas(arbol, feature_names, X_hold, y_hold):
                 mask &= (col <= thr) if op == "<=" else (col > thr)
             n_hold = int(mask.sum())
             wr_hold = float(y_hold[mask].mean()) if n_hold else None
-            reglas.append({
-                "condiciones": condiciones,
-                "soporte": n, "win_rate": win_rate,
-                "soporte_hold": n_hold, "win_rate_hold": wr_hold,
-                "tipo": "REGLA" if win_rate >= WIN_RATE_REGLA else "ANTI-REGLA",
-            })
+            reglas.append(
+                {
+                    "condiciones": condiciones,
+                    "soporte": n,
+                    "win_rate": win_rate,
+                    "soporte_hold": n_hold,
+                    "win_rate_hold": wr_hold,
+                    "tipo": "REGLA" if win_rate >= WIN_RATE_REGLA else "ANTI-REGLA",
+                }
+            )
             return
         feat = feature_names[tree.feature[nodo]]
         thr = float(tree.threshold[nodo])
@@ -154,12 +168,10 @@ def descubrir(min_muestras: int = MIN_MUESTRAS) -> dict:
     df = _cargar_dataset()
     n = 0 if df is None else len(df)
     if df is None or n < min_muestras:
-        logger.info("Descubridor: datos insuficientes (%d/%d señales etiquetadas)",
-                    n, min_muestras)
+        logger.info("Descubridor: datos insuficientes (%d/%d señales etiquetadas)", n, min_muestras)
         return {"estado": "insuficiente", "muestras": n, "necesarias": min_muestras}
 
-    X = pd.get_dummies(df.drop(columns=["ret_30m", "win"]),
-                       columns=_CATEGORICAS, prefix_sep="=")
+    X = pd.get_dummies(df.drop(columns=["ret_30m", "win"]), columns=_CATEGORICAS, prefix_sep="=")
     y = df["win"]
 
     # Split temporal: 80% train / 20% holdout (los datos vienen ordenados)
@@ -168,8 +180,10 @@ def descubrir(min_muestras: int = MIN_MUESTRAS) -> dict:
     y_tr, y_hold = y.iloc[:corte], y.iloc[corte:]
 
     arbol = DecisionTreeClassifier(
-        max_depth=4, min_samples_leaf=MIN_SOPORTE_HOJA,
-        class_weight="balanced", random_state=42,
+        max_depth=4,
+        min_samples_leaf=MIN_SOPORTE_HOJA,
+        class_weight="balanced",
+        random_state=42,
     )
     arbol.fit(X_tr, y_tr)
 
@@ -178,11 +192,17 @@ def descubrir(min_muestras: int = MIN_MUESTRAS) -> dict:
 
     resultado = {
         "estado": "ok" if reglas else "sin_reglas",
-        "muestras": n, "base_rate": base_rate, "reglas": reglas,
+        "muestras": n,
+        "base_rate": base_rate,
+        "reglas": reglas,
     }
     _escribir_vault(resultado)
-    logger.info("Descubridor: %d muestras, base rate %.0f%%, %d reglas candidatas",
-                n, base_rate * 100, len(reglas))
+    logger.info(
+        "Descubridor: %d muestras, base rate %.0f%%, %d reglas candidatas",
+        n,
+        base_rate * 100,
+        len(reglas),
+    )
     return resultado
 
 
@@ -210,10 +230,8 @@ def _escribir_vault(resultado: dict):
     if not resultado.get("reglas"):
         lineas.append("*Sin reglas con soporte y win rate suficientes todavía.*")
     for i, r in enumerate(resultado.get("reglas", []), 1):
-        conds = " Y ".join(_condicion_legible(f, o, t)
-                           for f, o, t in r["condiciones"])
-        wr_h = (f"{r['win_rate_hold']:.0%}" if r["win_rate_hold"] is not None
-                else "sin datos")
+        conds = " Y ".join(_condicion_legible(f, o, t) for f, o, t in r["condiciones"])
+        wr_h = f"{r['win_rate_hold']:.0%}" if r["win_rate_hold"] is not None else "sin datos"
         lineas += [
             f"## {r['tipo']} {i}",
             f"- **Si:** {conds}",
@@ -231,8 +249,9 @@ if __name__ == "__main__":
     r = descubrir()
     print(json.dumps({k: v for k, v in r.items() if k != "reglas"}, indent=2))
     for regla in r.get("reglas", []):
-        print(regla["tipo"],
-              " Y ".join(_condicion_legible(f, o, t)
-                         for f, o, t in regla["condiciones"]),
-              f"wr={regla['win_rate']:.0%} n={regla['soporte']} "
-              f"| hold wr={regla['win_rate_hold']} n={regla['soporte_hold']}")
+        print(
+            regla["tipo"],
+            " Y ".join(_condicion_legible(f, o, t) for f, o, t in regla["condiciones"]),
+            f"wr={regla['win_rate']:.0%} n={regla['soporte']} "
+            f"| hold wr={regla['win_rate_hold']} n={regla['soporte_hold']}",
+        )

@@ -1,8 +1,9 @@
 """Motor de replay — reproduce operaciones pasadas vela a vela."""
-import sys
+
 import json
+import sys
 from pathlib import Path
-from datetime import datetime, timezone
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from data.db import connect
@@ -13,15 +14,23 @@ def _trade_info(trade_id: int) -> dict | None:
         row = conn.execute(
             "SELECT id, fecha_apertura, fecha_cierre, direccion, precio_entrada, "
             "precio_salida, pnl, motivo_cierre, estrategia_principal, stop, take "
-            "FROM trades WHERE id=?", (trade_id,)
+            "FROM trades WHERE id=?",
+            (trade_id,),
         ).fetchone()
     if not row:
         return None
     return {
-        "id": row[0], "apertura": row[1], "cierre": row[2],
-        "direccion": row[3], "entrada": row[4], "salida": row[5],
-        "pnl": row[6], "motivo": row[7], "estrategia": row[8],
-        "stop": row[9], "take": row[10],
+        "id": row[0],
+        "apertura": row[1],
+        "cierre": row[2],
+        "direccion": row[3],
+        "entrada": row[4],
+        "salida": row[5],
+        "pnl": row[6],
+        "motivo": row[7],
+        "estrategia": row[8],
+        "stop": row[9],
+        "take": row[10],
     }
 
 
@@ -33,18 +42,17 @@ def _velas_periodo(ts_inicio: str, ts_fin: str | None) -> list[dict]:
                 "SELECT timestamp, open, high, low, close, volume "
                 "FROM market_data WHERE timestamp >= ? AND timestamp <= ? "
                 "ORDER BY timestamp ASC LIMIT 200",
-                (ts_inicio[:19], ts_fin[:19])
+                (ts_inicio[:19], ts_fin[:19]),
             ).fetchall()
         else:
             rows = conn.execute(
                 "SELECT timestamp, open, high, low, close, volume "
                 "FROM market_data WHERE timestamp >= ? "
                 "ORDER BY timestamp ASC LIMIT 50",
-                (ts_inicio[:19],)
+                (ts_inicio[:19],),
             ).fetchall()
     return [
-        {"ts": r[0], "open": r[1], "high": r[2],
-         "low": r[3], "close": r[4], "volume": r[5]}
+        {"ts": r[0], "open": r[1], "high": r[2], "low": r[3], "close": r[4], "volume": r[5]}
         for r in rows
     ]
 
@@ -57,14 +65,14 @@ def _outputs_agentes_periodo(ts_inicio: str, ts_fin: str | None) -> list[dict]:
                 "SELECT timestamp, agent_name, output_json, confidence "
                 "FROM agent_outputs WHERE timestamp >= ? AND timestamp <= ? "
                 "ORDER BY timestamp ASC LIMIT 200",
-                (ts_inicio[:19], ts_fin[:19])
+                (ts_inicio[:19], ts_fin[:19]),
             ).fetchall()
         else:
             rows = conn.execute(
                 "SELECT timestamp, agent_name, output_json, confidence "
                 "FROM agent_outputs WHERE timestamp >= ? "
                 "ORDER BY timestamp ASC LIMIT 50",
-                (ts_inicio[:19],)
+                (ts_inicio[:19],),
             ).fetchall()
     frames = []
     for ts, nombre, output_str, conf in rows:
@@ -72,10 +80,14 @@ def _outputs_agentes_periodo(ts_inicio: str, ts_fin: str | None) -> list[dict]:
             output = json.loads(output_str)
         except Exception:
             output = {}
-        frames.append({
-            "ts": ts, "agente": nombre,
-            "output": output, "confianza": conf,
-        })
+        frames.append(
+            {
+                "ts": ts,
+                "agente": nombre,
+                "output": output,
+                "confianza": conf,
+            }
+        )
     return frames
 
 
@@ -89,19 +101,16 @@ def replay_trade(trade_id: int) -> dict:
         return {"error": f"No se encontró la operación #{trade_id}"}
 
     ts_inicio = trade["apertura"] or ""
-    ts_fin    = trade["cierre"]
+    ts_fin = trade["cierre"]
 
-    velas   = _velas_periodo(ts_inicio, ts_fin)
+    velas = _velas_periodo(ts_inicio, ts_fin)
     outputs = _outputs_agentes_periodo(ts_inicio, ts_fin)
 
     # Combinar: por cada vela, adjuntar outputs de agentes en ese instante
     frames = []
     for vela in velas:
-        ts_v = vela["ts"][:16]   # "2026-05-25 10:32"
-        outputs_vela = [
-            o for o in outputs
-            if o["ts"][:16] == ts_v
-        ]
+        ts_v = vela["ts"][:16]  # "2026-05-25 10:32"
+        outputs_vela = [o for o in outputs if o["ts"][:16] == ts_v]
 
         # PnL flotante en este momento
         precio = vela["close"]
@@ -113,14 +122,16 @@ def replay_trade(trade_id: int) -> dict:
         else:
             pnl_float = 0.0
 
-        frames.append({
-            "vela":        vela,
-            "outputs":     outputs_vela,
-            "pnl_flotante": round(pnl_float, 2),
-        })
+        frames.append(
+            {
+                "vela": vela,
+                "outputs": outputs_vela,
+                "pnl_flotante": round(pnl_float, 2),
+            }
+        )
 
     return {
-        "trade":  trade,
+        "trade": trade,
         "frames": frames,
         "total_frames": len(frames),
         "total_outputs": len(outputs),
@@ -134,15 +145,23 @@ def listar_trades_con_replay(n: int = 30) -> list[dict]:
             "SELECT id, fecha_apertura, fecha_cierre, direccion, pnl, "
             "motivo_cierre, estrategia_principal, autonoma "
             "FROM trades WHERE fecha_cierre IS NOT NULL "
-            "ORDER BY fecha_cierre DESC LIMIT ?", (n,)
+            "ORDER BY fecha_cierre DESC LIMIT ?",
+            (n,),
         ).fetchall()
     result = []
     for r in rows:
-        result.append({
-            "id": r[0], "apertura": r[1], "cierre": r[2],
-            "dir": r[3], "pnl": r[4], "motivo": r[5],
-            "estrategia": r[6], "autonoma": bool(r[7]),
-        })
+        result.append(
+            {
+                "id": r[0],
+                "apertura": r[1],
+                "cierre": r[2],
+                "dir": r[3],
+                "pnl": r[4],
+                "motivo": r[5],
+                "estrategia": r[6],
+                "autonoma": bool(r[7]),
+            }
+        )
     return result
 
 

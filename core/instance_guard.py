@@ -10,6 +10,7 @@ Esta funcion se llama al inicio de atlas_watchdog.py, atlas_launcher.py y
 atlas_runner.py: si ya existe OTRO proceso python.exe (de cualquier
 interprete) ejecutando el mismo script, este proceso se cierra de inmediato.
 """
+
 import os
 import subprocess
 import sys
@@ -28,15 +29,24 @@ def salir_si_ya_corriendo(nombre_script: str) -> None:
     """
     try:
         result = subprocess.run(
-            ["wmic", "process", "where", "name='python.exe'",
-             "get", "processid,commandline", "/format:csv"],
-            capture_output=True, text=True, timeout=10,
+            [
+                "wmic",
+                "process",
+                "where",
+                "name='python.exe'",
+                "get",
+                "processid,commandline",
+                "/format:csv",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
     except Exception:
         return  # si wmic falla, no bloquear el arranque
 
     propio = os.getpid()
-    padre  = os.getppid()
+    padre = os.getppid()
     duplicados = []
     for linea in result.stdout.splitlines():
         if nombre_script.lower() not in linea.lower():

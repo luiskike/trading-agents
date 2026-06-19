@@ -12,17 +12,23 @@ Requiere:
 
 CLI: python -m core.profesor_vision ruta/al/grafico.png
 """
+
 import base64
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-MODELO = "claude-opus-4-8"   # tiene visión; el más capaz
+MODELO = "claude-opus-4-8"  # tiene visión; el más capaz
 _ENV_PATH = Path(__file__).parent.parent / ".env"
 
-_MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-          ".gif": "image/gif", ".webp": "image/webp"}
+_MEDIA = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
 
 _SYSTEM = (
     "Eres un profesor de trading que enseña a un alumno a LEER gráficos de precio "
@@ -42,13 +48,16 @@ _SYSTEM = (
     "contexto para que el alumno decida, no una señal."
 )
 
-_PROMPT = ("Analiza este gráfico y enséñame a leerlo según tus reglas: estructura, niveles, "
-           "qué vigilar y las preguntas que debo responderme antes de operar. "
-           "No me digas si comprar o vender.")
+_PROMPT = (
+    "Analiza este gráfico y enséñame a leerlo según tus reglas: estructura, niveles, "
+    "qué vigilar y las preguntas que debo responderme antes de operar. "
+    "No me digas si comprar o vender."
+)
 
 
 def _leer_api_key() -> str:
     import os
+
     key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if key:
         return key
@@ -73,8 +82,10 @@ class ProfesorVision:
     def analizar_grafico(self, ruta_imagen: str, contexto_extra: str = "") -> str:
         """Mira la imagen del gráfico y devuelve la lección. NO predice."""
         if not self._key:
-            return ("⚠️ Falta ANTHROPIC_API_KEY (en .env o entorno). Esta función usa visión de "
-                    "Claude, que cuesta por uso, por eso es opt-in. Añade tu clave para activarla.")
+            return (
+                "⚠️ Falta ANTHROPIC_API_KEY (en .env o entorno). Esta función usa visión de "
+                "Claude, que cuesta por uso, por eso es opt-in. Añade tu clave para activarla."
+            )
         p = Path(ruta_imagen)
         if not p.exists():
             return f"⚠️ No encuentro la imagen: {ruta_imagen}"
@@ -84,8 +95,10 @@ class ProfesorVision:
         try:
             import anthropic
         except ImportError:
-            return ("⚠️ Falta el SDK: instala con  pip install anthropic  "
-                    "(en tu venv) y vuelve a intentar.")
+            return (
+                "⚠️ Falta el SDK: instala con  pip install anthropic  "
+                "(en tu venv) y vuelve a intentar."
+            )
 
         data = base64.standard_b64encode(p.read_bytes()).decode("utf-8")
         texto = _PROMPT + (f"\n\nContexto que te doy: {contexto_extra}" if contexto_extra else "")
@@ -95,14 +108,18 @@ class ProfesorVision:
                 model=MODELO,
                 max_tokens=2000,
                 system=_SYSTEM,
-                messages=[{
-                    "role": "user",
-                    "content": [
-                        {"type": "image", "source": {"type": "base64",
-                                                     "media_type": media, "data": data}},
-                        {"type": "text", "text": texto},
-                    ],
-                }],
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image",
+                                "source": {"type": "base64", "media_type": media, "data": data},
+                            },
+                            {"type": "text", "text": texto},
+                        ],
+                    }
+                ],
             )
         except anthropic.AuthenticationError:
             return "⚠️ ANTHROPIC_API_KEY inválida. Revisa la clave en .env."

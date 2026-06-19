@@ -1,12 +1,13 @@
 """Interfaz de terminal amigable para ATLAS con auto-restart y filtrado de ruido."""
-import sys
+
+import json
 import os
 import re
-import time
-import json
 import sqlite3
 import subprocess
-from datetime import datetime, timezone
+import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 try:
@@ -18,28 +19,28 @@ except Exception:
 ROOT = Path(__file__).parent.parent
 
 # ── Colores ANSI ───────────────────────────────────────────────────────────────
-G  = "\033[92m"
-Y  = "\033[93m"
-R  = "\033[91m"
-C  = "\033[96m"
-W  = "\033[97m"
+G = "\033[92m"
+Y = "\033[93m"
+R = "\033[91m"
+C = "\033[96m"
+W = "\033[97m"
 DM = "\033[2m"
-B  = "\033[1m"
-Z  = "\033[0m"
-BG_WIN  = "\033[42m\033[30m"
+B = "\033[1m"
+Z = "\033[0m"
+BG_WIN = "\033[42m\033[30m"
 BG_LOSS = "\033[41m\033[97m"
 BG_INFO = "\033[44m\033[97m"
 
 # ── Estado global del sistema ──────────────────────────────────────────────────
 _state: dict = {
-    "op":          None,
-    "ib_estado":   "DESCONOCIDO",   # CONECTADO | YFINANCE | REINTENTANDO
-    "ib_intento":  0,
+    "op": None,
+    "ib_estado": "DESCONOCIDO",  # CONECTADO | YFINANCE | REINTENTANDO
+    "ib_intento": 0,
     "ultimo_precio": None,
-    "ultimo_ciclo":  None,
-    "watchdog_ok":  True,
+    "ultimo_ciclo": None,
+    "watchdog_ok": True,
     "reinicios_watchdog": 0,
-    "fin_semana_banner": False,     # True tras mostrar el banner de mercado cerrado
+    "fin_semana_banner": False,  # True tras mostrar el banner de mercado cerrado
 }
 
 
@@ -55,8 +56,10 @@ def _check_open_trades() -> list:
             "FROM trades WHERE fecha_cierre IS NULL ORDER BY id"
         ).fetchall()
         conn.close()
-        return [{"id": r[0], "dir": r[1], "entrada": r[2],
-                 "stop": r[3], "take": r[4], "apertura": r[5]} for r in rows]
+        return [
+            {"id": r[0], "dir": r[1], "entrada": r[2], "stop": r[3], "take": r[4], "apertura": r[5]}
+            for r in rows
+        ]
     except Exception:
         return []
 
@@ -65,8 +68,8 @@ def _elapsed(apertura: str) -> str:
     try:
         fecha = datetime.fromisoformat(apertura)
         if fecha.tzinfo is None:
-            fecha = fecha.replace(tzinfo=timezone.utc)
-        delta = datetime.now(timezone.utc) - fecha
+            fecha = fecha.replace(tzinfo=UTC)
+        delta = datetime.now(UTC) - fecha
         h = int(delta.total_seconds() // 3600)
         m = int((delta.total_seconds() % 3600) // 60)
         return f"{h}h {m:02d}min" if h else f"{m}min"
@@ -92,11 +95,11 @@ def _leer_watchdog_reinicios() -> int:
     try:
         data = json.loads((ROOT / "storage" / "watchdog_state.json").read_text())
         reinicios = data.get("reinicios", [])
-        ahora = datetime.now(timezone.utc)
+        ahora = datetime.now(UTC)
         from datetime import timedelta
+
         hace_1h = ahora - timedelta(hours=1)
-        return sum(1 for r in reinicios
-                   if datetime.fromisoformat(r) > hace_1h)
+        return sum(1 for r in reinicios if datetime.fromisoformat(r) > hace_1h)
     except Exception:
         return 0
 
@@ -123,7 +126,7 @@ def _imprimir_panel_ib(motivo: str = ""):
     else:
         wd_s = f"{R}Watchdog ✗ {wd_reinicios} reinicios/hora — revisar watchdog.log{Z}"
 
-    sep = f"{DM}{'─'*45}{Z}"
+    sep = f"{DM}{'─' * 45}{Z}"
     print(f"\n{sep}")
     print(f"  [{t}] {ib_s}")
     if motivo:
@@ -135,13 +138,13 @@ def _imprimir_panel_ib(motivo: str = ""):
 # ── Operaciones abiertas ───────────────────────────────────────────────────────
 def _show_open_trades(trades: list):
     for t in trades:
-        entrada  = f"{t['entrada']:,.2f}" if t['entrada'] else "?"
-        stop_s   = f"{int(t['stop']):,}"  if t['stop']   else "N/A"
-        take_s   = f"{int(t['take']):,}"  if t['take']   else "N/A"
-        elapsed  = _elapsed(t['apertura']) if t['apertura'] else "?"
-        dir_s    = t['dir'] or "?"
+        entrada = f"{t['entrada']:,.2f}" if t["entrada"] else "?"
+        stop_s = f"{int(t['stop']):,}" if t["stop"] else "N/A"
+        take_s = f"{int(t['take']):,}" if t["take"] else "N/A"
+        elapsed = _elapsed(t["apertura"]) if t["apertura"] else "?"
+        dir_s = t["dir"] or "?"
         print(f"{Y}{B}╔══════════════════════════════════════╗")
-        print(f"║  ⚠ OPERACION ABIERTA DETECTADA      ║")
+        print("║  ⚠ OPERACION ABIERTA DETECTADA      ║")
         print(f"║  #{t['id']} | {dir_s} | Entrada: {entrada:<24}║")
         print(f"║  Stop: {stop_s:<12} Take: {take_s:<17}║")
         print(f"║  Abierta hace: {elapsed:<23}║")
@@ -197,6 +200,7 @@ def _enable_ansi():
     if sys.platform == "win32":
         try:
             import ctypes
+
             k = ctypes.windll.kernel32
             k.SetConsoleMode(k.GetStdHandle(-11), 7)
         except Exception:
@@ -229,17 +233,13 @@ def _pnl_flotante(precio: float, op: dict) -> str:
         elif take_val is not None and precio <= take_val:
             precio_efectivo, nivel_tocado = take_val, "take"
 
-    pnl = ((entrada - precio_efectivo) if direccion == "SELL"
-           else (precio_efectivo - entrada)) * 2
+    pnl = ((entrada - precio_efectivo) if direccion == "SELL" else (precio_efectivo - entrada)) * 2
     sign = "+" if pnl >= 0 else ""
     stop_dist = f"{abs(precio - stop_val):.0f}pts" if stop_val else "N/A"
     take_dist = f"{abs(precio - take_val):.0f}pts" if take_val else "N/A"
     ganancia_pts = (precio - entrada) if direccion == "BUY" else (entrada - precio)
-    trailing_movido = (
-        stop_val is not None and (
-            (direccion == "BUY"  and stop_val > entrada) or
-            (direccion == "SELL" and stop_val < entrada)
-        )
+    trailing_movido = stop_val is not None and (
+        (direccion == "BUY" and stop_val > entrada) or (direccion == "SELL" and stop_val < entrada)
     )
     if nivel_tocado:
         trailing_s = f"{nivel_tocado.upper()} cruzado → cierre pendiente"
@@ -250,17 +250,19 @@ def _pnl_flotante(precio: float, op: dict) -> str:
     else:
         faltan = max(0.0, 100.0 - ganancia_pts)
         trailing_s = f"Trailing en: {faltan:.0f}pts"
-    return (f"📊 OP#{op['id']} {direccion} | PnL: {sign}${pnl:.2f} | "
-            f"Stop: {stop_dist} | Take: {take_dist} | {trailing_s}")
+    return (
+        f"📊 OP#{op['id']} {direccion} | PnL: {sign}${pnl:.2f} | "
+        f"Stop: {stop_dist} | Take: {take_dist} | {trailing_s}"
+    )
 
 
 def _leer_razon_hold(conf_str: str, umbral_str: str) -> str:
-    conf   = int(conf_str.rstrip("%"))
+    conf = int(conf_str.rstrip("%"))
     umbral = int(umbral_str.rstrip("%"))
     if conf < umbral:
         return f"Confianza bajo umbral ({conf_str} < {umbral_str})"
     try:
-        db  = ROOT / "storage" / "trading.db"
+        db = ROOT / "storage" / "trading.db"
         con = sqlite3.connect(str(db), timeout=3)
         row = con.execute(
             "SELECT output_json FROM agent_outputs "
@@ -273,25 +275,29 @@ def _leer_razon_hold(conf_str: str, umbral_str: str) -> str:
     except Exception:
         return f"Confianza {conf_str}"
 
-    score       = float(d.get("razon_tecnica",    0.0))
-    prob        = float(d.get("razon_predictiva", 0.5))
-    votos       = d.get("votos", {})
-    tend_1h     = d.get("tendencia_1h",      "")
-    tend_cons   = d.get("tendencia_consenso","")
+    score = float(d.get("razon_tecnica", 0.0))
+    prob = float(d.get("razon_predictiva", 0.5))
+    votos = d.get("votos", {})
+    tend_1h = d.get("tendencia_1h", "")
+    tend_cons = d.get("tendencia_consenso", "")
     tend_fuerza = float(d.get("tendencia_fuerza", 0.0))
-    conf_vol    = d.get("confirmacion_volumen", "")
-    vol_rel     = float(d.get("volumen_relativo", 1.0))
-    day_type    = d.get("day_type", "")
+    conf_vol = d.get("confirmacion_volumen", "")
+    vol_rel = float(d.get("volumen_relativo", 1.0))
+    day_type = d.get("day_type", "")
 
-    if   score > 0 and prob >= 0.5:  candidato = "BUY"
-    elif score < 0 and prob <= 0.5:  candidato = "SELL"
-    else:                             candidato = None
+    if score > 0 and prob >= 0.5:
+        candidato = "BUY"
+    elif score < 0 and prob <= 0.5:
+        candidato = "SELL"
+    else:
+        candidato = None
 
     if conf_vol == "BAJISTA_FUERTE" and candidato == "BUY":
         return f"Volumen bajista confirmado (x{vol_rel:.1f} promedio)"
     if tend_fuerza > 0.5 and tend_cons in ("BAJISTA", "ALCISTA"):
-        if (candidato == "BUY"  and tend_cons == "BAJISTA") or \
-           (candidato == "SELL" and tend_cons == "ALCISTA"):
+        if (candidato == "BUY" and tend_cons == "BAJISTA") or (
+            candidato == "SELL" and tend_cons == "ALCISTA"
+        ):
             detalle = "bloqueó" if tend_fuerza > 0.7 else "umbral +30%"
             return f"Tendencia {tend_1h} {tend_cons} (fuerza {tend_fuerza:.1f}) — {detalle}"
     if day_type == "BAJISTA" and candidato == "BUY":
@@ -325,7 +331,7 @@ def format_line(raw: str) -> str | None:
 
     m_info = re.match(r"^\d{2}:\d{2}:\d{2} \[INFO\] (.+)$", line)
     m_warn = re.match(r"^\d{2}:\d{2}:\d{2} \[WARNING\] (.+)$", line)
-    m_err  = re.match(r"^\d{2}:\d{2}:\d{2} \[ERROR\] (.+)$", line)
+    m_err = re.match(r"^\d{2}:\d{2}:\d{2} \[ERROR\] (.+)$", line)
 
     # ── WARNINGs ──────────────────────────────────────────────────────────────
     if m_warn:
@@ -337,12 +343,14 @@ def format_line(raw: str) -> str | None:
         if "IB Gateway no disponible" in txt:
             if _state["ib_estado"] != "YFINANCE":
                 _state["ib_estado"] = "YFINANCE"
-                return (f"\n{Y}{'─'*45}\n"
-                        f"  [{t}] {B}⚠ IB Gateway offline{Z}{Y}\n"
-                        f"  Fuente de precio: yfinance (datos 15min delay)\n"
-                        f"  ATLAS sigue operando normalmente.\n"
-                        f"{'─'*45}{Z}")
-            return None   # ya se mostró
+                return (
+                    f"\n{Y}{'─' * 45}\n"
+                    f"  [{t}] {B}⚠ IB Gateway offline{Z}{Y}\n"
+                    f"  Fuente de precio: yfinance (datos 15min delay)\n"
+                    f"  ATLAS sigue operando normalmente.\n"
+                    f"{'─' * 45}{Z}"
+                )
+            return None  # ya se mostró
 
         # Scheduler bloqueado
         if "maximum number of running instances" in txt:
@@ -361,11 +369,13 @@ def format_line(raw: str) -> str | None:
         # Error 326 — clientId en uso (parte del retry, mostrar contexto claro)
         if "326" in txt or "clientId" in txt.lower():
             _state["ib_estado"] = "REINTENTANDO"
-            return (f"\n{Y}{'─'*45}\n"
-                    f"  [{t}] {B}↻ IB Gateway: clientId ocupado{Z}{Y}\n"
-                    f"  El proceso anterior no liberó la conexión aún.\n"
-                    f"  Reintentando automáticamente en 18s...\n"
-                    f"{'─'*45}{Z}")
+            return (
+                f"\n{Y}{'─' * 45}\n"
+                f"  [{t}] {B}↻ IB Gateway: clientId ocupado{Z}{Y}\n"
+                f"  El proceso anterior no liberó la conexión aún.\n"
+                f"  Reintentando automáticamente en 18s...\n"
+                f"{'─' * 45}{Z}"
+            )
 
         # Peer closed (consecuencia del 326, filtrar si ya se mostró el 326)
         if _IB_REDUNDANTE.search(txt):
@@ -373,13 +383,13 @@ def format_line(raw: str) -> str | None:
 
         # TimeoutError de IB (parte de un retry o IB Gateway no disponible)
         if "TimeoutError" in txt and _state["ib_estado"] in ("REINTENTANDO", "YFINANCE"):
-            return None   # ya se mostró el contexto
+            return None  # ya se mostró el contexto
 
         # API connection failed
         if "API connection failed" in txt:
             if _state["ib_estado"] == "REINTENTANDO":
                 _state["ib_estado"] = "YFINANCE"
-                return (f"  [{t}] {Y}↻ Todos los reintentos IB agotados — usando yfinance{Z}")
+                return f"  [{t}] {Y}↻ Todos los reintentos IB agotados — usando yfinance{Z}"
             return None
 
         return f"{R}  [{t}] ✗ ERROR: {txt[:90]}{Z}"
@@ -396,10 +406,12 @@ def format_line(raw: str) -> str | None:
             cuenta = re.search(r"cuenta=(\S+)", msg)
             cuenta_s = cuenta.group(1) if cuenta else "?"
             if prev in ("YFINANCE", "REINTENTANDO", "DESCONOCIDO"):
-                return (f"\n{G}{'─'*45}\n"
-                        f"  [{t}] {B}✅ IB Gateway reconectado{Z}{G}\n"
-                        f"  Cuenta: {cuenta_s} — precio ahora en tiempo real\n"
-                        f"{'─'*45}{Z}")
+                return (
+                    f"\n{G}{'─' * 45}\n"
+                    f"  [{t}] {B}✅ IB Gateway reconectado{Z}{G}\n"
+                    f"  Cuenta: {cuenta_s} — precio ahora en tiempo real\n"
+                    f"{'─' * 45}{Z}"
+                )
             return f"{G}  [{t}] ✅ IB Gateway conectado — cuenta {cuenta_s}{Z}"
 
         # ── IB precio inicial ─────────────────────────────────────────────────
@@ -417,42 +429,48 @@ def format_line(raw: str) -> str | None:
             secs = espera.group(1) if espera else "18"
             _state["ib_estado"] = "REINTENTANDO"
             _state["ib_intento"] = n
-            return (f"  [{t}] {Y}↻ IB: reintentando conexión "
-                    f"(intento {n}/2) en {secs}s...{Z}")
+            return f"  [{t}] {Y}↻ IB: reintentando conexión (intento {n}/2) en {secs}s...{Z}"
 
         # ── Hilo de precio IB terminó ─────────────────────────────────────────
         if "_hilo_precio_loop" in msg and "terminado" in msg:
             _state["ib_estado"] = "YFINANCE"
-            return (f"\n{Y}{'─'*45}\n"
-                    f"  [{t}] ⚠ IB precio: hilo de datos terminado\n"
-                    f"  Causa: {msg.split('—')[1].strip() if '—' in msg else 'desconexión IB'}\n"
-                    f"  Precio cambiará a yfinance en el próximo ciclo.\n"
-                    f"{'─'*45}{Z}")
+            return (
+                f"\n{Y}{'─' * 45}\n"
+                f"  [{t}] ⚠ IB precio: hilo de datos terminado\n"
+                f"  Causa: {msg.split('—')[1].strip() if '—' in msg else 'desconexión IB'}\n"
+                f"  Precio cambiará a yfinance en el próximo ciclo.\n"
+                f"{'─' * 45}{Z}"
+            )
 
         # ── Ciclo ─────────────────────────────────────────────────────────────
-        c = re.match(
-            r"Ciclo: NQ ([\d,]+\.?\d*) \| (\w+) (\d+%) / (\d+%) umbral(.*)", msg)
+        c = re.match(r"Ciclo: NQ ([\d,]+\.?\d*) \| (\w+) (\d+%) / (\d+%) umbral(.*)", msg)
         if c:
             precio, senal, conf, umbral, sufijo_raw = (
-                c.group(1), c.group(2), c.group(3), c.group(4), c.group(5) or "")
+                c.group(1),
+                c.group(2),
+                c.group(3),
+                c.group(4),
+                c.group(5) or "",
+            )
             entrando = "ENTRANDO" in sufijo_raw
             _state["ultimo_precio"] = precio
-            _state["ultimo_ciclo"]  = _t()
+            _state["ultimo_ciclo"] = _t()
 
             # ── Fin de semana: mercado cerrado ────────────────────────────────
             if senal == "HOLD" and conf == "0%" and datetime.now().weekday() >= 5:
                 if not _state["fin_semana_banner"]:
                     _state["fin_semana_banner"] = True
                     from datetime import timedelta as _td
+
                     hoy = datetime.now()
                     dias_lunes = (7 - hoy.weekday()) % 7 or 7
                     lunes = (hoy + _td(days=dias_lunes)).strftime("%a %d %b")
                     return (
-                        f"\n{DM}{'─'*45}{Z}\n"
+                        f"\n{DM}{'─' * 45}{Z}\n"
                         f"{R}{B}  [{t}] 🔴 MERCADO CERRADO — Fin de semana{Z}\n"
                         f"{DM}  NQ último precio: {precio} (viernes){Z}\n"
                         f"{DM}  Reabre: {lunes}, 9:30 AM ET  |  ATLAS en standby{Z}\n"
-                        f"{DM}{'─'*45}{Z}"
+                        f"{DM}{'─' * 45}{Z}"
                     )
                 return f"{DM}  [{t}] — standby (mercado cerrado){Z}"
 
@@ -460,30 +478,32 @@ def format_line(raw: str) -> str | None:
             m_tend = re.search(r"(Tend\w+: \w+)", sufijo_raw)
             if m_tend:
                 es_alerta = "← alerta" in sufijo_raw or "<- alerta" in sufijo_raw
-                tend_part = (f"  {R if es_alerta else Y}"
-                             f"{m_tend.group(1)}"
-                             f"{'  ⚠' if es_alerta else ''}{Z}")
+                tend_part = (
+                    f"  {R if es_alerta else Y}{m_tend.group(1)}{'  ⚠' if es_alerta else ''}{Z}"
+                )
 
             # Indicador IB/yfinance al lado del precio
-            fuente = (f"{G}[IB]{Z}" if _state["ib_estado"] == "CONECTADO"
-                      else f"{DM}[yf]{Z}")
+            fuente = f"{G}[IB]{Z}" if _state["ib_estado"] == "CONECTADO" else f"{DM}[yf]{Z}"
 
             op_suffix = ""
             op = _state["op"]
             if op:
                 try:
-                    op_suffix = (f"{Z}{C}  "
-                                 + _pnl_flotante(float(precio.replace(",", "")), op))
+                    op_suffix = f"{Z}{C}  " + _pnl_flotante(float(precio.replace(",", "")), op)
                 except Exception:
                     pass
 
             if senal in ("BUY", "SELL") and entrando:
-                return (f"{C}{B}  [{t}] ★ Analizando... NQ: {precio} {fuente} | "
-                        f"Confianza: {conf} / {umbral} | {senal} → ENTRANDO"
-                        f"{tend_part}{op_suffix}{Z}")
+                return (
+                    f"{C}{B}  [{t}] ★ Analizando... NQ: {precio} {fuente} | "
+                    f"Confianza: {conf} / {umbral} | {senal} → ENTRANDO"
+                    f"{tend_part}{op_suffix}{Z}"
+                )
 
-            linea = (f"{G}  [{t}] ✓ Analizando... NQ: {precio} {fuente} | "
-                     f"Confianza: {conf} / {umbral} | {senal}{tend_part}{op_suffix}{Z}")
+            linea = (
+                f"{G}  [{t}] ✓ Analizando... NQ: {precio} {fuente} | "
+                f"Confianza: {conf} / {umbral} | {senal}{tend_part}{op_suffix}{Z}"
+            )
             if senal == "HOLD" and int(conf.rstrip("%")) >= 40:
                 razon = _leer_razon_hold(conf, umbral)
                 linea += f"\n{DM}           → {razon}{Z}"
@@ -526,7 +546,7 @@ def format_line(raw: str) -> str | None:
             return f"{G}{B}  [{t}] ✅ IB Gateway conectado — precio via IB{Z}"
 
         if "IB Gateway no disponible" in msg:
-            return None   # ya manejado en WARNING
+            return None  # ya manejado en WARNING
 
         # ── Watchdog status ────────────────────────────────────────────────────
         if "Watchdog" in msg:
@@ -548,7 +568,7 @@ def format_line(raw: str) -> str | None:
         # ── DayTypeAgent ──────────────────────────────────────────────────────
         if "DayTypeAgent:" in msg and "score=" in msg:
             day_type = re.search(r"DayTypeAgent: (\w+)", msg)
-            score    = re.search(r"score=(-?\d+)", msg)
+            score = re.search(r"score=(-?\d+)", msg)
             dt_s = day_type.group(1) if day_type else "?"
             sc_s = score.group(1) if score else "0"
             color = R if dt_s == "BAJISTA" else (G if dt_s == "ALCISTA" else DM)
@@ -594,10 +614,11 @@ def countdown(secs: int):
 # ── Header ────────────────────────────────────────────────────────────────────
 def _imprimir_header():
     wd_status = _leer_watchdog_status()
-    wd_ok     = "no iniciado" not in wd_status and "ALERTA" not in wd_status
-    wd_icon   = f"{G}✓{Z}" if wd_ok else f"{Y}⚠{Z}"
+    wd_ok = "no iniciado" not in wd_status and "ALERTA" not in wd_status
+    wd_icon = f"{G}✓{Z}" if wd_ok else f"{Y}⚠{Z}"
 
-    print(f"""
+    print(
+        f"""
 {G}{B}╔══════════════════════════════════════════╗
 ║        ATLAS — Motor Trading NQ          ║
 ║    Inteligencia Artificial Autónoma      ║
@@ -607,7 +628,9 @@ def _imprimir_header():
   Watchdog:   {wd_icon} {DM}{wd_status[:50]}{Z}
   Presiona {Y}Ctrl+C{Z} para detener
 {G}════════════════════════════════════════════{Z}
-""", flush=True)
+""",
+        flush=True,
+    )
 
 
 # ── Main ───────────────────────────────────────────────────────────────────────
@@ -616,10 +639,11 @@ def main():
 
     sys.path.insert(0, str(ROOT))
     from core.instance_guard import salir_si_ya_corriendo
+
     salir_si_ya_corriendo("atlas_launcher.py")
 
-    python   = str(ROOT / "venv" / "Scripts" / "python.exe")
-    runner   = str(ROOT / "core" / "atlas_runner.py")
+    python = str(ROOT / "venv" / "Scripts" / "python.exe")
+    runner = str(ROOT / "core" / "atlas_runner.py")
     pid_file = ROOT / "storage" / "atlas.pid"
 
     env = {
@@ -640,7 +664,7 @@ def main():
     _state["op"] = _ops_inicio[0] if _ops_inicio else None
 
     attempt = 0
-    _ultimo_panel_ib = 0       # timestamp del último panel IB mostrado
+    _ultimo_panel_ib = 0  # timestamp del último panel IB mostrado
 
     while True:
         attempt += 1
@@ -687,8 +711,7 @@ def main():
                 # Traceback
                 if "Traceback (most recent call last)" in raw:
                     in_traceback = True
-                    print(f"{R}  [{_t()}] ✗ ERROR CRITICO — ver storage/atlas.log{Z}",
-                          flush=True)
+                    print(f"{R}  [{_t()}] ✗ ERROR CRITICO — ver storage/atlas.log{Z}", flush=True)
                     continue
                 if in_traceback:
                     if raw.strip() and not raw.startswith(" ") and not raw.startswith("\t"):
@@ -709,9 +732,12 @@ def main():
                 # dejaba el banner y el PnL flotante pegados con un trade ya
                 # cerrado (caso OP#77).
                 _low = raw.lower()
-                if (("trade #" in _low or "op #" in _low) and
-                        ("abiert" in _low or "cerrad" in _low
-                         or "reconciliaci" in _low or "guardia" in _low)):
+                if ("trade #" in _low or "op #" in _low) and (
+                    "abiert" in _low
+                    or "cerrad" in _low
+                    or "reconciliaci" in _low
+                    or "guardia" in _low
+                ):
                     ops = _check_open_trades()
                     _state["op"] = ops[0] if ops else None
 

@@ -1,8 +1,10 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pandas_ta as ta
+
 from agents.base import AgentBase
 
 
@@ -17,17 +19,17 @@ class TechnicalAgent(AgentBase):
         df = df.copy()
         close = df["close"]
 
-        sma20   = ta.sma(close, length=20)
-        sma50   = ta.sma(close, length=50)
-        rsi     = ta.rsi(close, length=14)
+        sma20 = ta.sma(close, length=20)
+        sma50 = ta.sma(close, length=50)
+        rsi = ta.rsi(close, length=14)
         macd_df = ta.macd(close, fast=12, slow=26, signal=9)
-        bb_df   = ta.bbands(close, length=20, std=2)
+        bb_df = ta.bbands(close, length=20, std=2)
 
-        score   = 0.0
+        score = 0.0
         senales = []
 
-        s20   = float(sma20.iloc[-1])
-        s50   = float(sma50.iloc[-1])
+        s20 = float(sma20.iloc[-1])
+        s50 = float(sma50.iloc[-1])
         precio = float(close.iloc[-1])
 
         # ── Estado SMA: alineación actual ─────────────────────────────────────
@@ -70,12 +72,12 @@ class TechnicalAgent(AgentBase):
             senales.append(f"RSI sobrecompra ({rsi_val:.1f})")
 
         # ── Bollinger Bands: estado + extremos ────────────────────────────────
-        bb_cols  = bb_df.columns.tolist()
-        bbu_col  = [c for c in bb_cols if "BBU" in c][0]
-        bbm_col  = [c for c in bb_cols if "BBM" in c][0]
-        bbl_col  = [c for c in bb_cols if "BBL" in c][0]
+        bb_cols = bb_df.columns.tolist()
+        bbu_col = [c for c in bb_cols if "BBU" in c][0]
+        bbm_col = [c for c in bb_cols if "BBM" in c][0]
+        bbl_col = [c for c in bb_cols if "BBL" in c][0]
         bb_upper = float(bb_df[bbu_col].iloc[-1])
-        bb_mid   = float(bb_df[bbm_col].iloc[-1])
+        bb_mid = float(bb_df[bbm_col].iloc[-1])
         bb_lower = float(bb_df[bbl_col].iloc[-1])
 
         if precio > bb_mid:
@@ -93,10 +95,10 @@ class TechnicalAgent(AgentBase):
             senales.append("Precio bajo banda inferior BB")
 
         # ── MACD: estado actual + evento de cruce ─────────────────────────────
-        macd_val  = float(macd_df["MACD_12_26_9"].iloc[-1])
-        sig_val   = float(macd_df["MACDs_12_26_9"].iloc[-1])
+        macd_val = float(macd_df["MACD_12_26_9"].iloc[-1])
+        sig_val = float(macd_df["MACDs_12_26_9"].iloc[-1])
         macd_prev = float(macd_df["MACD_12_26_9"].iloc[-2])
-        sig_prev  = float(macd_df["MACDs_12_26_9"].iloc[-2])
+        sig_prev = float(macd_df["MACDs_12_26_9"].iloc[-2])
 
         if macd_val > sig_val:
             score += 0.10
@@ -122,14 +124,14 @@ class TechnicalAgent(AgentBase):
             estado = "Mercado neutral"
 
         output = {
-            "score":           round(score, 4),
+            "score": round(score, 4),
             "senales_activas": senales,
-            "rsi":             round(rsi_val, 2),
-            "macd":            round(macd_val, 2),
-            "sma20":           round(s20, 2),
-            "sma50":           round(s50, 2),
-            "precio_actual":   round(precio, 2),
-            "explicacion":     f"{estado}. Score: {score:.2f}. Señales: {len(senales)}.",
+            "rsi": round(rsi_val, 2),
+            "macd": round(macd_val, 2),
+            "sma20": round(s20, 2),
+            "sma50": round(s50, 2),
+            "precio_actual": round(precio, 2),
+            "explicacion": f"{estado}. Score: {score:.2f}. Señales: {len(senales)}.",
         }
 
         self.guardar_output(output, abs(score))

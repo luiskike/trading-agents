@@ -1,9 +1,12 @@
 """Pestaña Mission Control — centro de control visual en tiempo real."""
-import sys
+
 import json
-import yaml
+import sys
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, timezone, timedelta
+
+import yaml
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytz
@@ -13,7 +16,7 @@ from data.db import connect, leer_heartbeat
 
 EASTERN = pytz.timezone("America/New_York")
 COLOMBIA = pytz.timezone("America/Bogota")
-TICK_SIZE  = 0.25
+TICK_SIZE = 0.25
 TICK_VALUE = 0.50
 
 _cfg_path = Path(__file__).parent.parent / "config.yaml"
@@ -28,6 +31,7 @@ def _leer_umbral() -> float:
 
 
 # ── Helpers de datos ──────────────────────────────────────────────────────────
+
 
 def _precio_actual() -> float:
     with connect() as conn:
@@ -86,19 +90,19 @@ def _motor_activo() -> tuple[bool, str]:
 
 def _stats_autonomos_hoy() -> dict:
     # Filtra por fecha_cierre (no apertura) para contar trades cerrados hoy.
-    hoy = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    hoy = datetime.now(UTC).strftime("%Y-%m-%d")
     with connect() as conn:
         rows = conn.execute(
             "SELECT pnl FROM trades "
             "WHERE autonoma=1 AND fecha_cierre LIKE ? AND fecha_cierre IS NOT NULL "
             "AND pnl IS NOT NULL ORDER BY fecha_cierre ASC",
-            (hoy + "%",)
+            (hoy + "%",),
         ).fetchall()
     if not rows:
         return {"total": 0, "wins": 0, "losses": 0, "pnl": 0.0, "racha": 0, "racha_tipo": ""}
-    pnls   = [float(r[0]) for r in rows]
+    pnls = [float(r[0]) for r in rows]
     # Usar pnl > 0 / < 0 en vez de motivo_cierre para soportar todos los motivos
-    wins   = sum(1 for p in pnls if p > 0)
+    wins = sum(1 for p in pnls if p > 0)
     losses = sum(1 for p in pnls if p < 0)
     # Racha actual por signo de pnl
     racha = 0
@@ -112,8 +116,12 @@ def _stats_autonomos_hoy() -> dict:
         else:
             break
     return {
-        "total": len(rows), "wins": wins, "losses": losses,
-        "pnl": sum(pnls), "racha": racha, "racha_tipo": racha_tipo,
+        "total": len(rows),
+        "wins": wins,
+        "losses": losses,
+        "pnl": sum(pnls),
+        "racha": racha,
+        "racha_tipo": racha_tipo,
     }
 
 
@@ -133,7 +141,8 @@ def _historial_autonomo(n: int = 20):
             "SELECT id, fecha_apertura, direccion, estrategia_principal, "
             "precio_entrada, precio_salida, pnl, motivo_cierre, contexto_mercado "
             "FROM trades WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
-            "ORDER BY fecha_cierre DESC LIMIT ?", (n,)
+            "ORDER BY fecha_cierre DESC LIMIT ?",
+            (n,),
         ).fetchall()
 
 
@@ -141,7 +150,8 @@ def _activity_log(n: int = 50):
     with connect() as conn:
         return conn.execute(
             "SELECT timestamp, tipo, agente, mensaje FROM activity_log "
-            "ORDER BY timestamp DESC LIMIT ?", (n,)
+            "ORDER BY timestamp DESC LIMIT ?",
+            (n,),
         ).fetchall()
 
 
@@ -150,7 +160,7 @@ def _ultimo_output_agente(nombre: str) -> dict | None:
         row = conn.execute(
             "SELECT output_json, timestamp FROM agent_outputs "
             "WHERE agent_name=? ORDER BY timestamp DESC LIMIT 1",
-            (nombre,)
+            (nombre,),
         ).fetchone()
     if not row:
         return None
@@ -159,29 +169,33 @@ def _ultimo_output_agente(nombre: str) -> dict | None:
 
 # ── Render barra de estado ────────────────────────────────────────────────────
 
+
 @st.fragment(run_every=10)
 def _render_status_bar():
     precio = _precio_actual()
-    ayer   = _precio_ayer()
+    ayer = _precio_ayer()
     cambio = precio - ayer
-    atr    = _volatilidad_atr()
+    atr = _volatilidad_atr()
     sesion = _estado_sesion()
     activo, texto_motor = _motor_activo()
     ahora_ny = datetime.now(EASTERN).strftime("%I:%M %p ET")
 
     if atr < 15:
         vol_icon = "🟢"
-        vol_txt  = "Baja"
+        vol_txt = "Baja"
     elif atr < 40:
         vol_icon = "🟡"
-        vol_txt  = "Media"
+        vol_txt = "Media"
     else:
         vol_icon = "🔴"
-        vol_txt  = "Alta"
+        vol_txt = "Alta"
 
     sesion_icons = {
-        "Abierta": "🟢", "Pre-market": "🟡",
-        "Cerrada": "🔴", "Fin de semana": "⛔", "Noche": "🌙",
+        "Abierta": "🟢",
+        "Pre-market": "🟡",
+        "Cerrada": "🔴",
+        "Fin de semana": "⛔",
+        "Noche": "🌙",
     }
     sesion_icon = sesion_icons.get(sesion, "⚪")
 
@@ -198,6 +212,7 @@ def _render_status_bar():
 
 # ── Render panel izquierdo ────────────────────────────────────────────────────
 
+
 def _render_left_panel(stats: dict):
     st.markdown("### 🎮 Control")
 
@@ -213,6 +228,7 @@ def _render_left_panel(stats: dict):
         with st.spinner("Reentrenando..."):
             try:
                 from training.retrain_scheduler import reentrenar_modelos
+
                 resultado = reentrenar_modelos()
                 status = resultado.get("status")
                 if status == "completado":
@@ -230,11 +246,11 @@ def _render_left_panel(stats: dict):
     st.divider()
     st.markdown("### 📊 Hoy (ATLAS)")
 
-    total   = stats["total"]
-    wins    = stats["wins"]
-    losses  = stats["losses"]
-    pnl     = stats["pnl"]
-    racha   = stats["racha"]
+    total = stats["total"]
+    wins = stats["wins"]
+    losses = stats["losses"]
+    pnl = stats["pnl"]
+    racha = stats["racha"]
     racha_t = stats["racha_tipo"]
 
     win_pct = (wins / total * 100) if total > 0 else 0
@@ -250,10 +266,13 @@ def _render_left_panel(stats: dict):
 
         racha_label = f"{racha} {'wins' if racha_t == 'W' else 'losses'}" if racha else "—"
         racha_color = ":green" if racha_t == "W" else ":red"
-        st.markdown(f"**Racha actual:** {racha_color}[{racha_label}]" if racha else "**Racha actual:** —")
+        st.markdown(
+            f"**Racha actual:** {racha_color}[{racha_label}]" if racha else "**Racha actual:** —"
+        )
 
 
 # ── Render panel derecho ──────────────────────────────────────────────────────
+
 
 @st.fragment(run_every=10)
 def _render_right_panel(signal_out: dict):
@@ -261,12 +280,22 @@ def _render_right_panel(signal_out: dict):
     precio_actual = _precio_actual()
 
     if op:
-        (trade_id, fecha_ap, direccion, precio_entrada, tamano,
-         stop, take, estrategia, razon, contexto) = op
+        (
+            trade_id,
+            fecha_ap,
+            direccion,
+            precio_entrada,
+            tamano,
+            stop,
+            take,
+            estrategia,
+            razon,
+            contexto,
+        ) = op
 
         precio_entrada = float(precio_entrada)
-        stop  = float(stop  or (precio_entrada * 0.99))
-        take  = float(take  or (precio_entrada * 1.01))
+        stop = float(stop or (precio_entrada * 0.99))
+        take = float(take or (precio_entrada * 1.01))
 
         if direccion == "BUY":
             pnl_float = (precio_actual - precio_entrada) * 2.0
@@ -276,7 +305,7 @@ def _render_right_panel(signal_out: dict):
         # Tiempo abierta
         try:
             ts_ap = datetime.fromisoformat(fecha_ap.replace("Z", "+00:00"))
-            mins = int((datetime.now(timezone.utc) - ts_ap).total_seconds() / 60)
+            mins = int((datetime.now(UTC) - ts_ap).total_seconds() / 60)
             tiempo_txt = f"{mins} min"
         except Exception:
             tiempo_txt = "—"
@@ -311,7 +340,7 @@ def _render_right_panel(signal_out: dict):
 
     else:
         st.markdown("### 🎯 Sin operación activa")
-        senal     = signal_out.get("senal", "HOLD")
+        senal = signal_out.get("senal", "HOLD")
         confianza = float(signal_out.get("confianza", 0.0))
         explicacion = signal_out.get("explicacion", "")
 
@@ -327,8 +356,10 @@ def _render_right_panel(signal_out: dict):
 
         umbral = _leer_umbral()
         if confianza >= umbral and senal in ("BUY", "SELL"):
-            st.info(f"ATLAS abrirá operación cuando se cumpla confianza ≥ {umbral:.0%}. "
-                    f"Confianza actual: {confianza:.0%} ✅")
+            st.info(
+                f"ATLAS abrirá operación cuando se cumpla confianza ≥ {umbral:.0%}. "
+                f"Confianza actual: {confianza:.0%} ✅"
+            )
         else:
             st.caption(f"Umbral mínimo para operar: {umbral:.0%} — actual: {confianza:.0%}")
 
@@ -351,12 +382,13 @@ def _render_right_panel(signal_out: dict):
                     f"└─ Sesión:       {f5:.0%} de 10% posible"
                 )
                 st.markdown(lineas)
-                st.progress(min(confianza / umbral, 1.0),
-                            text=f"{confianza:.0%} / {umbral:.0%} umbral")
+                st.progress(
+                    min(confianza / umbral, 1.0), text=f"{confianza:.0%} / {umbral:.0%} umbral"
+                )
 
         # ── Contexto de mercado (nuevos agentes) ─────────────────────────
-        regimen  = signal_out.get("regimen_actual")
-        momento  = signal_out.get("momento_sesion")
+        regimen = signal_out.get("regimen_actual")
+        momento = signal_out.get("momento_sesion")
         ev_macro = signal_out.get("eventos_macro")
 
         if regimen or momento:
@@ -367,35 +399,36 @@ def _render_right_panel(signal_out: dict):
             REGIMEN_ICONS = {
                 "TENDENCIA_ALCISTA_FUERTE": "📈",
                 "TENDENCIA_BAJISTA_FUERTE": "📉",
-                "RANGO_LATERAL":            "🌊",
-                "SOBREEXTENDIDO":           "⚡",
-                "ALTA_VOLATILIDAD":         "🔴",
+                "RANGO_LATERAL": "🌊",
+                "SOBREEXTENDIDO": "⚡",
+                "ALTA_VOLATILIDAD": "🔴",
             }
             MOMENTO_ICONS = {
-                "PRE_MARKET":   "🌅",
-                "APERTURA":     "🔔",
+                "PRE_MARKET": "🌅",
+                "APERTURA": "🔔",
                 "MEDIA_MANANA": "⭐",
-                "ALMUERZO_NY":  "🚫",
-                "TARDE":        "🌇",
-                "CIERRE":       "🔒",
-                "FIN_SEMANA":   "⛔",
+                "ALMUERZO_NY": "🚫",
+                "TARDE": "🌇",
+                "CIERRE": "🔒",
+                "FIN_SEMANA": "⛔",
             }
             r_icon = REGIMEN_ICONS.get(regimen, "⚪")
             m_icon = MOMENTO_ICONS.get(momento, "⏰")
 
-            ctx1.metric(f"{r_icon} Régimen",
-                        (regimen or "—").replace("_", " ").title())
-            ctx2.metric(f"{m_icon} Sesión",
-                        (momento or "—").replace("_", " ").title())
+            ctx1.metric(f"{r_icon} Régimen", (regimen or "—").replace("_", " ").title())
+            ctx2.metric(f"{m_icon} Sesión", (momento or "—").replace("_", " ").title())
             if ev_macro:
-                ctx3.metric("📅 Próximo evento",
-                            ev_macro.get("nombre", "—")[:22],
-                            ev_macro.get("hora_ny", ""))
+                ctx3.metric(
+                    "📅 Próximo evento",
+                    ev_macro.get("nombre", "—")[:22],
+                    ev_macro.get("hora_ny", ""),
+                )
             else:
                 ctx3.metric("📅 Macro", "Sin eventos")
 
 
 # ── Feed de actividad ─────────────────────────────────────────────────────────
+
 
 @st.fragment(run_every=10)
 def _render_activity_feed():
@@ -406,20 +439,20 @@ def _render_activity_feed():
         return
 
     iconos = {
-        "CICLO":       "🔍",
-        "TRADE_OPEN":  "✅",
+        "CICLO": "🔍",
+        "TRADE_OPEN": "✅",
         "TRADE_CLOSE": "🏆",
-        "MODEL":       "🧠",
-        "INIT":        "🚀",
-        "WARN":        "⚠️",
-        "ERROR":       "❌",
-        "REGIMEN":     "🌊",
-        "SESION":      "⏰",
-        "MACRO":       "📅",
+        "MODEL": "🧠",
+        "INIT": "🚀",
+        "WARN": "⚠️",
+        "ERROR": "❌",
+        "REGIMEN": "🌊",
+        "SESION": "⏰",
+        "MACRO": "📅",
     }
 
     lines = []
-    for ts_str, tipo, agente, mensaje in rows:
+    for ts_str, tipo, _agente, mensaje in rows:
         try:
             ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
             ts_col = ts.astimezone(COLOMBIA).strftime("%H:%M")
@@ -444,6 +477,7 @@ def _render_activity_feed():
 
 # ── Historial autónomo ────────────────────────────────────────────────────────
 
+
 def _render_historial_autonomo():
     st.markdown("### 📋 Últimas 20 operaciones autónomas")
     rows = _historial_autonomo(20)
@@ -452,21 +486,24 @@ def _render_historial_autonomo():
         return
 
     import pandas as pd
+
     data = []
     for row in rows:
         (tid, fecha_ap, direc, estrategia, entrada, salida, pnl, motivo, contexto) = row
         pnl_val = float(pnl or 0)
-        data.append({
-            "#":           tid,
-            "Hora":        (fecha_ap or "")[:16],
-            "Dir":         direc or "—",
-            "Estrategia":  estrategia or "—",
-            "Entrada":     f"{float(entrada):,.2f}" if entrada else "—",
-            "Salida":      f"{float(salida):,.2f}" if salida else "—",
-            "PnL":         f"${pnl_val:+,.2f}",
-            "Resultado":   motivo or "—",
-            "Contexto":    (contexto or "")[:50],
-        })
+        data.append(
+            {
+                "#": tid,
+                "Hora": (fecha_ap or "")[:16],
+                "Dir": direc or "—",
+                "Estrategia": estrategia or "—",
+                "Entrada": f"{float(entrada):,.2f}" if entrada else "—",
+                "Salida": f"{float(salida):,.2f}" if salida else "—",
+                "PnL": f"${pnl_val:+,.2f}",
+                "Resultado": motivo or "—",
+                "Contexto": (contexto or "")[:50],
+            }
+        )
 
     df = pd.DataFrame(data)
 
@@ -483,14 +520,15 @@ def _render_historial_autonomo():
 
 # ── Acordeones de agentes ─────────────────────────────────────────────────────
 
+
 def _render_agent_accordion():
     st.markdown("### 🤖 Razonamiento de agentes (último análisis)")
 
     agentes = [
-        ("TechnicalAgent",  "📐 TechnicalAgent"),
+        ("TechnicalAgent", "📐 TechnicalAgent"),
         ("PredictionAgent", "🔮 PredictionAgent"),
-        ("RiskAgent",       "🛡️ RiskAgent"),
-        ("SignalAgent",     "🎯 SignalAgent"),
+        ("RiskAgent", "🛡️ RiskAgent"),
+        ("SignalAgent", "🎯 SignalAgent"),
     ]
 
     for nombre, label in agentes:
@@ -513,6 +551,7 @@ def _render_agent_accordion():
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
+
 
 def render_mission_control(signal_out: dict):
     # Barra de estado global

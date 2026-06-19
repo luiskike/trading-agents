@@ -7,6 +7,7 @@ tus decisiones (learning loop). Telegram queda como AGREGADO opcional (checkbox)
 Stdlib pura (tkinter) — sin dependencias nuevas. Reutiliza ProfesorTiempoReal.
 Lanzar: python -m ui.profesor_app   (o start_profesor_app.bat)
 """
+
 import sys
 import threading
 import tkinter as tk
@@ -18,8 +19,12 @@ from core.profesor_tiempo_real import ProfesorTiempoReal  # noqa: E402
 from core.profesor_vision import ProfesorVision  # noqa: E402
 from core.telegram_notifier import send_telegram  # noqa: E402
 
-REFRESCO_MS = 15_000   # auto-refresh cada 15s
-BG = "#0e1117"; FG = "#e6e6e6"; ACC = "#4da3ff"; WARN = "#ffb454"; OK = "#3fb950"
+REFRESCO_MS = 15_000  # auto-refresh cada 15s
+BG = "#0e1117"
+FG = "#e6e6e6"
+ACC = "#4da3ff"
+WARN = "#ffb454"
+OK = "#3fb950"
 
 
 class ProfesorApp:
@@ -35,8 +40,7 @@ class ProfesorApp:
         # ── barra superior: métricas + controles ──
         top = tk.Frame(root, bg=BG)
         top.pack(fill="x", padx=10, pady=(8, 4))
-        self.lbl_precio = tk.Label(top, text="NQ —", fg=ACC, bg=BG,
-                                   font=("Segoe UI", 16, "bold"))
+        self.lbl_precio = tk.Label(top, text="NQ —", fg=ACC, bg=BG, font=("Segoe UI", 16, "bold"))
         self.lbl_precio.pack(side="left")
         self.lbl_meta = tk.Label(top, text="", fg=FG, bg=BG, font=("Segoe UI", 9))
         self.lbl_meta.pack(side="right")
@@ -47,56 +51,142 @@ class ProfesorApp:
         ctrl = tk.Frame(root, bg=BG)
         ctrl.pack(fill="x", padx=10, pady=2)
         self.topmost = tk.BooleanVar(value=True)
-        tk.Checkbutton(ctrl, text="Siempre encima", variable=self.topmost,
-                       command=self._toggle_top, fg=FG, bg=BG, selectcolor=BG,
-                       activebackground=BG, activeforeground=ACC,
-                       font=("Segoe UI", 8)).pack(side="left")
+        tk.Checkbutton(
+            ctrl,
+            text="Siempre encima",
+            variable=self.topmost,
+            command=self._toggle_top,
+            fg=FG,
+            bg=BG,
+            selectcolor=BG,
+            activebackground=BG,
+            activeforeground=ACC,
+            font=("Segoe UI", 8),
+        ).pack(side="left")
         self.tg_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(ctrl, text="+ Telegram", variable=self.tg_var, fg=FG, bg=BG,
-                       selectcolor=BG, activebackground=BG, activeforeground=ACC,
-                       font=("Segoe UI", 8)).pack(side="left", padx=(8, 0))
-        tk.Button(ctrl, text="↻ Ahora", command=self.refrescar, bg="#21262d", fg=FG,
-                  relief="flat", font=("Segoe UI", 8)).pack(side="right")
+        tk.Checkbutton(
+            ctrl,
+            text="+ Telegram",
+            variable=self.tg_var,
+            fg=FG,
+            bg=BG,
+            selectcolor=BG,
+            activebackground=BG,
+            activeforeground=ACC,
+            font=("Segoe UI", 8),
+        ).pack(side="left", padx=(8, 0))
+        tk.Button(
+            ctrl,
+            text="↻ Ahora",
+            command=self.refrescar,
+            bg="#21262d",
+            fg=FG,
+            relief="flat",
+            font=("Segoe UI", 8),
+        ).pack(side="right")
 
         # ── coaching en vivo ──
-        tk.Label(root, text="📊 Coaching del momento", fg=ACC, bg=BG,
-                 font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", padx=10, pady=(6, 0))
-        self.txt = scrolledtext.ScrolledText(root, height=16, wrap="word", bg="#161b22",
-                                             fg=FG, font=("Consolas", 9), relief="flat",
-                                             insertbackground=FG)
+        tk.Label(
+            root,
+            text="📊 Coaching del momento",
+            fg=ACC,
+            bg=BG,
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=10, pady=(6, 0))
+        self.txt = scrolledtext.ScrolledText(
+            root,
+            height=16,
+            wrap="word",
+            bg="#161b22",
+            fg=FG,
+            font=("Consolas", 9),
+            relief="flat",
+            insertbackground=FG,
+        )
         self.txt.pack(fill="both", expand=True, padx=10, pady=4)
         self.txt.configure(state="disabled")
 
         # ── evaluar propuesta ──
-        ev = tk.LabelFrame(root, text=" 🧪 Evalúa tu propuesta ", fg=ACC, bg=BG,
-                           font=("Segoe UI", 9, "bold"))
+        ev = tk.LabelFrame(
+            root, text=" 🧪 Evalúa tu propuesta ", fg=ACC, bg=BG, font=("Segoe UI", 9, "bold")
+        )
         ev.pack(fill="x", padx=10, pady=4)
-        fila1 = tk.Frame(ev, bg=BG); fila1.pack(fill="x", padx=6, pady=3)
+        fila1 = tk.Frame(ev, bg=BG)
+        fila1.pack(fill="x", padx=6, pady=3)
         self.dir_var = tk.StringVar(value="BUY")
-        ttk.Combobox(fila1, textvariable=self.dir_var, values=["BUY", "SELL"],
-                     width=6, state="readonly").pack(side="left")
-        tk.Label(fila1, text="Stop", fg=FG, bg=BG, font=("Segoe UI", 8)).pack(side="left", padx=(8, 2))
+        ttk.Combobox(
+            fila1, textvariable=self.dir_var, values=["BUY", "SELL"], width=6, state="readonly"
+        ).pack(side="left")
+        tk.Label(fila1, text="Stop", fg=FG, bg=BG, font=("Segoe UI", 8)).pack(
+            side="left", padx=(8, 2)
+        )
         self.stop_var = tk.StringVar()
-        tk.Entry(fila1, textvariable=self.stop_var, width=9, bg="#161b22", fg=FG,
-                 insertbackground=FG, relief="flat").pack(side="left")
-        tk.Label(fila1, text="Obj", fg=FG, bg=BG, font=("Segoe UI", 8)).pack(side="left", padx=(8, 2))
+        tk.Entry(
+            fila1,
+            textvariable=self.stop_var,
+            width=9,
+            bg="#161b22",
+            fg=FG,
+            insertbackground=FG,
+            relief="flat",
+        ).pack(side="left")
+        tk.Label(fila1, text="Obj", fg=FG, bg=BG, font=("Segoe UI", 8)).pack(
+            side="left", padx=(8, 2)
+        )
         self.obj_var = tk.StringVar()
-        tk.Entry(fila1, textvariable=self.obj_var, width=9, bg="#161b22", fg=FG,
-                 insertbackground=FG, relief="flat").pack(side="left")
-        fila2 = tk.Frame(ev, bg=BG); fila2.pack(fill="x", padx=6, pady=3)
+        tk.Entry(
+            fila1,
+            textvariable=self.obj_var,
+            width=9,
+            bg="#161b22",
+            fg=FG,
+            insertbackground=FG,
+            relief="flat",
+        ).pack(side="left")
+        fila2 = tk.Frame(ev, bg=BG)
+        fila2.pack(fill="x", padx=6, pady=3)
         self.tesis_var = tk.StringVar()
-        tk.Entry(fila2, textvariable=self.tesis_var, bg="#161b22", fg=FG,
-                 insertbackground=FG, relief="flat").pack(side="left", fill="x", expand=True)
-        tk.Button(fila2, text="Evaluar", command=self.on_eval, bg=ACC, fg="#06101f",
-                  relief="flat", font=("Segoe UI", 9, "bold")).pack(side="left", padx=(6, 0))
-        tk.Button(ev, text="🔁 Revisar mis decisiones (learning loop)", command=self.on_revisar,
-                  bg="#21262d", fg=FG, relief="flat", font=("Segoe UI", 8)).pack(fill="x", padx=6, pady=(0, 3))
-        tk.Button(ev, text="📷 Subir foto del gráfico (enséñame a leerlo)", command=self.on_foto,
-                  bg="#21262d", fg=FG, relief="flat", font=("Segoe UI", 8)).pack(fill="x", padx=6, pady=(0, 5))
+        tk.Entry(
+            fila2,
+            textvariable=self.tesis_var,
+            bg="#161b22",
+            fg=FG,
+            insertbackground=FG,
+            relief="flat",
+        ).pack(side="left", fill="x", expand=True)
+        tk.Button(
+            fila2,
+            text="Evaluar",
+            command=self.on_eval,
+            bg=ACC,
+            fg="#06101f",
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left", padx=(6, 0))
+        tk.Button(
+            ev,
+            text="🔁 Revisar mis decisiones (learning loop)",
+            command=self.on_revisar,
+            bg="#21262d",
+            fg=FG,
+            relief="flat",
+            font=("Segoe UI", 8),
+        ).pack(fill="x", padx=6, pady=(0, 3))
+        tk.Button(
+            ev,
+            text="📷 Subir foto del gráfico (enséñame a leerlo)",
+            command=self.on_foto,
+            bg="#21262d",
+            fg=FG,
+            relief="flat",
+            font=("Segoe UI", 8),
+        ).pack(fill="x", padx=6, pady=(0, 5))
 
         # ── área de respuesta ──
-        self.resp = scrolledtext.ScrolledText(root, height=8, wrap="word", bg="#0b0f14",
-                                              fg=FG, font=("Consolas", 9), relief="flat")
+        self.resp = scrolledtext.ScrolledText(
+            root, height=8, wrap="word", bg="#0b0f14", fg=FG, font=("Consolas", 9), relief="flat"
+        )
         self.resp.pack(fill="both", expand=False, padx=10, pady=(0, 8))
         self.resp.configure(state="disabled")
 
@@ -136,37 +226,50 @@ class ProfesorApp:
             if e["stale_min"] > 5:
                 self.lbl_estado.config(
                     text=f"⏸ Datos con {e['stale_min']:.0f} min de antigüedad — "
-                         "enciende ATLAS+IB para tiempo real", fg=WARN)
+                    "enciende ATLAS+IB para tiempo real",
+                    fg=WARN,
+                )
             else:
                 self.lbl_estado.config(text="🟢 Datos en vivo", fg=OK)
             self._set_text(self.txt, self.prof.coaching_actual(html=False))
         except Exception as exc:
-            self._set_text(self.txt, f"Error leyendo estado: {exc}\n\n"
-                           "¿Está ATLAS corriendo y la base de datos accesible?")
+            self._set_text(
+                self.txt,
+                f"Error leyendo estado: {exc}\n\n"
+                "¿Está ATLAS corriendo y la base de datos accesible?",
+            )
         self.root.after(REFRESCO_MS, self.refrescar)
 
     def on_eval(self):
         tesis = self.tesis_var.get().strip()
         if not tesis:
-            messagebox.showwarning("Falta tesis", "Escribe tu tesis en una frase. "
-                                   "Si no la puedes articular, no operes.")
+            messagebox.showwarning(
+                "Falta tesis",
+                "Escribe tu tesis en una frase. Si no la puedes articular, no operes.",
+            )
             return
-        txt = self.prof.evaluar_propuesta(self.dir_var.get(), tesis,
-                                          invalidacion=self._num(self.stop_var.get()),
-                                          objetivo=self._num(self.obj_var.get()))
+        txt = self.prof.evaluar_propuesta(
+            self.dir_var.get(),
+            tesis,
+            invalidacion=self._num(self.stop_var.get()),
+            objetivo=self._num(self.obj_var.get()),
+        )
         self._append_resp(txt)
         if self.tg_var.get():
             send_telegram(txt)
 
     def on_foto(self):
         if not self.vision.disponible:
-            messagebox.showinfo("Falta API key",
-                                "Para analizar fotos del gráfico necesitas ANTHROPIC_API_KEY en .env "
-                                "(usa visión de Claude, que cuesta por uso). Es opcional.")
+            messagebox.showinfo(
+                "Falta API key",
+                "Para analizar fotos del gráfico necesitas ANTHROPIC_API_KEY en .env "
+                "(usa visión de Claude, que cuesta por uso). Es opcional.",
+            )
             return
         ruta = filedialog.askopenfilename(
             title="Elige una captura del gráfico",
-            filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.gif *.webp")])
+            filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.gif *.webp")],
+        )
         if not ruta:
             return
         ctx = self.tesis_var.get().strip()  # reutiliza la tesis como contexto opcional
@@ -186,8 +289,9 @@ class ProfesorApp:
     def on_revisar(self):
         revs = self.prof.revisar_decisiones()
         if not revs:
-            self._append_resp("🔁 Nada listo para revisar todavía "
-                              "(las decisiones necesitan mercado posterior).")
+            self._append_resp(
+                "🔁 Nada listo para revisar todavía (las decisiones necesitan mercado posterior)."
+            )
             return
         for r in revs:
             self._append_resp(r)

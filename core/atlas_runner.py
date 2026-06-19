@@ -1,7 +1,9 @@
 """Punto de entrada del motor ATLAS. Ejecutar: python core/atlas_runner.py"""
-import sys
+
 import logging
+import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 BANNER = r"""
@@ -16,7 +18,6 @@ BANNER = r"""
 
 
 def _setup_logging():
-    import os
     log_path = Path(__file__).parent.parent / "storage" / "atlas.log"
     log_path.parent.mkdir(exist_ok=True)
 
@@ -33,11 +34,12 @@ def _setup_logging():
     except Exception:
         pass
 
-    logging.basicConfig(level=logging.INFO, format=fmt, datefmt=datefmt,
-                        handlers=handlers, force=True)
+    logging.basicConfig(
+        level=logging.INFO, format=fmt, datefmt=datefmt, handlers=handlers, force=True
+    )
 
     # Redirigir print() al log cuando no hay consola (pythonw)
-    if sys.stdout is None or getattr(sys.stdout, 'fileno', None) is None:
+    if sys.stdout is None or getattr(sys.stdout, "fileno", None) is None:
         sys.stdout = open(log_path, "a", encoding="utf-8", buffering=1)
         sys.stderr = sys.stdout
 
@@ -47,6 +49,7 @@ def _setup_logging():
 
 def _check_internet() -> bool:
     import socket
+
     try:
         socket.setdefaulttimeout(5)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -59,10 +62,11 @@ def _check_internet() -> bool:
 def _verificar_agentes() -> bool:
     """Verifica que los módulos de agentes se pueden importar sin instanciarlos."""
     try:
-        from agents.technical_agent  import TechnicalAgent   # noqa: F401
         from agents.prediction_agent import PredictionAgent  # noqa: F401
-        from agents.risk_agent       import RiskAgent        # noqa: F401
-        from agents.signal_agent     import SignalAgent      # noqa: F401
+        from agents.risk_agent import RiskAgent  # noqa: F401
+        from agents.signal_agent import SignalAgent  # noqa: F401
+        from agents.technical_agent import TechnicalAgent  # noqa: F401
+
         return True
     except Exception as exc:
         logging.error(f"Error al importar agentes: {exc}")
@@ -71,7 +75,9 @@ def _verificar_agentes() -> bool:
 
 def main():
     import os
+
     from core.instance_guard import salir_si_ya_corriendo
+
     salir_si_ya_corriendo("atlas_runner.py")
 
     _setup_logging()
@@ -108,10 +114,11 @@ def main():
 
     # 3. Iniciar motor
     from core.background_engine import BackgroundEngine
+
     engine = BackgroundEngine()
 
     try:
-        engine.start()          # bloqueante hasta Ctrl+C
+        engine.start()  # bloqueante hasta Ctrl+C
     except (KeyboardInterrupt, SystemExit):
         print("\nDeteniendo ATLAS...")
         engine.stop()

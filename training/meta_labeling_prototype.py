@@ -14,11 +14,10 @@ para evitar look-ahead bias.
 
 No requiere dependencias nuevas (pandas + sklearn, ya en requirements.txt).
 """
+
 import json
-import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score
@@ -38,9 +37,13 @@ def cargar_trades() -> pd.DataFrame:
     return df
 
 
-def agregar_shadow(df: pd.DataFrame, cuenta: float = 50000.0,
-                   trailing: float = 2000.0, dll: float = 1000.0,
-                   lock_buffer: float = 100.0) -> pd.DataFrame:
+def agregar_shadow(
+    df: pd.DataFrame,
+    cuenta: float = 50000.0,
+    trailing: float = 2000.0,
+    dll: float = 1000.0,
+    lock_buffer: float = 100.0,
+) -> pd.DataFrame:
     """Reconstruye la curva de equity de una cuenta Apex sobre la SECUENCIA de
     trades y añade columnas SOMBRA. Distingue:
       - features PRE-trade (conocidas al ENTRAR, sin look-ahead): margen al
@@ -65,7 +68,7 @@ def agregar_shadow(df: pd.DataFrame, cuenta: float = 50000.0,
         prog_pre.append(round(equity - cuenta, 2))
         # Resultado del trade
         equity_after = equity + pnl
-        breach = (equity_after <= threshold)
+        breach = equity_after <= threshold
         daily[dia] = daily.get(dia, 0.0) + pnl
         breach_dll = daily[dia] <= -dll
         safe = bool(row["ganadora"]) and not breach and not breach_dll and pnl > -dll
@@ -82,7 +85,9 @@ def agregar_shadow(df: pd.DataFrame, cuenta: float = 50000.0,
     return df
 
 
-def construir_features(df: pd.DataFrame, incluir_shadow: bool = True) -> tuple[pd.DataFrame, pd.Series]:
+def construir_features(
+    df: pd.DataFrame, incluir_shadow: bool = True
+) -> tuple[pd.DataFrame, pd.Series]:
     X = pd.DataFrame(index=df.index)
     X["score_tec"] = df["score_tec"]
     X["prob"] = df["prob"]
@@ -122,8 +127,11 @@ def _entrenar_evaluar(df, X, y, target_name, cutoff):
     X_train, y_train = X[train_mask], y[train_mask]
     X_test, y_test = X[test_mask], y[test_mask]
     clf = RandomForestClassifier(
-        n_estimators=300, max_depth=4, min_samples_leaf=20,
-        class_weight="balanced", random_state=42,
+        n_estimators=300,
+        max_depth=4,
+        min_samples_leaf=20,
+        class_weight="balanced",
+        random_state=42,
     )
     clf.fit(X_train, y_train)
     proba = clf.predict_proba(X_test)[:, 1]
@@ -140,10 +148,14 @@ def main():
     df = agregar_shadow(df)
     print(f"\nTotal trades cargados: {len(df)}")
     print(f"Periodo: {df['timestamp'].min().date()} -> {df['timestamp'].max().date()}")
-    print(f"Trades que causaron breach Apex (curva sombra): "
-          f"{int(df['causo_breach'].sum())} ({df['causo_breach'].mean()*100:.1f}%)")
-    print(f"Trades 'apex_safe' (ganadora y sin romper reglas): "
-          f"{int(df['apex_safe'].sum())} ({df['apex_safe'].mean()*100:.1f}%)")
+    print(
+        f"Trades que causaron breach Apex (curva sombra): "
+        f"{int(df['causo_breach'].sum())} ({df['causo_breach'].mean() * 100:.1f}%)"
+    )
+    print(
+        f"Trades 'apex_safe' (ganadora y sin romper reglas): "
+        f"{int(df['apex_safe'].sum())} ({df['apex_safe'].mean() * 100:.1f}%)"
+    )
 
     cutoff = pd.Timestamp("2024-01-01", tz=df["timestamp"].dt.tz)
     test_mask = df["timestamp"] >= cutoff
@@ -158,8 +170,7 @@ def main():
     X_sh, y = construir_features(df, incluir_shadow=True)
     clf_sh, proba_sh, auc_sh, base_rate = _entrenar_evaluar(df, X_sh, y, "ganadora", cutoff)
     print(f"AUC sin features sombra: {auc_base:.3f}")
-    print(f"AUC con features sombra: {auc_sh:.3f}  "
-          f"(Δ {auc_sh - auc_base:+.3f})")
+    print(f"AUC con features sombra: {auc_sh:.3f}  (Δ {auc_sh - auc_base:+.3f})")
     imp = pd.Series(clf_sh.feature_importances_, index=X_sh.columns).sort_values(ascending=False)
     print("\nImportancia de features (top 8):")
     for feat, v in imp.head(8).items():
@@ -178,15 +189,15 @@ def main():
     # = base_rate aprobaba todo cuando la clase positiva es minoritaria).
     umbral = float(pd.Series(proba2).median())
     aprob = df_test[df_test["meta_proba"] >= umbral]
-    rech  = df_test[df_test["meta_proba"] < umbral]
+    rech = df_test[df_test["meta_proba"] < umbral]
     print(f"\nUmbral de aprobacion (mediana): prob_apex_safe >= {umbral:.3f}")
     print("\n" + "-" * 64)
     print(f"{'Conjunto':<28}{'Ops':>6}{'WinRate':>9}{'PnL':>13}{'Breaches':>9}")
     print("-" * 64)
     for nombre, sub in [
         ("Test sin filtro (baseline)", df_test),
-        ("Test CON meta-filtro Apex",  aprob),
-        ("Rechazados",                 rech),
+        ("Test CON meta-filtro Apex", aprob),
+        ("Rechazados", rech),
     ]:
         r = evaluar_pnl(sub)
         wr = f"{r['win_rate_pct']:.1f}%" if r["win_rate_pct"] is not None else "-"

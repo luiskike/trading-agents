@@ -1,10 +1,11 @@
 """Lanzador del dashboard ATLAS con interfaz amigable y filtrado de output."""
-import sys
+
 import os
 import re
-import time
-import threading
 import subprocess
+import sys
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -18,12 +19,12 @@ except Exception:
 ROOT = Path(__file__).parent.parent
 
 # ── ANSI colors ───────────────────────────────────────────────────────────────
-G  = "\033[92m"   # verde
-Y  = "\033[93m"   # amarillo
-R  = "\033[91m"   # rojo
-C  = "\033[96m"   # cyan
-B  = "\033[1m"    # negrita
-Z  = "\033[0m"    # reset
+G = "\033[92m"  # verde
+Y = "\033[93m"  # amarillo
+R = "\033[91m"  # rojo
+C = "\033[96m"  # cyan
+B = "\033[1m"  # negrita
+Z = "\033[0m"  # reset
 
 HEADER = f"""
 {C}{B}╔═══════════════════════════════════════╗
@@ -49,6 +50,7 @@ _NOISE = re.compile(
     r"^\s*$"
 )
 
+
 def _t() -> str:
     return datetime.now().strftime("%H:%M")
 
@@ -57,6 +59,7 @@ def _enable_ansi():
     if sys.platform == "win32":
         try:
             import ctypes
+
             k = ctypes.windll.kernel32
             k.SetConsoleMode(k.GetStdHandle(-11), 7)
         except Exception:
@@ -94,6 +97,7 @@ def _open_browser(url: str, delay: float):
     time.sleep(delay)
     try:
         import webbrowser
+
         webbrowser.open(url)
     except Exception:
         subprocess.Popen(["cmd", "/c", "start", url])
@@ -129,8 +133,7 @@ def main():
     proc = None
     try:
         proc = subprocess.Popen(
-            [python, "-m", "streamlit", "run", "app.py",
-             "--server.headless", "true"],
+            [python, "-m", "streamlit", "run", "app.py", "--server.headless", "true"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

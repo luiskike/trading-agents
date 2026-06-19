@@ -1,7 +1,17 @@
 libs = [
-    "yfinance", "pandas", "numpy", "matplotlib", "plotly",
-    "streamlit", "dotenv", "sklearn", "tensorflow", "xgboost",
-    "pandas_ta", "joblib", "apscheduler",
+    "yfinance",
+    "pandas",
+    "numpy",
+    "matplotlib",
+    "plotly",
+    "streamlit",
+    "dotenv",
+    "sklearn",
+    "tensorflow",
+    "xgboost",
+    "pandas_ta",
+    "joblib",
+    "apscheduler",
 ]
 
 ok, fail = [], []

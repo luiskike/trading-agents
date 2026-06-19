@@ -1,11 +1,13 @@
 """IBConnector — interfaz con Interactive Brokers via ib_insync."""
+
 import asyncio
-import math
 import logging
+import math
 import os
+import sys
 import threading
 from pathlib import Path
-import sys
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from ib_insync import IB, Future, MarketOrder
@@ -27,16 +29,21 @@ def _ensure_event_loop() -> None:
 class IBConnector:
     """Conector a IB Gateway / TWS para paper o live trading."""
 
-    def __init__(self, host: str = "127.0.0.1", puerto: int = 4002,
-                 client_id: int | None = None, cuenta: str = ""):
-        self._ib        = IB()
-        self._host      = host
-        self._puerto    = puerto
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        puerto: int = 4002,
+        client_id: int | None = None,
+        cuenta: str = "",
+    ):
+        self._ib = IB()
+        self._host = host
+        self._puerto = puerto
         # clientId dinámico basado en PID: cada proceso obtiene un ID único (1-999)
         self._client_id = client_id if client_id is not None else (os.getpid() % 999 + 1)
-        self._cuenta    = cuenta
-        self._contratos: dict[str, object] = {}   # caché symbol → contrato calificado
-        self._precio_cache: float | None   = None  # actualizado por el hilo dedicado
+        self._cuenta = cuenta
+        self._contratos: dict[str, object] = {}  # caché symbol → contrato calificado
+        self._precio_cache: float | None = None  # actualizado por el hilo dedicado
         self._hilo_precio: threading.Thread | None = None
 
     # ── Conexión ──────────────────────────────────────────────────────────────
@@ -46,21 +53,24 @@ class IBConnector:
         Si clientId está en uso (Error 326), reintenta hasta `reintentos` veces
         esperando `espera_retry` segundos — IB tarda ~15s en liberar la conexión."""
         import time
+
         _ensure_event_loop()
-        for intento in range(1, reintentos + 2):   # +2: intento base + reintentos
+        for intento in range(1, reintentos + 2):  # +2: intento base + reintentos
             try:
                 self._ib.connect(
-                    self._host, self._puerto,
+                    self._host,
+                    self._puerto,
                     clientId=self._client_id,
                     timeout=10,
                     readonly=False,
                 )
-                self._ib.reqMarketDataType(3)   # datos diferidos sin suscripción de mercado
+                self._ib.reqMarketDataType(3)  # datos diferidos sin suscripción de mercado
                 cuentas = self._ib.managedAccounts()
                 if not self._cuenta and cuentas:
                     self._cuenta = cuentas[0]
-                logger.info("IBConnector: conectado %s:%s cuenta=%s",
-                            self._host, self._puerto, self._cuenta)
+                logger.info(
+                    "IBConnector: conectado %s:%s cuenta=%s", self._host, self._puerto, self._cuenta
+                )
 
                 # Hilo daemon: suscripción persistente — nunca cancela, precio siempre fresco
                 self._hilo_precio = threading.Thread(
@@ -80,13 +90,17 @@ class IBConnector:
                         logger.warning(
                             "IBConnector: clientId %d en uso, reintentando en %ds "
                             "(intento %d/%d)...",
-                            self._client_id, espera_retry, intento, reintentos)
-                        self._ib = IB()   # nuevo objeto limpio para el retry
+                            self._client_id,
+                            espera_retry,
+                            intento,
+                            reintentos,
+                        )
+                        self._ib = IB()  # nuevo objeto limpio para el retry
                         time.sleep(espera_retry)
                         continue
                 logger.error("IBConnector.conectar: %s", exc)
                 return False
-        return False   # todos los reintentos agotados
+        return False  # todos los reintentos agotados
 
     def desconectar(self):
         if self._ib.isConnected():
@@ -110,9 +124,12 @@ class IBConnector:
         detalles.sort(key=lambda d: d.contract.lastTradeDateOrContractMonth)
         contrato = detalles[0].contract
         self._contratos[symbol] = contrato
-        logger.debug("IBConnector: front month %s = %s (%s)",
-                     symbol, contrato.localSymbol,
-                     contrato.lastTradeDateOrContractMonth)
+        logger.debug(
+            "IBConnector: front month %s = %s (%s)",
+            symbol,
+            contrato.localSymbol,
+            contrato.lastTradeDateOrContractMonth,
+        )
         return contrato
 
     # ── Precio ────────────────────────────────────────────────────────────────
@@ -148,8 +165,7 @@ class IBConnector:
 
     # ── Órdenes ───────────────────────────────────────────────────────────────
 
-    def colocar_orden(self, direccion: str, cantidad: int = 1,
-                      symbol: str = "MNQ") -> int | None:
+    def colocar_orden(self, direccion: str, cantidad: int = 1, symbol: str = "MNQ") -> int | None:
         """Coloca una orden de mercado BUY o SELL. Retorna orderId o None."""
         _ensure_event_loop()
         try:
@@ -162,9 +178,14 @@ class IBConnector:
             )
             trade = self._ib.placeOrder(contrato, orden)
             self._ib.sleep(1)
-            logger.info("IBConnector: orden %s %d %s orderId=%s estado=%s",
-                        direccion, cantidad, symbol,
-                        trade.order.orderId, trade.orderStatus.status)
+            logger.info(
+                "IBConnector: orden %s %d %s orderId=%s estado=%s",
+                direccion,
+                cantidad,
+                symbol,
+                trade.order.orderId,
+                trade.orderStatus.status,
+            )
             return trade.order.orderId
         except Exception as exc:
             logger.error("IBConnector.colocar_orden: %s", exc)
@@ -176,11 +197,11 @@ class IBConnector:
             for fill in self._ib.fills():
                 if fill.execution.orderId == order_id:
                     return {
-                        "order_id":    order_id,
+                        "order_id": order_id,
                         "precio_fill": float(fill.execution.price),
-                        "cantidad":    int(fill.execution.shares),
-                        "tiempo":      str(fill.execution.time),
-                        "comision":    float(fill.commissionReport.commission),
+                        "cantidad": int(fill.execution.shares),
+                        "tiempo": str(fill.execution.time),
+                        "comision": float(fill.commissionReport.commission),
                     }
         except Exception as exc:
             logger.warning("IBConnector.verificar_fill: %s", exc)
@@ -204,10 +225,10 @@ class IBConnector:
         try:
             return [
                 {
-                    "simbolo":   pos.contract.localSymbol,
-                    "cantidad":  int(pos.position),
+                    "simbolo": pos.contract.localSymbol,
+                    "cantidad": int(pos.position),
                     "costo_avg": float(pos.avgCost),
-                    "cuenta":    pos.account,
+                    "cuenta": pos.account,
                 }
                 for pos in self._ib.positions(self._cuenta)
             ]
@@ -221,12 +242,12 @@ class IBConnector:
             pnl_list = self._ib.pnl(self._cuenta)
             if pnl_list:
                 p = pnl_list[0]
-                real    = float(p.realizedPnL   or 0.0)
+                real = float(p.realizedPnL or 0.0)
                 no_real = float(p.unrealizedPnL or 0.0)
                 return {
-                    "realizado":    real,
+                    "realizado": real,
                     "no_realizado": no_real,
-                    "total":        real + no_real,
+                    "total": real + no_real,
                 }
         except Exception as exc:
             logger.warning("IBConnector.obtener_pnl: %s", exc)

@@ -16,6 +16,7 @@ Salidas:
 Solo lectura de la DB; corre fuera de horario (09:05 UTC). Sin dependencias
 nuevas: pandas/numpy ya presentes.
 """
+
 import json
 import logging
 import sys
@@ -30,7 +31,7 @@ logger = logging.getLogger("ATLAS")
 
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
 _JSON_OUT = Path(__file__).parent.parent / "storage" / "comportamiento_mercado.json"
-MIN_VELAS_1M = 2000   # mínimo para que el perfil horario tenga sentido
+MIN_VELAS_1M = 2000  # mínimo para que el perfil horario tenga sentido
 
 
 def _vault_path() -> Path | None:
@@ -45,7 +46,9 @@ def _vault_path() -> Path | None:
 
 def _df_1m():
     import pandas as pd
+
     from data.db import connect
+
     with connect() as conn:
         rows = conn.execute(
             "SELECT timestamp, open, high, low, close FROM market_data "
@@ -63,6 +66,7 @@ def _perfil_horario(df):
     """Por hora ET: volatilidad media (rango 1m), índice de whipsaw (cambios
     de signo del retorno 1m) y persistencia de tendencia 15m."""
     import numpy as np
+
     df = df.copy()
     df["rango"] = df["high"] - df["low"]
     df["ret"] = df["close"].diff()
@@ -87,8 +91,9 @@ def _perfil_horario(df):
         out[int(hora)] = {
             "rango_medio_pts": round(float(fila["rango_medio"]), 2),
             "whipsaw": round(float(fila["whipsaw"]), 3),
-            "persistencia_15m": (round(float(persist.get(hora)), 3)
-                                 if hora in persist.index else None),
+            "persistencia_15m": (
+                round(float(persist.get(hora)), 3) if hora in persist.index else None
+            ),
             "velas": int(fila["velas"]),
         }
     return out
@@ -98,6 +103,7 @@ def _estadisticas_regimen():
     """Distribución, duración media (en ciclos ~1min) y transiciones de los
     regímenes del RegimeAgent."""
     from data.db import connect
+
     with connect() as conn:
         rows = conn.execute(
             "SELECT timestamp, output_json FROM agent_outputs "
@@ -133,18 +139,14 @@ def _estadisticas_regimen():
     for nombre in set(s for s, _ in rachas):
         duraciones = [d for s, d in rachas if s == nombre]
         regimenes[nombre] = {
-            "porcentaje_tiempo": round(
-                sum(1 for s in secuencia if s == nombre) / total, 3),
-            "duracion_media_ciclos": round(
-                sum(duraciones) / len(duraciones), 1),
+            "porcentaje_tiempo": round(sum(1 for s in secuencia if s == nombre) / total, 3),
+            "duracion_media_ciclos": round(sum(duraciones) / len(duraciones), 1),
             "episodios": len(duraciones),
         }
     trans_top = sorted(transiciones.items(), key=lambda kv: -kv[1])[:8]
     return {
         "regimenes": regimenes,
-        "transiciones_top": [
-            {"de": a, "a": b, "veces": v} for (a, b), v in trans_top
-        ],
+        "transiciones_top": [{"de": a, "a": b, "veces": v} for (a, b), v in trans_top],
         "muestras": total,
     }
 
@@ -152,11 +154,9 @@ def _estadisticas_regimen():
 def _por_dia_semana(df):
     """Rango y dirección neta del día por día de la semana (datos 1m)."""
     diario = df["close"].resample("1D").agg(["first", "last"]).dropna()
-    rango_d = (df["high"].resample("1D").max()
-               - df["low"].resample("1D").min()).dropna()
+    rango_d = (df["high"].resample("1D").max() - df["low"].resample("1D").min()).dropna()
     out = {}
-    nombres = ["lunes", "martes", "miercoles", "jueves", "viernes",
-               "sabado", "domingo"]
+    nombres = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]
     for dow in range(5):
         mask = diario.index.dayofweek == dow
         if mask.sum() == 0:
@@ -182,7 +182,8 @@ def estudiar() -> dict:
         "estado": "ok",
         "generado": datetime.utcnow().isoformat(),
         "ventana": {
-            "desde": str(df.index[0]), "hasta": str(df.index[-1]),
+            "desde": str(df.index[0]),
+            "hasta": str(df.index[-1]),
             "velas_1m": len(df),
         },
         "perfil_horario_et": _perfil_horario(df),
@@ -190,8 +191,7 @@ def estudiar() -> dict:
         "dia_semana": _por_dia_semana(df),
     }
 
-    _JSON_OUT.write_text(
-        json.dumps(resultado, indent=2, ensure_ascii=False), encoding="utf-8")
+    _JSON_OUT.write_text(json.dumps(resultado, indent=2, ensure_ascii=False), encoding="utf-8")
     _escribir_vault(resultado)
     logger.info("EstudioMercado: estudio actualizado (%d velas 1m)", len(df))
     return resultado
@@ -202,8 +202,7 @@ def _conclusiones(r: dict) -> list[str]:
     concl = []
     perfil = r.get("perfil_horario_et", {})
     if perfil:
-        items = [(h, v) for h, v in perfil.items()
-                 if v.get("persistencia_15m") is not None]
+        items = [(h, v) for h, v in perfil.items() if v.get("persistencia_15m") is not None]
         if items:
             mejor = max(items, key=lambda kv: kv[1]["persistencia_15m"])
             peor = max(items, key=lambda kv: kv[1]["whipsaw"])
@@ -211,20 +210,22 @@ def _conclusiones(r: dict) -> list[str]:
                 f"La hora con tendencia más limpia es {mejor[0]:02d}:00 ET "
                 f"(persistencia 15m {mejor[1]['persistencia_15m']:.0%}); la de "
                 f"más ruido/whipsaw es {peor[0]:02d}:00 ET "
-                f"(whipsaw {peor[1]['whipsaw']:.0%}).")
+                f"(whipsaw {peor[1]['whipsaw']:.0%})."
+            )
     reg = r.get("regimenes", {}).get("regimenes", {})
     if reg:
         dominante = max(reg.items(), key=lambda kv: kv[1]["porcentaje_tiempo"])
         concl.append(
             f"Régimen dominante: {dominante[0]} "
             f"({dominante[1]['porcentaje_tiempo']:.0%} del tiempo, duración "
-            f"media {dominante[1]['duracion_media_ciclos']:.0f} ciclos).")
+            f"media {dominante[1]['duracion_media_ciclos']:.0f} ciclos)."
+        )
     dias = r.get("dia_semana", {})
     if dias:
         movido = max(dias.items(), key=lambda kv: kv[1]["rango_medio_pts"])
         concl.append(
-            f"El día con más rango medio es {movido[0]} "
-            f"({movido[1]['rango_medio_pts']:.0f} pts).")
+            f"El día con más rango medio es {movido[0]} ({movido[1]['rango_medio_pts']:.0f} pts)."
+        )
     return concl
 
 
@@ -260,11 +261,11 @@ def _escribir_vault(r: dict):
     ]
     for h in sorted(r.get("perfil_horario_et", {})):
         d = r["perfil_horario_et"][h]
-        pers = (f"{d['persistencia_15m']:.0%}"
-                if d.get("persistencia_15m") is not None else "—")
+        pers = f"{d['persistencia_15m']:.0%}" if d.get("persistencia_15m") is not None else "—"
         lineas.append(
             f"| {h:02d}:00 | {d['rango_medio_pts']:.1f} pts | "
-            f"{d['whipsaw']:.0%} | {pers} | {d['velas']} |")
+            f"{d['whipsaw']:.0%} | {pers} | {d['velas']} |"
+        )
 
     reg = r.get("regimenes", {})
     if reg.get("regimenes"):
@@ -275,14 +276,20 @@ def _escribir_vault(r: dict):
             "| Régimen | % del tiempo | Duración media | Episodios |",
             "|---------|-------------:|---------------:|----------:|",
         ]
-        for nombre, d in sorted(reg["regimenes"].items(),
-                                key=lambda kv: -kv[1]["porcentaje_tiempo"]):
+        for nombre, d in sorted(
+            reg["regimenes"].items(), key=lambda kv: -kv[1]["porcentaje_tiempo"]
+        ):
             lineas.append(
                 f"| {nombre} | {d['porcentaje_tiempo']:.0%} | "
-                f"{d['duracion_media_ciclos']:.0f} ciclos | {d['episodios']} |")
-        lineas += ["", "Transiciones más comunes: " + ", ".join(
-            f"{t['de']}→{t['a']} ({t['veces']})"
-            for t in reg.get("transiciones_top", [])[:5])]
+                f"{d['duracion_media_ciclos']:.0f} ciclos | {d['episodios']} |"
+            )
+        lineas += [
+            "",
+            "Transiciones más comunes: "
+            + ", ".join(
+                f"{t['de']}→{t['a']} ({t['veces']})" for t in reg.get("transiciones_top", [])[:5]
+            ),
+        ]
 
     dias = r.get("dia_semana", {})
     if dias:
@@ -297,7 +304,8 @@ def _escribir_vault(r: dict):
             lineas.append(
                 f"| {nombre} | {d['rango_medio_pts']:.0f} pts | "
                 f"{d['cambio_neto_medio_pts']:+.0f} pts | "
-                f"{d['dias_alcistas']}/{d['dias']} |")
+                f"{d['dias_alcistas']}/{d['dias']} |"
+            )
 
     destino.write_text("\n".join(lineas), encoding="utf-8")
     logger.info("EstudioMercado: escrito en Wiki/comportamiento-mercado.md")
@@ -306,6 +314,13 @@ def _escribir_vault(r: dict):
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     r = estudiar()
-    print(json.dumps({"estado": r["estado"],
-                      "conclusiones": _conclusiones(r) if r["estado"] == "ok" else []},
-                     indent=2, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                "estado": r["estado"],
+                "conclusiones": _conclusiones(r) if r["estado"] == "ok" else [],
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    )

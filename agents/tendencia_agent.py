@@ -1,21 +1,24 @@
 """TendenciaAgent — detecta tendencia en múltiples timeframes mediante EMA9/EMA21."""
+
 import logging
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pandas as pd
+
 from agents.base import AgentBase
 from data.db import connect
 
 logger = logging.getLogger("ATLAS")
 
 _DEFAULT = {
-    "tendencia_1m":  "NEUTRAL",
+    "tendencia_1m": "NEUTRAL",
     "tendencia_15m": "NEUTRAL",
-    "tendencia_1h":  "NEUTRAL",
-    "consenso":      "NEUTRAL",
-    "fuerza":        0.0,
+    "tendencia_1h": "NEUTRAL",
+    "consenso": "NEUTRAL",
+    "fuerza": 0.0,
 }
 
 
@@ -48,7 +51,7 @@ class TendenciaAgent(AgentBase):
         if not rows:
             return pd.Series(dtype=float)
         rows = rows[::-1]  # orden cronológico
-        idx  = pd.to_datetime([r[0] for r in rows])
+        idx = pd.to_datetime([r[0] for r in rows])
         vals = [float(r[1]) for r in rows]
         return pd.Series(vals, index=idx)
 
@@ -61,19 +64,19 @@ class TendenciaAgent(AgentBase):
                 return dict(_DEFAULT)
 
             # Tendencia 1m — últimas 60 velas
-            s1m      = close_1m.iloc[-60:]
-            tend_1m  = _classify(_ema_last(s1m, 9), _ema_last(s1m, 21))
+            s1m = close_1m.iloc[-60:]
+            tend_1m = _classify(_ema_last(s1m, 9), _ema_last(s1m, 21))
 
             # Tendencia 15m — resample de 1m
             close_15m = close_1m.resample("15min").last().dropna()
-            tend_15m  = _classify(_ema_last(close_15m, 9), _ema_last(close_15m, 21))
+            tend_15m = _classify(_ema_last(close_15m, 9), _ema_last(close_15m, 21))
 
             # Tendencia 1h — últimas 25 velas del intervalo 1h, completadas con
             # una vela sintética de la hora en curso (resample de 1m). La vela
             # 1h "real" solo se inserta una vez por hora y queda congelada el
             # resto de la hora — la sintética la mantiene al día sin llamadas
             # extra a yfinance.
-            close_1h_db    = self._leer_velas("1h", 25)
+            close_1h_db = self._leer_velas("1h", 25)
             close_1h_synth = close_1m.resample("1h").last().dropna()
             close_1h = pd.concat([close_1h_db, close_1h_synth])
             close_1h = close_1h[~close_1h.index.duplicated(keep="last")].sort_index().iloc[-25:]
@@ -102,11 +105,11 @@ class TendenciaAgent(AgentBase):
                 consenso = "MIXTO"
 
             output = {
-                "tendencia_1m":  tend_1m,
+                "tendencia_1m": tend_1m,
                 "tendencia_15m": tend_15m,
-                "tendencia_1h":  tend_1h,
-                "consenso":      consenso,
-                "fuerza":        round(fuerza, 2),
+                "tendencia_1h": tend_1h,
+                "consenso": consenso,
+                "fuerza": round(fuerza, 2),
             }
             self.guardar_output(output, fuerza)
             return output

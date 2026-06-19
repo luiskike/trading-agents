@@ -15,11 +15,13 @@ repetir el aviso en cada ejecución.
 Uso manual:  venv\\Scripts\\python.exe tools\\evaluar_modo.py
 Programado:  pensado para correr a diario (Task Scheduler o APScheduler)
 """
+
 import json
 import logging
 import sys
 from datetime import datetime
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import yaml
@@ -29,16 +31,16 @@ from data.db import connect
 
 logger = logging.getLogger("ATLAS")
 
-BASE        = Path(__file__).parent.parent
-_CFG_PATH   = BASE / "config.yaml"
-STATE_PATH  = BASE / "storage" / "evaluar_modo_state.json"
-VAULT_PATH  = Path(r"C:\ATLAS-Knowledge")
+BASE = Path(__file__).parent.parent
+_CFG_PATH = BASE / "config.yaml"
+STATE_PATH = BASE / "storage" / "evaluar_modo_state.json"
+VAULT_PATH = Path(r"C:\ATLAS-Knowledge")
 SESIONES_DIR = VAULT_PATH / "Sesiones"
 
 # Umbrales — contexto-para-claude.md §18
 OPS_MIN_TRANSICION = 200
-WR_MIN_TRANSICION  = 52.0
-PF_MIN_REAL        = 1.3
+WR_MIN_TRANSICION = 52.0
+PF_MIN_REAL = 1.3
 
 
 def _modo_actual() -> str:
@@ -57,7 +59,7 @@ def calcular_metricas() -> dict:
     total = len(pnls)
     wins = sum(1 for p in pnls if p > 0)
     ganancias = sum(p for p in pnls if p > 0)
-    perdidas  = sum(-p for p in pnls if p < 0)
+    perdidas = sum(-p for p in pnls if p < 0)
     wr = (wins / total * 100) if total else 0.0
     pf = (ganancias / perdidas) if perdidas > 0 else float("inf")
     return {"ops": total, "wins": wins, "wr": wr, "pf": pf}
@@ -96,9 +98,12 @@ def evaluar() -> dict:
 
     resumen = {
         "modo_actual": modo,
-        "ops": m["ops"], "wins": m["wins"],
-        "wr": round(m["wr"], 1), "pf": m["pf"],
-        "cumple": False, "objetivo": None,
+        "ops": m["ops"],
+        "wins": m["wins"],
+        "wr": round(m["wr"], 1),
+        "pf": m["pf"],
+        "cumple": False,
+        "objetivo": None,
     }
 
     if modo == "aprendizaje":
@@ -130,7 +135,7 @@ def evaluar() -> dict:
                 f"2. `sistema.modo_actual: transicion`\n"
                 f"3. `sistema.session_agent_activo: true`\n"
                 f"4. Revisar `sistema.confianza_minima` (sugerido: 0.55)\n"
-                f"5. Confirmar que las alertas de Telegram funcionan\n"
+                f"5. Confirmar que las alertas de Telegram funcionan\n",
             )
             estado["alertado_transicion"] = True
             _guardar_estado(estado)
@@ -161,7 +166,7 @@ def evaluar() -> dict:
                 f"1. Confirmar que `apex_reglas` se aplica correctamente (límites $1500/$2500, máx 1 contrato)\n"
                 f"2. `sistema.modo_actual: real`\n"
                 f"3. Verificar: ¿backups corriendo? ¿auto-arranque probado? ¿alertas probadas?\n"
-                f"4. Considerar empezar con cuenta Apex en modo evaluación antes de capital propio\n"
+                f"4. Considerar empezar con cuenta Apex en modo evaluación antes de capital propio\n",
             )
             estado["alertado_real"] = True
             _guardar_estado(estado)
@@ -181,15 +186,20 @@ if __name__ == "__main__":
     r = evaluar()
     pf_str = f"{r['pf']:.2f}" if r["pf"] != float("inf") else "∞"
     print(f"Modo actual: {r['modo_actual']}")
-    print(f"Operaciones cerradas (autónomas): {r['ops']} | Wins: {r['wins']} | "
-          f"WR: {r['wr']:.1f}% | PF: {pf_str}")
+    print(
+        f"Operaciones cerradas (autónomas): {r['ops']} | Wins: {r['wins']} | "
+        f"WR: {r['wr']:.1f}% | PF: {pf_str}"
+    )
     if r["objetivo"]:
         estado_txt = "CUMPLE ✅" if r["cumple"] else "no cumple aún"
         if r["objetivo"] == "transición":
-            print(f"Objetivo: pasar a {r['objetivo']} → {estado_txt} "
-                  f"({r['ops']}/{OPS_MIN_TRANSICION} ops, WR {r['wr']:.1f}% / >{WR_MIN_TRANSICION}%)")
+            print(
+                f"Objetivo: pasar a {r['objetivo']} → {estado_txt} "
+                f"({r['ops']}/{OPS_MIN_TRANSICION} ops, WR {r['wr']:.1f}% / >{WR_MIN_TRANSICION}%)"
+            )
         else:
-            print(f"Objetivo: pasar a {r['objetivo']} → {estado_txt} "
-                  f"(PF {pf_str} / >{PF_MIN_REAL})")
+            print(
+                f"Objetivo: pasar a {r['objetivo']} → {estado_txt} (PF {pf_str} / >{PF_MIN_REAL})"
+            )
     else:
         print("ATLAS ya está en modo 'real' — nada que evaluar.")

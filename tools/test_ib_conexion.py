@@ -1,15 +1,17 @@
 """Test de conexión a IB Gateway — paper trading puerto 4002."""
+
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from ib_insync import IB, Future, util
 
-HOST     = "127.0.0.1"
-PUERTO   = 4002
+HOST = "127.0.0.1"
+PUERTO = 4002
 CLIENT_ID = 1
 
-util.startLoop()   # necesario fuera de Jupyter
+util.startLoop()  # necesario fuera de Jupyter
 
 
 def test_conexion():
@@ -34,18 +36,24 @@ def test_conexion():
     cuenta = ""
     try:
         managed = ib.managedAccounts()
-        cuenta  = managed[0] if managed else ""
+        cuenta = managed[0] if managed else ""
         print(f"  Número de cuenta: {cuenta}")
 
         nlv = next(
-            (v.value for v in ib.accountValues(cuenta)
-             if v.tag == "NetLiquidation" and v.currency == "USD"),
-            None
+            (
+                v.value
+                for v in ib.accountValues(cuenta)
+                if v.tag == "NetLiquidation" and v.currency == "USD"
+            ),
+            None,
         )
         cash = next(
-            (v.value for v in ib.accountValues(cuenta)
-             if v.tag == "CashBalance" and v.currency == "USD"),
-            None
+            (
+                v.value
+                for v in ib.accountValues(cuenta)
+                if v.tag == "CashBalance" and v.currency == "USD"
+            ),
+            None,
         )
         print(f"  Net Liquidation Value: ${float(nlv):,.2f}" if nlv else "  NLV: sin datos")
         print(f"  Cash disponible:       ${float(cash):,.2f}" if cash else "  Cash: sin datos")
@@ -67,6 +75,7 @@ def test_conexion():
             print(f"  Contrato: {mnq.localSymbol}  vencimiento: {mnq.lastTradeDateOrContractMonth}")
 
             import math
+
             # Tipo 3 = datos diferidos (15-20 min) — disponibles sin suscripción
             ib.reqMarketDataType(3)
             ticker = ib.reqMktData(mnq, "", False, False)
@@ -76,22 +85,29 @@ def test_conexion():
                 return x if x is not None and not math.isnan(x) and x > 0 else None
 
             precio = _val(ticker.last) or _val(ticker.close) or _val(ticker.bid)
-            bid    = _val(ticker.bid)
-            ask    = _val(ticker.ask)
+            bid = _val(ticker.bid)
+            ask = _val(ticker.ask)
 
             if precio:
                 print(f"  Último precio:  {precio:,.2f}  (datos diferidos ~15min)")
-                if bid: print(f"  Bid:            {bid:,.2f}")
-                if ask: print(f"  Ask:            {ask:,.2f}")
+                if bid:
+                    print(f"  Bid:            {bid:,.2f}")
+                if ask:
+                    print(f"  Ask:            {ask:,.2f}")
                 if bid and ask:
                     print(f"  Spread:         {ask - bid:.2f} pts")
             else:
                 # Fallback: barra histórica más reciente
                 print("  Sin tick en tiempo real — consultando última barra histórica...")
                 barras = ib.reqHistoricalData(
-                    mnq, endDateTime="", durationStr="1 D",
-                    barSizeSetting="5 mins", whatToShow="TRADES",
-                    useRTH=False, formatDate=1)
+                    mnq,
+                    endDateTime="",
+                    durationStr="1 D",
+                    barSizeSetting="5 mins",
+                    whatToShow="TRADES",
+                    useRTH=False,
+                    formatDate=1,
+                )
                 if barras:
                     ultima = barras[-1]
                     print(f"  Último cierre histórico: {ultima.close:,.2f}  ({ultima.date})")
@@ -116,7 +132,7 @@ def test_conexion():
 
     # ── 5. Desconectar ────────────────────────────────────────────────────────
     ib.disconnect()
-    print(f"\nDesconectado. Test completado.\n")
+    print("\nDesconectado. Test completado.\n")
 
 
 if __name__ == "__main__":

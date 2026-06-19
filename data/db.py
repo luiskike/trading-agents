@@ -1,8 +1,8 @@
-import sqlite3
 import json
 import logging
+import sqlite3
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 _ET = ZoneInfo("America/New_York")
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # monitoreo). PNL_NORMALIZADO_SQL devuelve el PnL "al nivel teórico del bracket"
 # (descontando ese slippage anómalo) para usarlo en métricas de rendimiento.
 SLIPPAGE_ANOMALO_PTS = 150.0
-VALOR_PUNTO_MNQ = 2.0   # $/punto/contrato
+VALOR_PUNTO_MNQ = 2.0  # $/punto/contrato
 
 # slippage_pts = pts adversos entre nivel teórico y precio real (positivo=peor).
 # pnl_normalizado = pnl + slippage_pts * valor_punto  → lleva el resultado al
@@ -268,8 +268,7 @@ def crear_tablas():
                 mae_pts         REAL
             );
         """)
-        cols = [r[1] for r in conn.execute(
-            "PRAGMA table_info(apex_shadow_trades)").fetchall()]
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(apex_shadow_trades)").fetchall()]
         if "mfe_pts" not in cols:
             conn.execute("ALTER TABLE apex_shadow_trades ADD COLUMN mfe_pts REAL")
         if "mae_pts" not in cols:
@@ -292,8 +291,15 @@ def insertar_vela(df_row, interval="1d"):
         conn.execute(
             "INSERT OR IGNORE INTO market_data (timestamp, open, high, low, close, volume, interval) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (ts, float(df_row["Open"]), float(df_row["High"]),
-             float(df_row["Low"]), float(df_row["Close"]), float(df_row["Volume"]), interval)
+            (
+                ts,
+                float(df_row["Open"]),
+                float(df_row["High"]),
+                float(df_row["Low"]),
+                float(df_row["Close"]),
+                float(df_row["Volume"]),
+                interval,
+            ),
         )
 
 
@@ -303,12 +309,13 @@ def obtener_ultimas_velas(n, interval=None):
             rows = conn.execute(
                 "SELECT timestamp, open, high, low, close, volume "
                 "FROM market_data WHERE interval=? ORDER BY timestamp DESC LIMIT ?",
-                (interval, n)
+                (interval, n),
             ).fetchall()
         else:
             rows = conn.execute(
                 "SELECT timestamp, open, high, low, close, volume "
-                "FROM market_data ORDER BY timestamp DESC LIMIT ?", (n,)
+                "FROM market_data ORDER BY timestamp DESC LIMIT ?",
+                (n,),
             ).fetchall()
     return rows
 
@@ -320,7 +327,7 @@ def insertar_output_agente(agent_name, output_json, confidence):
         conn.execute(
             "INSERT INTO agent_outputs (timestamp, agent_name, output_json, confidence) "
             "VALUES (?, ?, ?, ?)",
-            (ts, agent_name, payload, confidence)
+            (ts, agent_name, payload, confidence),
         )
 
 
@@ -328,7 +335,8 @@ def obtener_ultimos_outputs(n=10):
     with connect() as conn:
         return conn.execute(
             "SELECT timestamp, agent_name, output_json, confidence "
-            "FROM agent_outputs ORDER BY timestamp DESC LIMIT ?", (n,)
+            "FROM agent_outputs ORDER BY timestamp DESC LIMIT ?",
+            (n,),
         ).fetchall()
 
 
@@ -339,7 +347,7 @@ def log_actividad(tipo: str, agente: str, mensaje: str, datos=None):
         conn.execute(
             "INSERT INTO activity_log (timestamp, tipo, agente, mensaje, datos_json) "
             "VALUES (?, ?, ?, ?, ?)",
-            (ts, tipo, agente, mensaje, payload)
+            (ts, tipo, agente, mensaje, payload),
         )
 
 
@@ -360,9 +368,15 @@ def obtener_trades_autonomos_abiertos():
         ).fetchall()
 
 
-def insertar_senal_contrafactual(candidato: str, senal_final: str,
-                                 bloqueado_por: str | None, confianza: float,
-                                 umbral: float, precio: float, contexto: dict):
+def insertar_senal_contrafactual(
+    candidato: str,
+    senal_final: str,
+    bloqueado_por: str | None,
+    confianza: float,
+    umbral: float,
+    precio: float,
+    contexto: dict,
+):
     """Registra una señal candidata (operada o no) para etiquetarla después
     con el precio 15/30/60 min — ~400 muestras/día para el meta-modelo vs
     ~10 trades/día reales."""
@@ -372,14 +386,23 @@ def insertar_senal_contrafactual(candidato: str, senal_final: str,
             "INSERT INTO senales_contrafactuales "
             "(timestamp, candidato, senal_final, bloqueado_por, confianza, "
             " umbral, precio, contexto_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (ts, candidato, senal_final, bloqueado_por, confianza, umbral,
-             precio, json.dumps(contexto, ensure_ascii=False))
+            (
+                ts,
+                candidato,
+                senal_final,
+                bloqueado_por,
+                confianza,
+                umbral,
+                precio,
+                json.dumps(contexto, ensure_ascii=False),
+            ),
         )
 
 
 def _serie_close_1m():
     """Serie pandas de closes 1m (índice datetime UTC) o None si no hay velas."""
     import pandas as pd
+
     with connect() as conn:
         velas = conn.execute(
             "SELECT timestamp, close FROM market_data WHERE interval='1m' "
@@ -394,6 +417,7 @@ def _serie_close_1m():
 def _precio_en(serie, objetivo, ahora):
     """Close de la primera vela 1m >= objetivo, o None si aún no existe."""
     import pandas as pd
+
     if ahora < objetivo + pd.Timedelta(minutes=1):
         return None
     pos = serie.index.searchsorted(objetivo)
@@ -406,6 +430,7 @@ def etiquetar_contrafactuales() -> int:
     """Rellena precio_15m/30m/60m de las señales contrafactuales pendientes
     usando las velas 1m de market_data. Devuelve filas actualizadas."""
     import pandas as pd
+
     with connect() as conn:
         pend = conn.execute(
             "SELECT id, timestamp, precio_15m, precio_30m, precio_60m "
@@ -422,9 +447,11 @@ def etiquetar_contrafactuales() -> int:
         for sid, ts, p15, p30, p60 in pend:
             t0 = pd.to_datetime(ts, utc=True)
             vals = {}
-            for col, mins, actual in (("precio_15m", 15, p15),
-                                      ("precio_30m", 30, p30),
-                                      ("precio_60m", 60, p60)):
+            for col, mins, actual in (
+                ("precio_15m", 15, p15),
+                ("precio_30m", 30, p30),
+                ("precio_60m", 60, p60),
+            ):
                 if actual is None:
                     p = _precio_en(serie, t0 + pd.Timedelta(minutes=mins), ahora)
                     if p is not None:
@@ -432,23 +459,22 @@ def etiquetar_contrafactuales() -> int:
             if vals:
                 completo = all(
                     vals.get(c, v) is not None
-                    for c, v in (("precio_15m", p15), ("precio_30m", p30),
-                                 ("precio_60m", p60))
+                    for c, v in (("precio_15m", p15), ("precio_30m", p30), ("precio_60m", p60))
                 )
                 sets = ", ".join(f"{c}=?" for c in vals)
                 if completo:
                     sets += ", etiquetado=1"
                 conn.execute(
                     f"UPDATE senales_contrafactuales SET {sets} WHERE id=?",
-                    list(vals.values()) + [sid]
+                    list(vals.values()) + [sid],
                 )
                 actualizadas += 1
         # Higiene: señales >24h sin completar (huecos de datos nocturnos/finde)
         # se cierran con lo que tengan para no acumular pendientes sin fin.
         limite = (datetime.utcnow() - timedelta(hours=24)).isoformat()
         conn.execute(
-            "UPDATE senales_contrafactuales SET etiquetado=1 "
-            "WHERE etiquetado=0 AND timestamp < ?", (limite,)
+            "UPDATE senales_contrafactuales SET etiquetado=1 WHERE etiquetado=0 AND timestamp < ?",
+            (limite,),
         )
     return actualizadas
 
@@ -463,6 +489,7 @@ def etiquetar_postmortem() -> int:
         'reversion' (salida correcta, el precio se dio la vuelta).
     Devuelve trades actualizados."""
     import pandas as pd
+
     with connect() as conn:
         pend = conn.execute(
             "SELECT id, fecha_cierre, direccion, precio_entrada, precio_salida, "
@@ -478,13 +505,14 @@ def etiquetar_postmortem() -> int:
     ahora = pd.Timestamp.now(tz="UTC")
     actualizados = 0
     with connect() as conn:
-        for (tid, fc, direccion, entrada, salida, pnl,
-             p15, p30, p60) in pend:
+        for tid, fc, direccion, entrada, salida, pnl, p15, p30, p60 in pend:
             t0 = pd.to_datetime(fc, utc=True)
             vals = {}
-            for col, mins, actual in (("post_precio_15m", 15, p15),
-                                      ("post_precio_30m", 30, p30),
-                                      ("post_precio_60m", 60, p60)):
+            for col, mins, actual in (
+                ("post_precio_15m", 15, p15),
+                ("post_precio_30m", 30, p30),
+                ("post_precio_60m", 60, p60),
+            ):
                 if actual is None:
                     p = _precio_en(serie, t0 + pd.Timedelta(minutes=mins), ahora)
                     if p is not None:
@@ -521,7 +549,8 @@ def etiquetar_postmortem() -> int:
         conn.execute(
             "UPDATE trades SET post_etiquetado=1 "
             "WHERE autonoma=1 AND fecha_cierre IS NOT NULL "
-            "AND post_etiquetado=0 AND fecha_cierre < ?", (limite,)
+            "AND post_etiquetado=0 AND fecha_cierre < ?",
+            (limite,),
         )
     return actualizados
 
@@ -551,21 +580,23 @@ def racha_perdidas_consecutivas() -> tuple[int, str | None]:
 
 def actualizar_stop_trade(trade_id: int, nuevo_stop: float):
     with connect() as conn:
-        conn.execute(
-            "UPDATE trades SET stop=? WHERE id=?",
-            (nuevo_stop, trade_id)
-        )
+        conn.execute("UPDATE trades SET stop=? WHERE id=?", (nuevo_stop, trade_id))
 
 
-def cerrar_trade_autonomo(trade_id: int, precio_salida: float, pnl: float,
-                          motivo: str, razon_salida: str,
-                          slippage_pts: float | None = None):
+def cerrar_trade_autonomo(
+    trade_id: int,
+    precio_salida: float,
+    pnl: float,
+    motivo: str,
+    razon_salida: str,
+    slippage_pts: float | None = None,
+):
     ts = datetime.utcnow().isoformat()
     with connect() as conn:
         conn.execute(
             "UPDATE trades SET fecha_cierre=?, precio_salida=?, pnl=?, "
             "motivo_cierre=?, razon_salida=?, slippage_pts=? WHERE id=?",
-            (ts, precio_salida, pnl, motivo, razon_salida, slippage_pts, trade_id)
+            (ts, precio_salida, pnl, motivo, razon_salida, slippage_pts, trade_id),
         )
 
 
@@ -573,8 +604,7 @@ def contar_trades_autonomos_hoy() -> int:
     today = datetime.utcnow().strftime("%Y-%m-%d")
     with connect() as conn:
         row = conn.execute(
-            "SELECT COUNT(*) FROM trades WHERE autonoma=1 AND fecha_apertura LIKE ?",
-            (today + "%",)
+            "SELECT COUNT(*) FROM trades WHERE autonoma=1 AND fecha_apertura LIKE ?", (today + "%",)
         ).fetchone()
     return int(row[0])
 
@@ -586,7 +616,7 @@ def drawdown_autonomo_hoy(precio_actual: float | None = None) -> float:
         row = conn.execute(
             "SELECT COALESCE(SUM(pnl), 0.0) FROM trades "
             "WHERE autonoma=1 AND fecha_cierre LIKE ? AND pnl IS NOT NULL",
-            (today + "%",)
+            (today + "%",),
         ).fetchone()
         pnl_cerrado = float(row[0])
 
@@ -598,9 +628,10 @@ def drawdown_autonomo_hoy(precio_actual: float | None = None) -> float:
             ).fetchall()
             for entrada, direccion, tamano in ops:
                 e = float(entrada or 0)
-                valor_punto = 2.0 * float(tamano or 1)   # MNQ ~$2/punto/contrato
+                valor_punto = 2.0 * float(tamano or 1)  # MNQ ~$2/punto/contrato
                 pnl_flotante += (
-                    (precio_actual - e) * valor_punto if direccion == "BUY"
+                    (precio_actual - e) * valor_punto
+                    if direccion == "BUY"
                     else (e - precio_actual) * valor_punto
                 )
 
@@ -613,13 +644,20 @@ def guardar_sentiment(fuente: str, score: float, n_titulares: int, detalle: list
         conn.execute(
             "INSERT INTO market_sentiment (timestamp, fuente, score, n_titulares, detalle_json) "
             "VALUES (?, ?, ?, ?, ?)",
-            (ts, fuente, score, n_titulares, json.dumps(detalle, ensure_ascii=False))
+            (ts, fuente, score, n_titulares, json.dumps(detalle, ensure_ascii=False)),
         )
 
 
-def guardar_daily_lesson(fecha: str, regimen: str, estrategia: str,
-                          mejor_op_id, peor_op_id, patron: str,
-                          tarea: str, contenido: dict):
+def guardar_daily_lesson(
+    fecha: str,
+    regimen: str,
+    estrategia: str,
+    mejor_op_id,
+    peor_op_id,
+    patron: str,
+    tarea: str,
+    contenido: dict,
+):
     ts = datetime.utcnow().isoformat()
     with connect() as conn:
         conn.execute(
@@ -627,8 +665,17 @@ def guardar_daily_lesson(fecha: str, regimen: str, estrategia: str,
             "(fecha, regimen_dominante, estrategia_activa, mejor_op_id, peor_op_id, "
             " patron_detectado, tarea_manana, contenido_completo_json, generado_en) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (fecha, regimen, estrategia, mejor_op_id, peor_op_id,
-             patron, tarea, json.dumps(contenido, ensure_ascii=False), ts)
+            (
+                fecha,
+                regimen,
+                estrategia,
+                mejor_op_id,
+                peor_op_id,
+                patron,
+                tarea,
+                json.dumps(contenido, ensure_ascii=False),
+                ts,
+            ),
         )
 
 
@@ -638,13 +685,17 @@ def obtener_lesson_hoy() -> dict | None:
         row = conn.execute(
             "SELECT fecha, regimen_dominante, estrategia_activa, patron_detectado, "
             "tarea_manana, contenido_completo_json, generado_en "
-            "FROM daily_lessons WHERE fecha=?", (hoy,)
+            "FROM daily_lessons WHERE fecha=?",
+            (hoy,),
         ).fetchone()
     if not row:
         return None
     return {
-        "fecha": row[0], "regimen": row[1], "estrategia": row[2],
-        "patron": row[3], "tarea": row[4],
+        "fecha": row[0],
+        "regimen": row[1],
+        "estrategia": row[2],
+        "patron": row[3],
+        "tarea": row[4],
         "contenido": json.loads(row[5]) if row[5] else {},
         "generado_en": row[6],
     }
@@ -660,16 +711,24 @@ def obtener_lesson_reciente() -> dict | None:
     if not row:
         return None
     return {
-        "fecha": row[0], "regimen": row[1], "estrategia": row[2],
-        "patron": row[3], "tarea": row[4],
+        "fecha": row[0],
+        "regimen": row[1],
+        "estrategia": row[2],
+        "patron": row[3],
+        "tarea": row[4],
         "contenido": json.loads(row[5]) if row[5] else {},
         "generado_en": row[6],
     }
 
 
-def guardar_trader_profile(total_ops: int, win_rate: float,
-                            fortalezas: list, mejoras: list,
-                            estrategia_rec: str, horario_rec: str):
+def guardar_trader_profile(
+    total_ops: int,
+    win_rate: float,
+    fortalezas: list,
+    mejoras: list,
+    estrategia_rec: str,
+    horario_rec: str,
+):
     ts = datetime.utcnow().isoformat()
     with connect() as conn:
         conn.execute(
@@ -677,10 +736,15 @@ def guardar_trader_profile(total_ops: int, win_rate: float,
             "(fecha_analisis, total_ops, win_rate, fortalezas_json, mejoras_json, "
             " estrategia_recomendada, horario_recomendado) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (ts, total_ops, win_rate,
-             json.dumps(fortalezas, ensure_ascii=False),
-             json.dumps(mejoras, ensure_ascii=False),
-             estrategia_rec, horario_rec)
+            (
+                ts,
+                total_ops,
+                win_rate,
+                json.dumps(fortalezas, ensure_ascii=False),
+                json.dumps(mejoras, ensure_ascii=False),
+                estrategia_rec,
+                horario_rec,
+            ),
         )
 
 
@@ -694,16 +758,18 @@ def obtener_trader_profile() -> dict | None:
     if not row:
         return None
     return {
-        "fecha": row[0], "total_ops": row[1], "win_rate": row[2],
+        "fecha": row[0],
+        "total_ops": row[1],
+        "win_rate": row[2],
         "fortalezas": json.loads(row[3]) if row[3] else [],
-        "mejoras":    json.loads(row[4]) if row[4] else [],
+        "mejoras": json.loads(row[4]) if row[4] else [],
         "estrategia_rec": row[5],
         "horario_rec": row[6],
     }
 
 
 def actualizar_heartbeat(precio: float, timestamp_vela: str, estado: str = "OK"):
-    ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with connect() as conn:
         existing = conn.execute(
             "SELECT ciclos_completados FROM atlas_heartbeat WHERE id=1"
@@ -713,13 +779,13 @@ def actualizar_heartbeat(precio: float, timestamp_vela: str, estado: str = "OK")
             conn.execute(
                 "UPDATE atlas_heartbeat SET ultimo_ciclo=?, ultimo_precio=?, "
                 "ultima_vela=?, ciclos_completados=?, estado=? WHERE id=1",
-                (ts, precio, timestamp_vela, ciclos, estado)
+                (ts, precio, timestamp_vela, ciclos, estado),
             )
         else:
             conn.execute(
                 "INSERT INTO atlas_heartbeat (id, ultimo_ciclo, ultimo_precio, "
                 "ultima_vela, ciclos_completados, estado) VALUES (1, ?, ?, ?, 1, ?)",
-                (ts, precio, timestamp_vela, estado)
+                (ts, precio, timestamp_vela, estado),
             )
 
 
@@ -732,15 +798,15 @@ def leer_heartbeat() -> dict | None:
     if not row:
         return None
     try:
-        ultimo = datetime.strptime(row[0], '%Y-%m-%d %H:%M:%S')
+        ultimo = datetime.strptime(row[0], "%Y-%m-%d %H:%M:%S")
     except Exception:
         return None
     return {
-        "ultimo_ciclo":       ultimo,
-        "ultimo_precio":      row[1],
-        "ultima_vela":        row[2],
+        "ultimo_ciclo": ultimo,
+        "ultimo_precio": row[1],
+        "ultima_vela": row[2],
         "ciclos_completados": row[3],
-        "estado":             row[4],
+        "estado": row[4],
     }
 
 
@@ -754,12 +820,13 @@ def leer_heartbeat() -> dict | None:
 # slippage anómalo tipo windfall OP#76, que no ocurriría intradía).
 # Ver Wiki/plan-transicion-apex.md (Etapa 2).
 
+
 def _apex_session_key(fecha_cierre_iso: str) -> str:
     """Agrupa por sesión de futuros (reset 18:00 ET): clave = (ET - 18h).date()."""
     try:
         dt = datetime.fromisoformat(fecha_cierre_iso)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=UTC)
         et = dt.astimezone(_ET) - timedelta(hours=18)
         return et.strftime("%Y-%m-%d")
     except Exception:
@@ -772,16 +839,21 @@ def _utc_a_et_md(ts: str) -> str:
     try:
         dt = datetime.fromisoformat(ts.replace("T", " "))
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=UTC)
         et = timezone(timedelta(hours=-4))
         return dt.astimezone(et).strftime("%Y-%m-%d %H:%M:%S-04:00")
     except Exception:
         return ts
 
 
-def _mfe_mae_pts(conn, direccion: str, entrada: float,
-                 fecha_apertura: str, fecha_cierre: str,
-                 pnl_pts_fallback: float) -> tuple[float, float]:
+def _mfe_mae_pts(
+    conn,
+    direccion: str,
+    entrada: float,
+    fecha_apertura: str,
+    fecha_cierre: str,
+    pnl_pts_fallback: float,
+) -> tuple[float, float]:
     """Excursión máxima favorable/adversa en PUNTOS durante la operación, desde
     velas 1m de market_data. Si no hay datos (p.ej. tramo overnight sin velas),
     cae al PnL realizado como aproximación conservadora."""
@@ -791,24 +863,31 @@ def _mfe_mae_pts(conn, direccion: str, entrada: float,
         row = conn.execute(
             "SELECT MAX(high), MIN(low) FROM market_data "
             "WHERE interval='1m' AND timestamp >= ? AND timestamp <= ?",
-            (ap, ci)).fetchone()
+            (ap, ci),
+        ).fetchone()
         hi = float(row[0]) if row and row[0] else 0.0
         lo = float(row[1]) if row and row[1] else 0.0
         if hi <= 0 or lo <= 0:
             raise ValueError("sin velas 1m en el rango")
         if direccion == "BUY":
-            mfe = max(0.0, hi - entrada); mae = max(0.0, entrada - lo)
+            mfe = max(0.0, hi - entrada)
+            mae = max(0.0, entrada - lo)
         else:
-            mfe = max(0.0, entrada - lo); mae = max(0.0, hi - entrada)
+            mfe = max(0.0, entrada - lo)
+            mae = max(0.0, hi - entrada)
         return round(mfe, 2), round(mae, 2)
     except Exception:
         # Fallback: usar el resultado realizado (mejor que nada)
         return max(0.0, pnl_pts_fallback), max(0.0, -pnl_pts_fallback)
 
 
-def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
-                           dll: float = 1000.0, lock_buffer: float = 100.0,
-                           consistencia_pct: float = 0.30) -> dict:
+def apex_shadow_recalcular(
+    cuenta: float = 50000.0,
+    trailing: float = 2000.0,
+    dll: float = 1000.0,
+    lock_buffer: float = 100.0,
+    consistencia_pct: float = 0.30,
+) -> dict:
     """Recalcula toda la curva sombra y persiste una fila por operación en
     apex_shadow_trades. Idempotente (INSERT OR REPLACE). Devuelve el snapshot
     actual. O(n) sobre las ops autónomas cerradas — barato (~decenas).
@@ -827,15 +906,14 @@ def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
 
         equity = float(cuenta)
         peak = float(cuenta)
-        techo = cuenta + lock_buffer          # tope donde el trailing se congela
-        daily = {}                             # session_key -> pnl realizado del día
+        techo = cuenta + lock_buffer  # tope donde el trailing se congela
+        daily = {}  # session_key -> pnl realizado del día
         breaches_tr = 0
         breaches_dll = 0
         min_margen = None
         ahora = datetime.utcnow().isoformat()
 
-        for (tid, fap, fcierre, direccion, entrada, tamano, pnl_n,
-             slippage, stop, take) in rows:
+        for tid, fap, fcierre, direccion, entrada, tamano, pnl_n, slippage, stop, take in rows:
             pnl_n = float(pnl_n or 0.0)
             entrada = float(entrada or 0.0)
             valor_punto = VALOR_PUNTO_MNQ * float(tamano or 1)
@@ -848,8 +926,13 @@ def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
                 mae_pts = abs(entrada - float(stop or entrada))
             else:
                 mfe_pts, mae_pts = _mfe_mae_pts(
-                    conn, direccion, entrada, fap, fcierre,
-                    pnl_n / valor_punto if valor_punto else 0.0)
+                    conn,
+                    direccion,
+                    entrada,
+                    fap,
+                    fcierre,
+                    pnl_n / valor_punto if valor_punto else 0.0,
+                )
             mfe_usd = mfe_pts * valor_punto
             mae_usd = mae_pts * valor_punto
 
@@ -885,10 +968,25 @@ def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
                 " dist_threshold, daily_loss, breach_trailing, breach_dll, cuenta, "
                 " creado, mfe_pts, mae_pts, margen_pre, daily_loss_pre, progreso_pre) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (tid, fcierre, round(pnl_n, 2), round(equity_after, 2),
-                 round(peak_intra, 2), round(threshold, 2), margen,
-                 round(daily_loss, 2), breach_tr, breach_dll, cuenta, ahora,
-                 mfe_pts, mae_pts, margen_pre, daily_loss_pre, progreso_pre)
+                (
+                    tid,
+                    fcierre,
+                    round(pnl_n, 2),
+                    round(equity_after, 2),
+                    round(peak_intra, 2),
+                    round(threshold, 2),
+                    margen,
+                    round(daily_loss, 2),
+                    breach_tr,
+                    breach_dll,
+                    cuenta,
+                    ahora,
+                    mfe_pts,
+                    mae_pts,
+                    margen_pre,
+                    daily_loss_pre,
+                    progreso_pre,
+                ),
             )
             # Actualizar curva para la siguiente op
             equity = equity_after
@@ -905,9 +1003,10 @@ def apex_shadow_recalcular(cuenta: float = 50000.0, trailing: float = 2000.0,
         mejor_dia_pct = round(mejor_dia / profit_total, 4)
         consistencia_ok = mejor_dia_pct <= consistencia_pct
         dias_violan = sorted(
-            [d for d, p in daily.items() if p > 0 and p > consistencia_pct * profit_total])
+            [d for d, p in daily.items() if p > 0 and p > consistencia_pct * profit_total]
+        )
     else:
-        mejor_dia_pct = None          # aún sin profit neto → N/A
+        mejor_dia_pct = None  # aún sin profit neto → N/A
         consistencia_ok = True
         dias_violan = []
 
@@ -938,15 +1037,24 @@ def apex_shadow_de_trade(trade_id: int) -> dict | None:
         r = conn.execute(
             "SELECT trade_id, pnl, equity_after, peak, threshold, dist_threshold, "
             "daily_loss, breach_trailing, breach_dll, cuenta, mfe_pts, mae_pts "
-            "FROM apex_shadow_trades WHERE trade_id=?", (trade_id,)
+            "FROM apex_shadow_trades WHERE trade_id=?",
+            (trade_id,),
         ).fetchone()
     if not r:
         return None
     return {
-        "trade_id": r[0], "pnl": r[1], "equity_after": r[2], "peak": r[3],
-        "threshold": r[4], "dist_threshold": r[5], "daily_loss": r[6],
-        "breach_trailing": bool(r[7]), "breach_dll": bool(r[8]), "cuenta": r[9],
-        "mfe_pts": r[10], "mae_pts": r[11],
+        "trade_id": r[0],
+        "pnl": r[1],
+        "equity_after": r[2],
+        "peak": r[3],
+        "threshold": r[4],
+        "dist_threshold": r[5],
+        "daily_loss": r[6],
+        "breach_trailing": bool(r[7]),
+        "breach_dll": bool(r[8]),
+        "cuenta": r[9],
+        "mfe_pts": r[10],
+        "mae_pts": r[11],
     }
 
 

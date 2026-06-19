@@ -1,12 +1,15 @@
-import sys
-import yaml
 import logging
-from pathlib import Path
+import sys
 from datetime import datetime
+from pathlib import Path
+
+import yaml
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import pytz
 import pandas_ta as ta
+import pytz
+
 from agents.base import AgentBase
 from data.db import connect
 from data.yfinance_loader import cargar_dataframe
@@ -14,7 +17,7 @@ from data.yfinance_loader import cargar_dataframe
 logger = logging.getLogger("ATLAS")
 
 TICK_SIZE = 0.25
-EASTERN   = pytz.timezone("America/New_York")
+EASTERN = pytz.timezone("America/New_York")
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
 
 
@@ -22,7 +25,7 @@ class RiskAgent(AgentBase):
     def __init__(self):
         super().__init__("RiskAgent")
         cfg = yaml.safe_load(_CFG_PATH.read_text())
-        self.capital        = float(cfg["trading"]["capital_inicial"])
+        self.capital = float(cfg["trading"]["capital_inicial"])
         self.valor_por_tick = float(cfg["trading"]["valor_tick_mnq"])
 
     # ── Helpers de config ─────────────────────────────────────────────────────
@@ -49,7 +52,7 @@ class RiskAgent(AgentBase):
             row = conn.execute(
                 "SELECT COALESCE(SUM(pnl), 0.0) FROM trades "
                 "WHERE fecha_cierre >= ? AND pnl IS NOT NULL",
-                (today,)
+                (today,),
             ).fetchone()
             pnl_cerrado = float(row[0])
 
@@ -61,8 +64,11 @@ class RiskAgent(AgentBase):
                 ).fetchall()
                 for entrada, direccion in ops:
                     e = float(entrada or 0)
-                    pnl_flotante += (precio_actual - e) * 2.0 if direccion == "BUY" \
-                                    else (e - precio_actual) * 2.0
+                    pnl_flotante += (
+                        (precio_actual - e) * 2.0
+                        if direccion == "BUY"
+                        else (e - precio_actual) * 2.0
+                    )
 
         return pnl_cerrado + pnl_flotante
 
@@ -82,14 +88,14 @@ class RiskAgent(AgentBase):
             return False, ""
 
         inicio_str = modo_cfg.get("horario_inicio", "09:30")
-        fin_str    = modo_cfg.get("horario_fin",    "14:45")
-        now_et     = datetime.now(EASTERN)
-        now_min    = now_et.hour * 60 + now_et.minute
+        fin_str = modo_cfg.get("horario_fin", "14:45")
+        now_et = datetime.now(EASTERN)
+        now_min = now_et.hour * 60 + now_et.minute
 
         ini_h, ini_m = map(int, inicio_str.split(":"))
         fin_h, fin_m = map(int, fin_str.split(":"))
-        ini_min  = ini_h * 60 + ini_m
-        fin_min  = fin_h * 60 + fin_m
+        ini_min = ini_h * 60 + ini_m
+        fin_min = fin_h * 60 + fin_m
 
         if now_min < ini_min:
             return True, f"Antes de {inicio_str} ET — sin nuevas entradas."
@@ -111,7 +117,7 @@ class RiskAgent(AgentBase):
         atr_series = ta.atr(atr_df["high"], atr_df["low"], atr_df["close"], length=14)
         atr = float(atr_series.iloc[-1])
 
-        riesgo_max  = self.capital * 0.01
+        riesgo_max = self.capital * 0.01
         stop_puntos = 2 * atr
         take_puntos = 3 * atr
 
@@ -119,14 +125,14 @@ class RiskAgent(AgentBase):
         tamano = riesgo_max / (stop_ticks * self.valor_por_tick)
         tamano = max(1, round(tamano))
 
-        stop_loss_buy    = round(precio_actual - stop_puntos, 2)
-        take_profit_buy  = round(precio_actual + take_puntos, 2)
-        stop_loss_sell   = round(precio_actual + stop_puntos, 2)
+        stop_loss_buy = round(precio_actual - stop_puntos, 2)
+        take_profit_buy = round(precio_actual + take_puntos, 2)
+        stop_loss_sell = round(precio_actual + stop_puntos, 2)
         take_profit_sell = round(precio_actual - take_puntos, 2)
 
-        drawdown  = self._drawdown_hoy(precio_actual)
-        modo      = self._modo_actual()
-        modo_cfg  = self._modo_cfg(modo)
+        drawdown = self._drawdown_hoy(precio_actual)
+        modo = self._modo_actual()
+        modo_cfg = self._modo_cfg(modo)
 
         fuera_horario, razon_horario = self._fuera_de_horario(modo_cfg)
 
@@ -170,14 +176,16 @@ class RiskAgent(AgentBase):
                 )
 
         else:  # modo == "real" — reglas Apex completas
-            apex          = self._apex_cfg()
-            max_dd_dia    = float(modo_cfg.get("max_perdida_diaria")
-                                  or apex.get("max_perdida_diaria", 1500))
-            max_dd_total  = float(modo_cfg.get("max_perdida_total")
-                                  or apex.get("max_perdida_total",  2500))
+            apex = self._apex_cfg()
+            max_dd_dia = float(
+                modo_cfg.get("max_perdida_diaria") or apex.get("max_perdida_diaria", 1500)
+            )
+            max_dd_total = float(
+                modo_cfg.get("max_perdida_total") or apex.get("max_perdida_total", 2500)
+            )
             max_contratos = int(apex.get("max_contratos", 1))
-            dd_total      = self._drawdown_total()
-            tamano        = min(tamano, max_contratos)
+            dd_total = self._drawdown_total()
+            tamano = min(tamano, max_contratos)
 
             if drawdown <= -max_dd_dia:
                 operar = False
@@ -204,18 +212,18 @@ class RiskAgent(AgentBase):
                 )
 
         output = {
-            "tamano_posicion":  tamano,
-            "stop_loss":        stop_loss_buy,
-            "take_profit":      take_profit_buy,
-            "stop_loss_sell":   stop_loss_sell,
+            "tamano_posicion": tamano,
+            "stop_loss": stop_loss_buy,
+            "take_profit": take_profit_buy,
+            "stop_loss_sell": stop_loss_sell,
             "take_profit_sell": take_profit_sell,
-            "atr":              round(atr, 2),
-            "stop_puntos":      round(stop_puntos, 2),
-            "take_puntos":      round(take_puntos, 2),
-            "drawdown_hoy":     round(drawdown, 2),
-            "operar":           operar,
-            "modo":             modo,
-            "explicacion":      explicacion,
+            "atr": round(atr, 2),
+            "stop_puntos": round(stop_puntos, 2),
+            "take_puntos": round(take_puntos, 2),
+            "drawdown_hoy": round(drawdown, 2),
+            "operar": operar,
+            "modo": modo,
+            "explicacion": explicacion,
         }
 
         self.guardar_output(output, 1.0)

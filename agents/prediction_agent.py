@@ -1,18 +1,21 @@
-import sys
 import logging
-import numpy as np
+import sys
 from pathlib import Path
+
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 logger = logging.getLogger("ATLAS")
 
 import tensorflow as tf
+
 from agents.base import AgentBase
-from data.features import calcular_features, WINDOW_LSTM
+from data.features import WINDOW_LSTM, calcular_features
 
 _MODEL_KERAS = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
-_MODEL_H5    = Path(__file__).parent.parent / "models" / "lstm_nq.h5"
-MODEL_PATH   = _MODEL_KERAS if _MODEL_KERAS.exists() else _MODEL_H5
+_MODEL_H5 = Path(__file__).parent.parent / "models" / "lstm_nq.h5"
+MODEL_PATH = _MODEL_KERAS if _MODEL_KERAS.exists() else _MODEL_H5
 
 
 class PredictionAgent(AgentBase):
@@ -26,8 +29,11 @@ class PredictionAgent(AgentBase):
         # Prioriza .keras (nativo Keras 3); cae a .h5 legacy si no existe
         ruta = _MODEL_KERAS if _MODEL_KERAS.exists() else _MODEL_H5
         if not ruta.exists():
-            logger.warning("[PredictionAgent] Modelo no encontrado en %s. "
-                           "Ejecuta training/train_lstm.py primero.", ruta)
+            logger.warning(
+                "[PredictionAgent] Modelo no encontrado en %s. "
+                "Ejecuta training/train_lstm.py primero.",
+                ruta,
+            )
             return
         self.model = tf.keras.models.load_model(str(ruta))
         logger.info("[PredictionAgent] Modelo cargado desde %s", ruta)
@@ -48,10 +54,10 @@ class PredictionAgent(AgentBase):
             )
             output = {
                 "probabilidad_subida": 0.5,
-                "direccion_esperada":  "lateral",
-                "confianza":           0.0,
-                "modelo_activo":       False,
-                "explicacion":         "Modelo no cargado. Ejecuta training/train_lstm.py primero.",
+                "direccion_esperada": "lateral",
+                "confianza": 0.0,
+                "modelo_activo": False,
+                "explicacion": "Modelo no cargado. Ejecuta training/train_lstm.py primero.",
             }
             self.guardar_output(output, 0.0)
             return output
@@ -77,13 +83,15 @@ class PredictionAgent(AgentBase):
             logger.warning(
                 "[PredictionAgent] Feature mismatch: modelo=%d features, actual=%d — "
                 "devolviendo neutral hasta reentrenamiento",
-                n_model, ventana.shape[-1])
+                n_model,
+                ventana.shape[-1],
+            )
             output = {
                 "probabilidad_subida": 0.5,
-                "direccion_esperada":  "lateral",
-                "confianza":           0.0,
-                "modelo_activo":       False,
-                "explicacion":         f"Feature mismatch ({n_model} vs {ventana.shape[-1]}). Requiere reentrenamiento.",
+                "direccion_esperada": "lateral",
+                "confianza": 0.0,
+                "modelo_activo": False,
+                "explicacion": f"Feature mismatch ({n_model} vs {ventana.shape[-1]}). Requiere reentrenamiento.",
             }
             self.guardar_output(output, 0.0)
             return output
@@ -94,13 +102,14 @@ class PredictionAgent(AgentBase):
             logger.warning(
                 "[PredictionAgent] %d NaN en features de la ventana — "
                 "retornando prob_subida=0.5 (neutro). Revisar calcular_features().",
-                nan_count)
+                nan_count,
+            )
             output = {
                 "probabilidad_subida": 0.5,
-                "direccion_esperada":  "lateral",
-                "confianza":           0.0,
-                "modelo_activo":       False,
-                "explicacion":         f"{nan_count} features con NaN. Prediccion no confiable.",
+                "direccion_esperada": "lateral",
+                "confianza": 0.0,
+                "modelo_activo": False,
+                "explicacion": f"{nan_count} features con NaN. Prediccion no confiable.",
             }
             self.guardar_output(output, 0.0)
             return output
@@ -150,7 +159,7 @@ class PredictionAgent(AgentBase):
         if self.model is None:
             return {"ok": False, "razon": "modelo no cargado"}
         try:
-            feats  = calcular_features(df).dropna()
+            feats = calcular_features(df).dropna()
             closes = self._get_closes(df, feats)
             needed = WINDOW_LSTM + n_pasos + 1
 
@@ -172,7 +181,7 @@ class PredictionAgent(AgentBase):
                 end = len(vals) - offset
                 if end < WINDOW_LSTM:
                     continue
-                x = vals[end - WINDOW_LSTM:end].astype(np.float32)
+                x = vals[end - WINDOW_LSTM : end].astype(np.float32)
                 if np.isnan(x).any() or end >= len(closes):
                     continue
                 label = float(closes[end] > closes[end - 1])
@@ -186,10 +195,14 @@ class PredictionAgent(AgentBase):
             y = np.array(y_batch, dtype=np.float32)
 
             self._compilar_online()
-            raw  = self.model.train_on_batch(X, y)
+            raw = self.model.train_on_batch(X, y)
             loss = float(raw[0] if isinstance(raw, (list, tuple, np.ndarray)) else raw)
-            return {"ok": True, "loss": round(loss, 6),
-                    "n_muestras": len(X_batch), "label": y_batch[-1]}
+            return {
+                "ok": True,
+                "loss": round(loss, 6),
+                "n_muestras": len(X_batch),
+                "label": y_batch[-1],
+            }
         except Exception as exc:
             logger.warning("[PredictionAgent] aprender_online: %s", exc)
             return {"ok": False, "razon": str(exc)}
@@ -207,7 +220,7 @@ class PredictionAgent(AgentBase):
             if len(feats) < WINDOW_LSTM + 1:
                 return {"ok": False, "razon": f"insuficientes ({len(feats)})"}
 
-            x = feats.values[-WINDOW_LSTM - 1:-1].astype(np.float32)
+            x = feats.values[-WINDOW_LSTM - 1 : -1].astype(np.float32)
             if np.isnan(x).any():
                 return {"ok": False, "razon": "NaN en features"}
             try:
@@ -228,8 +241,12 @@ class PredictionAgent(AgentBase):
             for _ in range(n_refuerzo):
                 raw = self.model.train_on_batch(X, y)
                 acum += float(raw[0] if isinstance(raw, (list, tuple, np.ndarray)) else raw)
-            return {"ok": True, "loss": round(acum / n_refuerzo, 6),
-                    "label_subida": label_subida, "n_refuerzo": n_refuerzo}
+            return {
+                "ok": True,
+                "loss": round(acum / n_refuerzo, 6),
+                "label_subida": label_subida,
+                "n_refuerzo": n_refuerzo,
+            }
         except Exception as exc:
             logger.warning("[PredictionAgent] aprender_de_trade: %s", exc)
             return {"ok": False, "razon": str(exc)}

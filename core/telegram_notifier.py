@@ -7,9 +7,11 @@ cualquier lugar — necesario para operar desatendido.
 Si `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` no están configurados en .env,
 las funciones no hacen nada (no rompen el ciclo de ATLAS).
 """
+
 import logging
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import requests
@@ -17,8 +19,8 @@ import requests
 logger = logging.getLogger("ATLAS")
 
 _ENV_PATH = Path(__file__).parent.parent / ".env"
-_API_URL  = "https://api.telegram.org/bot{token}/sendMessage"
-_TIMEOUT  = 5
+_API_URL = "https://api.telegram.org/bot{token}/sendMessage"
+_TIMEOUT = 5
 
 
 def _leer_env(clave: str) -> str:
@@ -56,8 +58,9 @@ def send_telegram(mensaje: str) -> bool:
             timeout=_TIMEOUT,
         )
         if resp.status_code != 200:
-            logger.warning("telegram_notifier: API respondió %d — %s",
-                           resp.status_code, resp.text[:200])
+            logger.warning(
+                "telegram_notifier: API respondió %d — %s", resp.status_code, resp.text[:200]
+            )
             return False
         return True
     except Exception as exc:
@@ -66,6 +69,7 @@ def send_telegram(mensaje: str) -> bool:
 
 
 # ── Helpers de alto nivel — un mensaje formateado por tipo de evento ─────────
+
 
 def alertar_reinicio(motivo: str, intento: int = 0):
     send_telegram(
@@ -90,19 +94,28 @@ def alertar_drawdown_maximo(dd: float, limite: float):
 
 # Motivos de cierre internos -> texto legible para la notificación
 _MOTIVOS_CIERRE = {
-    "WIN":                  "Take profit / stop alcanzado (ganancia)",
-    "LOSS":                 "Take profit / stop alcanzado (pérdida)",
+    "WIN": "Take profit / stop alcanzado (ganancia)",
+    "LOSS": "Take profit / stop alcanzado (pérdida)",
     "Auto-ObsidianContexto": "Contexto histórico (Obsidian) — régimen adverso para la estrategia",
-    "Auto-CambioTendencia":  "Cambio de tendencia 1h en contra de la posición",
-    "Auto-AlertaMacro":      "Presión macro bajista (correlación con índices)",
-    "Auto-VolumenBajista":   "Volumen confirma reversión bajista",
-    "Auto-SenalContraria":   "Señal contraria sostenida 3 ciclos seguidos",
+    "Auto-CambioTendencia": "Cambio de tendencia 1h en contra de la posición",
+    "Auto-AlertaMacro": "Presión macro bajista (correlación con índices)",
+    "Auto-VolumenBajista": "Volumen confirma reversión bajista",
+    "Auto-SenalContraria": "Señal contraria sostenida 3 ciclos seguidos",
 }
 
 
-def alertar_trade_abierto(trade_id: int, direccion: str, confianza: float,
-                           estrategia: str, precio: float, stop: float, take: float,
-                           razon: str = "", regimen: str = "?", tamano: float = 1):
+def alertar_trade_abierto(
+    trade_id: int,
+    direccion: str,
+    confianza: float,
+    estrategia: str,
+    precio: float,
+    stop: float,
+    take: float,
+    razon: str = "",
+    regimen: str = "?",
+    tamano: float = 1,
+):
     icon = "🟢" if direccion == "BUY" else "🔴"
     msg = (
         f"{icon} <b>Op #{trade_id} abierta — {direccion}</b>\n"
@@ -116,10 +129,17 @@ def alertar_trade_abierto(trade_id: int, direccion: str, confianza: float,
     send_telegram(msg)
 
 
-def alertar_trade_cerrado(trade_id: int, direccion: str, motivo: str,
-                           estrategia: str, precio_entrada: float,
-                           precio_salida: float, pnl: float,
-                           razon_cierre: str = "", duracion_min: int = 0):
+def alertar_trade_cerrado(
+    trade_id: int,
+    direccion: str,
+    motivo: str,
+    estrategia: str,
+    precio_entrada: float,
+    precio_salida: float,
+    pnl: float,
+    razon_cierre: str = "",
+    duracion_min: int = 0,
+):
     icon = "✅" if pnl >= 0 else "❌"
     motivo_legible = _MOTIVOS_CIERRE.get(motivo, motivo)
     msg = (
@@ -188,4 +208,8 @@ def resumen_semanal(d: dict):
 if __name__ == "__main__":
     print("Probando alerta Telegram...")
     ok = send_telegram("🤖 ATLAS — mensaje de prueba. Si lees esto, las alertas funcionan.")
-    print("Enviado correctamente." if ok else "No se pudo enviar — revisa TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID en .env")
+    print(
+        "Enviado correctamente."
+        if ok
+        else "No se pudo enviar — revisa TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID en .env"
+    )

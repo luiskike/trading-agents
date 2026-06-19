@@ -1,8 +1,10 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import json
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -115,8 +117,9 @@ def _render_retrain_section():
             metricas = json.loads(metricas_str) if metricas_str else {}
             acc = metricas.get("accuracy_test", None)
             st.info(
-                f"**Modelo activo:** `{Path(ruta).name}`  \n"
-                f"**Accuracy:** {acc:.4f} ({acc:.1%})" if acc else "**Accuracy:** desconocido"
+                f"**Modelo activo:** `{Path(ruta).name}`  \n**Accuracy:** {acc:.4f} ({acc:.1%})"
+                if acc
+                else "**Accuracy:** desconocido"
             )
             st.caption(f"Último entrenamiento: {(fecha_ent or '—')[:19]}")
         else:
@@ -127,6 +130,7 @@ def _render_retrain_section():
             with st.spinner("Ejecutando reentrenamiento... (puede tardar varios minutos)"):
                 try:
                     from training.retrain_scheduler import reentrenar_modelos
+
                     resultado = reentrenar_modelos()
                 except Exception as exc:
                     st.error(f"Error durante el reentrenamiento: {exc}")
@@ -139,7 +143,7 @@ def _render_retrain_section():
                 res = resultado.get("resultado", "")
                 acc_ant = resultado.get("acc_anterior", 0)
                 acc_nva = resultado.get("acc_nueva", 0)
-                diff    = resultado.get("diferencia", 0)
+                diff = resultado.get("diferencia", 0)
                 if res == "mejorado":
                     st.success(
                         f"✅ Modelo actualizado — Accuracy: {acc_ant:.4f} → {acc_nva:.4f} "
@@ -169,27 +173,36 @@ def render_metrics():
         )
         return
 
-    df = pd.DataFrame(rows, columns=[
-        "fecha_apertura", "fecha_cierre", "direccion",
-        "precio_entrada", "precio_salida", "tamano", "pnl", "motivo_cierre",
-    ])
+    df = pd.DataFrame(
+        rows,
+        columns=[
+            "fecha_apertura",
+            "fecha_cierre",
+            "direccion",
+            "precio_entrada",
+            "precio_salida",
+            "tamano",
+            "pnl",
+            "motivo_cierre",
+        ],
+    )
     df["fecha_cierre"] = pd.to_datetime(df["fecha_cierre"])
     df["pnl"] = pd.to_numeric(df["pnl"], errors="coerce").fillna(0.0)
 
     # ── Métricas base ─────────────────────────────────────────────────────
-    total_ops   = len(df)
-    wins        = df[df["pnl"] > 0]
-    losses      = df[df["pnl"] < 0]
-    win_rate    = len(wins) / total_ops * 100
+    total_ops = len(df)
+    wins = df[df["pnl"] > 0]
+    losses = df[df["pnl"] < 0]
+    win_rate = len(wins) / total_ops * 100
 
-    sum_wins    = wins["pnl"].sum()
-    sum_losses  = abs(losses["pnl"].sum())
-    pf          = (sum_wins / sum_losses) if sum_losses > 0 else float("inf")
+    sum_wins = wins["pnl"].sum()
+    sum_losses = abs(losses["pnl"].sum())
+    pf = (sum_wins / sum_losses) if sum_losses > 0 else float("inf")
 
-    pnl_total   = df["pnl"].sum()
-    cum_pnl     = df["pnl"].cumsum()
+    pnl_total = df["pnl"].sum()
+    cum_pnl = df["pnl"].cumsum()
     running_max = cum_pnl.cummax()
-    max_dd      = float((running_max - cum_pnl).max())
+    max_dd = float((running_max - cum_pnl).max())
 
     # Rachas
     max_win_streak = max_loss_streak = cur = 0
@@ -204,12 +217,12 @@ def render_metrics():
     # ── KPIs ──────────────────────────────────────────────────────────────
     st.subheader("📊 Resumen de rendimiento")
     k1, k2, k3, k4, k5, k6 = st.columns(6)
-    k1.metric("Total ops",       total_ops)
-    k2.metric("Win rate",        f"{win_rate:.1f}%")
-    k3.metric("Profit factor",   f"{pf:.2f}" if pf != float("inf") else "∞")
-    k4.metric("PnL acumulado",   f"${pnl_total:+,.2f}")
-    k5.metric("Drawdown máx.",   f"${max_dd:,.2f}")
-    k6.metric("Racha win/loss",  f"{max_win_streak}W / {max_loss_streak}L")
+    k1.metric("Total ops", total_ops)
+    k2.metric("Win rate", f"{win_rate:.1f}%")
+    k3.metric("Profit factor", f"{pf:.2f}" if pf != float("inf") else "∞")
+    k4.metric("PnL acumulado", f"${pnl_total:+,.2f}")
+    k5.metric("Drawdown máx.", f"${max_dd:,.2f}")
+    k6.metric("Racha win/loss", f"{max_win_streak}W / {max_loss_streak}L")
 
     # ── Mejora 7: interpretaciones en lenguaje humano ─────────────────────
     with st.container(border=True):
@@ -227,19 +240,21 @@ def render_metrics():
     # ── Equity curve manual ───────────────────────────────────────────────
     st.subheader("📈 Equity curve — operaciones manuales")
     fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=df["fecha_cierre"],
-        y=cum_pnl,
-        mode="lines+markers",
-        line=dict(color="limegreen", width=2),
-        marker=dict(
-            color=["limegreen" if p > 0 else "crimson" for p in df["pnl"]],
-            size=9,
-        ),
-        name="Manual",
-        fill="tozeroy",
-        fillcolor="rgba(50,205,50,0.12)",
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=df["fecha_cierre"],
+            y=cum_pnl,
+            mode="lines+markers",
+            line=dict(color="limegreen", width=2),
+            marker=dict(
+                color=["limegreen" if p > 0 else "crimson" for p in df["pnl"]],
+                size=9,
+            ),
+            name="Manual",
+            fill="tozeroy",
+            fillcolor="rgba(50,205,50,0.12)",
+        )
+    )
     fig.update_layout(
         height=300,
         template="plotly_dark",
@@ -251,34 +266,45 @@ def render_metrics():
 
     # ── Equity curve ATLAS vs manual ──────────────────────────────────────
     st.subheader("📊 ATLAS vs tú — comparativa de equity")
-    atlas_rows  = _get_atlas_trades()
+    atlas_rows = _get_atlas_trades()
     manual_rows = _get_manual_trades()
 
     fig2 = go.Figure()
     if atlas_rows:
         df_a = pd.DataFrame(atlas_rows, columns=["fecha", "pnl"])
         df_a["fecha"] = pd.to_datetime(df_a["fecha"])
-        df_a["pnl"]   = pd.to_numeric(df_a["pnl"], errors="coerce").fillna(0.0)
-        fig2.add_trace(go.Scatter(
-            x=df_a["fecha"], y=df_a["pnl"].cumsum(),
-            mode="lines+markers", name="ATLAS (autónomo)",
-            line=dict(color="royalblue", width=2),
-            fill="tozeroy", fillcolor="rgba(65,105,225,0.12)",
-        ))
+        df_a["pnl"] = pd.to_numeric(df_a["pnl"], errors="coerce").fillna(0.0)
+        fig2.add_trace(
+            go.Scatter(
+                x=df_a["fecha"],
+                y=df_a["pnl"].cumsum(),
+                mode="lines+markers",
+                name="ATLAS (autónomo)",
+                line=dict(color="royalblue", width=2),
+                fill="tozeroy",
+                fillcolor="rgba(65,105,225,0.12)",
+            )
+        )
     if manual_rows:
         df_m = pd.DataFrame(manual_rows, columns=["fecha", "pnl"])
         df_m["fecha"] = pd.to_datetime(df_m["fecha"])
-        df_m["pnl"]   = pd.to_numeric(df_m["pnl"], errors="coerce").fillna(0.0)
-        fig2.add_trace(go.Scatter(
-            x=df_m["fecha"], y=df_m["pnl"].cumsum(),
-            mode="lines+markers", name="Manual (tú)",
-            line=dict(color="limegreen", width=2),
-        ))
+        df_m["pnl"] = pd.to_numeric(df_m["pnl"], errors="coerce").fillna(0.0)
+        fig2.add_trace(
+            go.Scatter(
+                x=df_m["fecha"],
+                y=df_m["pnl"].cumsum(),
+                mode="lines+markers",
+                name="Manual (tú)",
+                line=dict(color="limegreen", width=2),
+            )
+        )
 
     if atlas_rows or manual_rows:
         fig2.update_layout(
-            height=300, template="plotly_dark",
-            xaxis_title="Fecha", yaxis_title="PnL acumulado ($)",
+            height=300,
+            template="plotly_dark",
+            xaxis_title="Fecha",
+            yaxis_title="PnL acumulado ($)",
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
             margin=dict(l=10, r=10, t=30, b=10),
         )
@@ -302,17 +328,22 @@ def render_metrics():
             .sort_values("ops", ascending=False)
         )
 
-        fig3 = go.Figure(go.Bar(
-            x=resumen_mot["motivo"],
-            y=resumen_mot["ops"],
-            marker_color=["limegreen" if v >= 0 else "crimson"
-                          for v in resumen_mot["pnl_total"]],
-            text=resumen_mot["pnl_total"].apply(lambda x: f"${x:+,.0f}"),
-            textposition="outside",
-        ))
+        fig3 = go.Figure(
+            go.Bar(
+                x=resumen_mot["motivo"],
+                y=resumen_mot["ops"],
+                marker_color=[
+                    "limegreen" if v >= 0 else "crimson" for v in resumen_mot["pnl_total"]
+                ],
+                text=resumen_mot["pnl_total"].apply(lambda x: f"${x:+,.0f}"),
+                textposition="outside",
+            )
+        )
         fig3.update_layout(
-            height=300, template="plotly_dark",
-            xaxis_title="Motivo de cierre", yaxis_title="Operaciones",
+            height=300,
+            template="plotly_dark",
+            xaxis_title="Motivo de cierre",
+            yaxis_title="Operaciones",
             margin=dict(l=10, r=10, t=20, b=10),
         )
         st.plotly_chart(fig3, use_container_width=True)
@@ -326,13 +357,17 @@ def render_metrics():
         )
 
         display_mot = resumen_mot.copy()
-        display_mot["PnL total"]    = display_mot["pnl_total"].apply(lambda x: f"${x:+,.2f}")
+        display_mot["PnL total"] = display_mot["pnl_total"].apply(lambda x: f"${x:+,.2f}")
         display_mot["PnL promedio"] = display_mot["pnl_promedio"].apply(lambda x: f"${x:+,.2f}")
         st.dataframe(
-            display_mot[["motivo", "ops", "PnL total", "PnL promedio"]].rename(columns={
-                "motivo": "Motivo", "ops": "Operaciones",
-            }),
-            use_container_width=True, hide_index=True,
+            display_mot[["motivo", "ops", "PnL total", "PnL promedio"]].rename(
+                columns={
+                    "motivo": "Motivo",
+                    "ops": "Operaciones",
+                }
+            ),
+            use_container_width=True,
+            hide_index=True,
         )
     else:
         st.info("Aún no hay operaciones autónomas cerradas con motivo registrado.")
@@ -342,23 +377,35 @@ def render_metrics():
     # ── Tabla completa ────────────────────────────────────────────────────
     st.subheader("📋 Historial completo de operaciones")
     display = df.copy()
-    display["Resultado"]  = display["pnl"].apply(lambda x: "✅ Win" if x > 0 else "❌ Loss")
-    display["PnL ($)"]    = display["pnl"].apply(lambda x: f"${x:+,.2f}")
-    display["Entrada"]    = display["precio_entrada"].apply(lambda x: f"{x:,.2f}" if x else "—")
-    display["Salida"]     = display["precio_salida"].apply(
-                                lambda x: f"{x:,.2f}" if x is not None else "—")
-    display["Apertura"]   = display["fecha_apertura"].apply(lambda x: (x or "")[:16])
-    display["Cierre"]     = display["fecha_cierre"].dt.strftime("%Y-%m-%d %H:%M")
+    display["Resultado"] = display["pnl"].apply(lambda x: "✅ Win" if x > 0 else "❌ Loss")
+    display["PnL ($)"] = display["pnl"].apply(lambda x: f"${x:+,.2f}")
+    display["Entrada"] = display["precio_entrada"].apply(lambda x: f"{x:,.2f}" if x else "—")
+    display["Salida"] = display["precio_salida"].apply(
+        lambda x: f"{x:,.2f}" if x is not None else "—"
+    )
+    display["Apertura"] = display["fecha_apertura"].apply(lambda x: (x or "")[:16])
+    display["Cierre"] = display["fecha_cierre"].dt.strftime("%Y-%m-%d %H:%M")
 
     st.dataframe(
-        display[[
-            "Apertura", "Cierre", "direccion", "Entrada", "Salida",
-            "tamano", "PnL ($)", "Resultado", "motivo_cierre",
-        ]].rename(columns={
-            "direccion":    "Dir.",
-            "tamano":       "Contratos",
-            "motivo_cierre":"Motivo",
-        }),
+        display[
+            [
+                "Apertura",
+                "Cierre",
+                "direccion",
+                "Entrada",
+                "Salida",
+                "tamano",
+                "PnL ($)",
+                "Resultado",
+                "motivo_cierre",
+            ]
+        ].rename(
+            columns={
+                "direccion": "Dir.",
+                "tamano": "Contratos",
+                "motivo_cierre": "Motivo",
+            }
+        ),
         use_container_width=True,
         hide_index=True,
     )
@@ -369,11 +416,12 @@ def render_metrics():
     est_rows = _get_trades_por_estrategia()
     if est_rows:
         from collections import defaultdict
+
         est_data: dict = defaultdict(lambda: {"ops": 0, "wins": 0, "pnl": 0.0, "horas": []})
         for estrategia, pnl_val, motivo, fecha_ap in est_rows:
             e = est_data[estrategia]
-            e["ops"]  += 1
-            e["pnl"]  += float(pnl_val or 0)
+            e["ops"] += 1
+            e["pnl"] += float(pnl_val or 0)
             if motivo == "WIN":
                 e["wins"] += 1
             try:
@@ -385,14 +433,18 @@ def render_metrics():
         est_tabla = []
         for nombre, d in sorted(est_data.items()):
             wr = d["wins"] / d["ops"] * 100 if d["ops"] > 0 else 0
-            mejor_hora = f"{max(set(d['horas']), key=d['horas'].count):02d}:xx" if d["horas"] else "—"
-            est_tabla.append({
-                "Estrategia":       nombre,
-                "Ops":              d["ops"],
-                "Win %":            f"{wr:.0f}%",
-                "PnL ($)":          f"${d['pnl']:+,.2f}",
-                "Mejor hora del día": mejor_hora,
-            })
+            mejor_hora = (
+                f"{max(set(d['horas']), key=d['horas'].count):02d}:xx" if d["horas"] else "—"
+            )
+            est_tabla.append(
+                {
+                    "Estrategia": nombre,
+                    "Ops": d["ops"],
+                    "Win %": f"{wr:.0f}%",
+                    "PnL ($)": f"${d['pnl']:+,.2f}",
+                    "Mejor hora del día": mejor_hora,
+                }
+            )
         st.dataframe(est_tabla, use_container_width=True, hide_index=True)
     else:
         st.info("Sin operaciones con estrategia registrada aún.")
@@ -410,24 +462,26 @@ def render_metrics():
         tournament = json.load(f)
 
     strategies = tournament.get("strategies", [])
-    ganadora   = tournament.get("ganadora")
+    ganadora = tournament.get("ganadora")
 
     rows = []
     for s in strategies:
         nombre = s.get("strategy", "?")
-        n_ops  = s.get("n_ops", 0)
-        wr     = s.get("win_rate", 0)
-        pf_s   = s.get("profit_factor", 0)
-        pnl_s  = s.get("pnl_total", 0)
+        n_ops = s.get("n_ops", 0)
+        wr = s.get("win_rate", 0)
+        pf_s = s.get("profit_factor", 0)
+        pnl_s = s.get("pnl_total", 0)
         estado = "✅ Válida" if n_ops >= 20 else "⚠️ Pocas ops"
-        rows.append({
-            "Estrategia":        ("🏆 " if nombre == ganadora else "") + nombre,
-            "Ops (backtest)":    n_ops,
-            "Win rate":          f"{wr:.1f}%",
-            "Profit Factor":     f"{pf_s:.2f}",
-            "PnL USD (backtest)":f"${pnl_s:+,.2f}",
-            "Estado":            estado,
-        })
+        rows.append(
+            {
+                "Estrategia": ("🏆 " if nombre == ganadora else "") + nombre,
+                "Ops (backtest)": n_ops,
+                "Win rate": f"{wr:.1f}%",
+                "Profit Factor": f"{pf_s:.2f}",
+                "PnL USD (backtest)": f"${pnl_s:+,.2f}",
+                "Estado": estado,
+            }
+        )
 
     if rows:
         st.dataframe(rows, use_container_width=True, hide_index=True)

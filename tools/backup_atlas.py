@@ -7,19 +7,21 @@ RETENCION_DIAS días para no llenar el disco.
 Uso manual:  venv\\Scripts\\python.exe tools\\backup_atlas.py
 Programado:  ejecutado a diario por el scheduler del motor (ver background_engine.py)
 """
+
 import logging
 import shutil
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 logger = logging.getLogger("ATLAS")
 
-BASE          = Path(__file__).parent.parent
-DB_PATH       = BASE / "storage" / "trading.db"
-MODEL_PATH    = BASE / "models" / "lstm_nq.keras"
-BACKUPS_DIR   = BASE / "storage" / "backups"
+BASE = Path(__file__).parent.parent
+DB_PATH = BASE / "storage" / "trading.db"
+MODEL_PATH = BASE / "models" / "lstm_nq.keras"
+BACKUPS_DIR = BASE / "storage" / "backups"
 RETENCION_DIAS = 30
 
 

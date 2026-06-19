@@ -1,28 +1,30 @@
-import sys
-import json
 import argparse
-from pathlib import Path
+import json
+import sys
 from datetime import datetime
+from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
 import pandas as pd
 import tensorflow as tf
-from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import LSTM, Dense, Dropout
-from tensorflow.keras.callbacks import EarlyStopping
 from sklearn.utils.class_weight import compute_class_weight
+from tensorflow.keras.callbacks import EarlyStopping
+from tensorflow.keras.layers import LSTM, Dense, Dropout
+from tensorflow.keras.models import Sequential
 
-from data.yfinance_loader import cargar_dataframe
-from data.features import calcular_features, WINDOW_LSTM, FEATURE_COLS
 from data.db import connect
+from data.features import WINDOW_LSTM, calcular_features
+from data.yfinance_loader import cargar_dataframe
 
-MODEL_PATH  = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
-FUTURE_WIN  = 1       # períodos adelante para la etiqueta (1h = próxima vela)
-THRESHOLD   = 0.002   # 0.2% = ~4 pts NQ: ignora ruido, solo etiqueta movimientos reales
+MODEL_PATH = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
+FUTURE_WIN = 1  # períodos adelante para la etiqueta (1h = próxima vela)
+THRESHOLD = 0.002  # 0.2% = ~4 pts NQ: ignora ruido, solo etiqueta movimientos reales
 
 
 # ── Fuente de datos ───────────────────────────────────────────────────────────
+
 
 def _cargar_desde_csv(csv_paths: list[str]) -> pd.DataFrame:
     """Carga uno o más CSVs de Databento (1m), los concatena y resamplea a 1h
@@ -48,13 +50,19 @@ def _cargar_desde_csv(csv_paths: list[str]) -> pd.DataFrame:
     print(f"  Rango total:         {df.index[0]} -> {df.index[-1]}")
 
     # Resample 1m → 1h (OHLCV)
-    df_1h = df.resample("1h").agg({
-        "open":   "first",
-        "high":   "max",
-        "low":    "min",
-        "close":  "last",
-        "volume": "sum",
-    }).dropna()
+    df_1h = (
+        df.resample("1h")
+        .agg(
+            {
+                "open": "first",
+                "high": "max",
+                "low": "min",
+                "close": "last",
+                "volume": "sum",
+            }
+        )
+        .dropna()
+    )
 
     # Eliminar horas con volumen 0 (cierre de mercado overnight vacío)
     df_1h = df_1h[df_1h["volume"] > 0]
@@ -70,6 +78,7 @@ def _cargar_desde_sqlite() -> pd.DataFrame:
 
 
 # ── Preparación de datos ─────────────────────────────────────────────────────
+
 
 def preparar_datos(csv_paths: list[str] | None = None):
     raw = _cargar_desde_csv(csv_paths) if csv_paths else _cargar_desde_sqlite()
@@ -96,16 +105,18 @@ def preparar_datos(csv_paths: list[str] | None = None):
         sys.exit(1)
 
     counts = y_raw.value_counts().to_dict()
-    total  = len(y_raw)
-    print(f"  Clase baja/plano: {counts.get(0,0):,} ({counts.get(0,0)/total:.1%})  "
-          f"sube: {counts.get(1,0):,} ({counts.get(1,0)/total:.1%})")
+    total = len(y_raw)
+    print(
+        f"  Clase baja/plano: {counts.get(0, 0):,} ({counts.get(0, 0) / total:.1%})  "
+        f"sube: {counts.get(1, 0):,} ({counts.get(1, 0) / total:.1%})"
+    )
 
     # Ventanas deslizantes
-    vals   = feats.values
+    vals = feats.values
     labels = y_raw.values
-    X, y   = [], []
+    X, y = [], []
     for i in range(WINDOW_LSTM, len(vals)):
-        X.append(vals[i - WINDOW_LSTM:i])
+        X.append(vals[i - WINDOW_LSTM : i])
         y.append(labels[i])
 
     X = np.array(X, dtype=np.float32)
@@ -113,13 +124,13 @@ def preparar_datos(csv_paths: list[str] | None = None):
     print(f"  Shape X: {X.shape}  Shape y: {y.shape}")
 
     # División temporal estricta 70 / 15 / 15
-    n       = len(X)
+    n = len(X)
     n_train = int(n * 0.70)
-    n_val   = int(n * 0.15)
+    n_val = int(n * 0.15)
 
-    X_train, y_train = X[:n_train],              y[:n_train]
-    X_val,   y_val   = X[n_train:n_train+n_val], y[n_train:n_train+n_val]
-    X_test,  y_test  = X[n_train+n_val:],        y[n_train+n_val:]
+    X_train, y_train = X[:n_train], y[:n_train]
+    X_val, y_val = X[n_train : n_train + n_val], y[n_train : n_train + n_val]
+    X_test, y_test = X[n_train + n_val :], y[n_train + n_val :]
 
     print(f"  Train: {len(X_train):,} | Val: {len(X_val):,} | Test: {len(X_test):,}")
     return X_train, y_train, X_val, y_val, X_test, y_test
@@ -127,21 +138,25 @@ def preparar_datos(csv_paths: list[str] | None = None):
 
 # ── Arquitectura ─────────────────────────────────────────────────────────────
 
+
 def construir_modelo(n_features):
     l2 = tf.keras.regularizers.l2(1e-4)
-    model = Sequential([
-        LSTM(128, return_sequences=True,
-             kernel_regularizer=l2,
-             recurrent_regularizer=l2,
-             input_shape=(WINDOW_LSTM, n_features)),
-        Dropout(0.3),
-        LSTM(64,
-             kernel_regularizer=l2,
-             recurrent_regularizer=l2),
-        Dropout(0.3),
-        Dense(32, activation="relu", kernel_regularizer=l2),
-        Dense(1,  activation="sigmoid"),
-    ])
+    model = Sequential(
+        [
+            LSTM(
+                128,
+                return_sequences=True,
+                kernel_regularizer=l2,
+                recurrent_regularizer=l2,
+                input_shape=(WINDOW_LSTM, n_features),
+            ),
+            Dropout(0.3),
+            LSTM(64, kernel_regularizer=l2, recurrent_regularizer=l2),
+            Dropout(0.3),
+            Dense(32, activation="relu", kernel_regularizer=l2),
+            Dense(1, activation="sigmoid"),
+        ]
+    )
     model.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=5e-4),
         loss="binary_crossentropy",
@@ -151,6 +166,7 @@ def construir_modelo(n_features):
 
 
 # ── Mejor accuracy activo ─────────────────────────────────────────────────────
+
 
 def _mejor_acc_actual() -> float:
     """Lee el accuracy del modelo activo desde model_versions."""
@@ -170,28 +186,32 @@ def _mejor_acc_actual() -> float:
 
 # ── Métricas en SQLite ───────────────────────────────────────────────────────
 
+
 def guardar_metricas(acc_test, acc_dir, fuente: str):
     metricas = {
-        "accuracy_test":        round(float(acc_test), 4),
-        "accuracy_direccional": round(float(acc_dir),  4),
-        "fecha_entrenamiento":  datetime.utcnow().isoformat(),
-        "fuente_datos":         fuente,
+        "accuracy_test": round(float(acc_test), 4),
+        "accuracy_direccional": round(float(acc_dir), 4),
+        "fecha_entrenamiento": datetime.utcnow().isoformat(),
+        "fuente_datos": fuente,
     }
     with connect() as conn:
-        conn.execute(
-            "UPDATE model_versions SET activo=0 WHERE agent_name='PredictionAgent'"
-        )
+        conn.execute("UPDATE model_versions SET activo=0 WHERE agent_name='PredictionAgent'")
         conn.execute(
             "INSERT INTO model_versions "
             "(agent_name, ruta_archivo, fecha_entrenamiento, metricas_json, activo) "
             "VALUES (?, ?, ?, ?, 1)",
-            ("PredictionAgent", str(MODEL_PATH),
-             datetime.utcnow().isoformat(), json.dumps(metricas)),
+            (
+                "PredictionAgent",
+                str(MODEL_PATH),
+                datetime.utcnow().isoformat(),
+                json.dumps(metricas),
+            ),
         )
     print("Metricas guardadas en model_versions.")
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────
+
 
 def main():
     parser = argparse.ArgumentParser(description="Entrena LSTM para predicción NQ")
@@ -200,7 +220,7 @@ def main():
         type=str,
         nargs="+",
         default=None,
-        help="Ruta(s) a CSV(s) de Databento (ohlcv-1m). Si no se pasa, usa SQLite."
+        help="Ruta(s) a CSV(s) de Databento (ohlcv-1m). Si no se pasa, usa SQLite.",
     )
     args = parser.parse_args()
 
@@ -228,14 +248,14 @@ def main():
         verbose=1,
     )
 
-    cw_vals = compute_class_weight("balanced", classes=np.array([0, 1]),
-                                    y=y_train.astype(int))
+    cw_vals = compute_class_weight("balanced", classes=np.array([0, 1]), y=y_train.astype(int))
     cw_dict = {0: float(cw_vals[0]), 1: float(cw_vals[1])}
     print(f"\nClass weights: DOWN={cw_dict[0]:.3f}  UP={cw_dict[1]:.3f}")
 
     print("Entrenando (max 150 epochs, EarlyStopping patience=20)...")
     model.fit(
-        X_train, y_train,
+        X_train,
+        y_train,
         validation_data=(X_val, y_val),
         epochs=150,
         batch_size=128,
@@ -246,20 +266,20 @@ def main():
 
     # Evaluación
     _, acc_test = model.evaluate(X_test, y_test, verbose=0)
-    y_pred      = (model.predict(X_test, verbose=0) > 0.5).astype(int).flatten()
-    acc_dir     = float(np.mean(y_pred == y_test.astype(int)))
+    y_pred = (model.predict(X_test, verbose=0) > 0.5).astype(int).flatten()
+    acc_dir = float(np.mean(y_pred == y_test.astype(int)))
 
     ACC_ANTERIOR = _mejor_acc_actual()
     delta = acc_test - ACC_ANTERIOR
     signo = "+" if delta >= 0 else ""
 
-    print(f"\n{'='*55}")
+    print(f"\n{'=' * 55}")
     print(f"  Accuracy en test      : {acc_test:.4f}  ({acc_test:.1%})")
     print(f"  Accuracy direccional  : {acc_dir:.4f}  ({acc_dir:.1%})")
     print(f"  Mejor modelo activo   : {ACC_ANTERIOR:.4f}  ({ACC_ANTERIOR:.1%})")
     print(f"  Diferencia            : {signo}{delta:.4f}  ({signo}{delta:.1%})")
     print(f"  Fuente datos          : {fuente}")
-    print(f"{'='*55}")
+    print(f"{'=' * 55}")
 
     MODEL_PATH.parent.mkdir(exist_ok=True)
     if acc_test > ACC_ANTERIOR:
@@ -269,7 +289,7 @@ def main():
         guardar_metricas(acc_test, acc_dir, fuente)
     else:
         print(f"  SIN MEJORA: modelo actual ({ACC_ANTERIOR:.1%}) se mantiene.")
-        print(f"  Nuevo modelo NO guardado en disco.")
+        print("  Nuevo modelo NO guardado en disco.")
 
 
 if __name__ == "__main__":

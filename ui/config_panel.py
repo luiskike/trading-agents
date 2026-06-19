@@ -1,31 +1,33 @@
 """Pestaña Configuración — panel centralizado que guarda en config.yaml."""
+
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import yaml
 import streamlit as st
+import yaml
 
 CONFIG_PATH = Path(__file__).parent.parent / "config.yaml"
 
 DEFAULTS = {
     "atlas": {
-        "capital_autonomo":   10000,
-        "max_ops_dia":        3,
+        "capital_autonomo": 10000,
+        "max_ops_dia": 3,
         "drawdown_limite_pct": 3,
-        "confianza_minima":   60,
-        "hora_inicio":        "08:30",
-        "hora_fin":           "15:00",
+        "confianza_minima": 60,
+        "hora_inicio": "08:30",
+        "hora_fin": "15:00",
     },
     "modelos": {
         "frecuencia_reentrenamiento": "semanal",
-        "min_ops_reentrenar":         20,
+        "min_ops_reentrenar": 20,
     },
     "notificaciones": {
-        "senales":       True,
-        "ops_cerradas":  True,
+        "senales": True,
+        "ops_cerradas": True,
         "modelo_update": True,
-        "mercado_open":  True,
+        "mercado_open": True,
     },
     "sistema": {
         "intervalo_actualizacion": 60,
@@ -62,24 +64,28 @@ def render_config_panel():
         with col1:
             capital = st.number_input(
                 "Capital para paper trading ($)",
-                min_value=1_000, max_value=1_000_000,
+                min_value=1_000,
+                max_value=1_000_000,
                 value=int(_get(cfg, "atlas", "capital_autonomo")),
                 step=1_000,
             )
             max_ops = st.slider(
                 "Máximo de operaciones diarias",
-                min_value=1, max_value=5,
+                min_value=1,
+                max_value=5,
                 value=int(_get(cfg, "atlas", "max_ops_dia")),
             )
             drawdown_pct = st.slider(
                 "Límite de drawdown diario (%)",
-                min_value=1, max_value=5,
+                min_value=1,
+                max_value=5,
                 value=int(_get(cfg, "atlas", "drawdown_limite_pct")),
             )
         with col2:
             confianza = st.slider(
                 "Confianza mínima para entrar (%)",
-                min_value=50, max_value=80,
+                min_value=50,
+                max_value=80,
                 value=int(_get(cfg, "atlas", "confianza_minima")),
             )
             hora_inicio = st.text_input(
@@ -91,12 +97,12 @@ def render_config_panel():
                 value=str(_get(cfg, "atlas", "hora_fin")),
             )
         cambios["atlas"] = {
-            "capital_autonomo":    capital,
-            "max_ops_dia":         max_ops,
+            "capital_autonomo": capital,
+            "max_ops_dia": max_ops,
             "drawdown_limite_pct": drawdown_pct,
-            "confianza_minima":    confianza,
-            "hora_inicio":         hora_inicio,
-            "hora_fin":            hora_fin,
+            "confianza_minima": confianza,
+            "hora_inicio": hora_inicio,
+            "hora_fin": hora_fin,
         }
 
     # ── Sección Modelos ───────────────────────────────────────────────────────
@@ -111,21 +117,24 @@ def render_config_panel():
             )
             min_ops = st.number_input(
                 "Mínimo de operaciones para reentrenar",
-                min_value=10, max_value=50,
+                min_value=10,
+                max_value=50,
                 value=int(_get(cfg, "modelos", "min_ops_reentrenar")),
                 step=5,
             )
         with col4:
             # Info del modelo activo
             from data.db import connect
+
             with connect() as conn:
                 row = conn.execute(
                     "SELECT ruta_archivo, fecha_entrenamiento FROM model_versions "
                     "WHERE activo=1 ORDER BY id DESC LIMIT 1"
                 ).fetchone()
             if row:
-                st.info(f"**Modelo activo:** `{Path(row[0]).name}`  \n"
-                        f"Entrenado: {(row[1] or '—')[:19]}")
+                st.info(
+                    f"**Modelo activo:** `{Path(row[0]).name}`  \nEntrenado: {(row[1] or '—')[:19]}"
+                )
                 if st.button("🔄 Revertir modelo anterior"):
                     with connect() as conn:
                         rows_v = conn.execute(
@@ -135,7 +144,9 @@ def render_config_panel():
                         prev_id = rows_v[1][0]
                         with connect() as conn:
                             conn.execute("UPDATE model_versions SET activo=0")
-                            conn.execute("UPDATE model_versions SET activo=1 WHERE id=?", (prev_id,))
+                            conn.execute(
+                                "UPDATE model_versions SET activo=1 WHERE id=?", (prev_id,)
+                            )
                         st.success("Modelo anterior restaurado.")
                     else:
                         st.warning("No hay modelo anterior disponible.")
@@ -143,13 +154,12 @@ def render_config_panel():
                 st.warning("Sin modelo activo registrado en la base de datos.")
         cambios["modelos"] = {
             "frecuencia_reentrenamiento": frecuencia,
-            "min_ops_reentrenar":         int(min_ops),
+            "min_ops_reentrenar": int(min_ops),
         }
 
     # ── Sección Notificaciones ────────────────────────────────────────────────
     st.subheader("🔔 Notificaciones de escritorio")
     with st.container(border=True):
-        not_cfg = _get(cfg, "notificaciones", "senales")
         col5, col6 = st.columns(2)
         with col5:
             n_senales = st.toggle(
@@ -170,10 +180,10 @@ def render_config_panel():
                 value=bool(_get(cfg, "notificaciones", "mercado_open")),
             )
         cambios["notificaciones"] = {
-            "senales":       n_senales,
-            "ops_cerradas":  n_ops,
+            "senales": n_senales,
+            "ops_cerradas": n_ops,
             "modelo_update": n_modelo,
-            "mercado_open":  n_mercado,
+            "mercado_open": n_mercado,
         }
 
     # ── Sección Sistema ───────────────────────────────────────────────────────
@@ -182,9 +192,9 @@ def render_config_panel():
         intervalo = st.selectbox(
             "Frecuencia de actualización del dashboard",
             options=[30, 60, 120, 300],
-            index=[30, 60, 120, 300].index(
-                int(_get(cfg, "sistema", "intervalo_actualizacion"))
-            ) if int(_get(cfg, "sistema", "intervalo_actualizacion")) in [30, 60, 120, 300] else 1,
+            index=[30, 60, 120, 300].index(int(_get(cfg, "sistema", "intervalo_actualizacion")))
+            if int(_get(cfg, "sistema", "intervalo_actualizacion")) in [30, 60, 120, 300]
+            else 1,
             format_func=lambda x: f"Cada {x} segundos",
         )
         cambios["sistema"] = {"intervalo_actualizacion": intervalo}
@@ -202,7 +212,9 @@ def render_config_panel():
                 cfg_actual[seccion].update(valores)
             # Mantener secciones existentes (trading, datos, etc.)
             _guardar_config(cfg_actual)
-            st.success("Configuración guardada en `config.yaml`. Reinicia el motor para aplicar cambios.")
+            st.success(
+                "Configuración guardada en `config.yaml`. Reinicia el motor para aplicar cambios."
+            )
 
     with col_reset:
         if st.button("↩ Restaurar defaults", use_container_width=True):

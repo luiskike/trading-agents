@@ -1,22 +1,22 @@
-import sys
 import json
-import shutil
-from pathlib import Path
+import sys
 from datetime import datetime
+from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
 from apscheduler.schedulers.blocking import BlockingScheduler
 
-from data.yfinance_loader import cargar_dataframe
-from data.features import calcular_features, WINDOW_LSTM
 from data.db import connect
+from data.features import WINDOW_LSTM, calcular_features
+from data.yfinance_loader import cargar_dataframe
 
-MODEL_PATH    = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
-ARCHIVE_DIR   = Path(__file__).parent.parent / "models" / "archive"
-FUTURE_WIN    = 1
-THRESHOLD     = 0.0   # dirección pura: cualquier subida = 1
-MIN_TRADES    = 20
+MODEL_PATH = Path(__file__).parent.parent / "models" / "lstm_nq.keras"
+ARCHIVE_DIR = Path(__file__).parent.parent / "models" / "archive"
+FUTURE_WIN = 1
+THRESHOLD = 0.0  # dirección pura: cualquier subida = 1
+MIN_TRADES = 20
 
 
 def _acc_modelo_activo() -> float:
@@ -60,41 +60,45 @@ def _preparar_datos_enriquecidos():
 
 def _construir_y_entrenar(X_train, y_train, X_val, y_val, n_features):
     import tensorflow as tf
-    from tensorflow.keras.models import Sequential
-    from tensorflow.keras.layers import LSTM, Dense, Dropout
-    from tensorflow.keras.callbacks import EarlyStopping
     from sklearn.utils.class_weight import compute_class_weight
+    from tensorflow.keras.callbacks import EarlyStopping
+    from tensorflow.keras.layers import LSTM, Dense, Dropout
+    from tensorflow.keras.models import Sequential
 
     # Corregir bias hacia HOLD: ponderar clases inversamente a su frecuencia
-    cw_vals = compute_class_weight("balanced", classes=np.array([0, 1]),
-                                   y=y_train.astype(int))
+    cw_vals = compute_class_weight("balanced", classes=np.array([0, 1]), y=y_train.astype(int))
     cw_dict = {0: float(cw_vals[0]), 1: float(cw_vals[1])}
     print(f"  Class weights: DOWN={cw_dict[0]:.3f}  UP={cw_dict[1]:.3f}")
 
     l2 = tf.keras.regularizers.l2(1e-4)
-    model = Sequential([
-        LSTM(64, return_sequences=True,
-             kernel_regularizer=l2,
-             recurrent_regularizer=l2,
-             input_shape=(WINDOW_LSTM, n_features)),
-        Dropout(0.35),
-        LSTM(32,
-             kernel_regularizer=l2,
-             recurrent_regularizer=l2),
-        Dropout(0.35),
-        Dense(16, activation="relu", kernel_regularizer=l2),
-        Dense(1,  activation="sigmoid"),
-    ])
+    model = Sequential(
+        [
+            LSTM(
+                64,
+                return_sequences=True,
+                kernel_regularizer=l2,
+                recurrent_regularizer=l2,
+                input_shape=(WINDOW_LSTM, n_features),
+            ),
+            Dropout(0.35),
+            LSTM(32, kernel_regularizer=l2, recurrent_regularizer=l2),
+            Dropout(0.35),
+            Dense(16, activation="relu", kernel_regularizer=l2),
+            Dense(1, activation="sigmoid"),
+        ]
+    )
     model.compile(optimizer="adam", loss="binary_crossentropy", metrics=["accuracy"])
 
     model.fit(
-        X_train, y_train,
+        X_train,
+        y_train,
         validation_data=(X_val, y_val),
         epochs=100,
         batch_size=64,
         class_weight=cw_dict,
-        callbacks=[EarlyStopping(monitor="val_loss", patience=15,
-                                 restore_best_weights=True, verbose=0)],
+        callbacks=[
+            EarlyStopping(monitor="val_loss", patience=15, restore_best_weights=True, verbose=0)
+        ],
         verbose=0,
     )
     return model
@@ -102,27 +106,24 @@ def _construir_y_entrenar(X_train, y_train, X_val, y_val, n_features):
 
 def _guardar_version(ruta: str, acc: float, activo: int):
     metricas = {
-        "accuracy_test":       round(acc, 4),
+        "accuracy_test": round(acc, 4),
         "fecha_entrenamiento": datetime.utcnow().isoformat(),
     }
     with connect() as conn:
         if activo:
-            conn.execute(
-                "UPDATE model_versions SET activo=0 WHERE agent_name='PredictionAgent'"
-            )
+            conn.execute("UPDATE model_versions SET activo=0 WHERE agent_name='PredictionAgent'")
         conn.execute(
             "INSERT INTO model_versions "
             "(agent_name, ruta_archivo, fecha_entrenamiento, metricas_json, activo) "
             "VALUES (?, ?, ?, ?, ?)",
-            ("PredictionAgent", ruta,
-             datetime.utcnow().isoformat(), json.dumps(metricas), activo),
+            ("PredictionAgent", ruta, datetime.utcnow().isoformat(), json.dumps(metricas), activo),
         )
 
 
 def reentrenar_modelos():
-    print(f"\n{'='*55}")
+    print(f"\n{'=' * 55}")
     print(f"REENTRENAMIENTO — {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print(f"{'='*55}")
+    print(f"{'=' * 55}")
 
     n_trades = _contar_trades_cerrados()
     print(f"Operaciones cerradas en DB: {n_trades}")
@@ -141,18 +142,18 @@ def reentrenar_modelos():
 
     X, y = [], []
     for i in range(WINDOW_LSTM, len(vals)):
-        X.append(vals[i - WINDOW_LSTM:i])
+        X.append(vals[i - WINDOW_LSTM : i])
         y.append(labels[i])
     X = np.array(X, dtype=np.float32)
     y = np.array(y, dtype=np.float32)
 
-    n       = len(X)
+    n = len(X)
     n_train = int(n * 0.70)
-    n_val   = int(n * 0.15)
+    n_val = int(n * 0.15)
 
-    X_train, y_train = X[:n_train],              y[:n_train]
-    X_val,   y_val   = X[n_train:n_train+n_val], y[n_train:n_train+n_val]
-    X_test,  y_test  = X[n_train+n_val:],        y[n_train+n_val:]
+    X_train, y_train = X[:n_train], y[:n_train]
+    X_val, y_val = X[n_train : n_train + n_val], y[n_train : n_train + n_val]
+    X_test, y_test = X[n_train + n_val :], y[n_train + n_val :]
 
     print(f"  Train: {len(X_train)} | Val: {len(X_val)} | Test: {len(X_test)}")
     print("Entrenando nuevo modelo...")
@@ -179,12 +180,12 @@ def reentrenar_modelos():
         resultado = "archivado"
 
     resumen = {
-        "status":         "completado",
-        "resultado":      resultado,
-        "acc_anterior":   round(acc_anterior, 4),
-        "acc_nueva":      round(acc_nueva, 4),
-        "diferencia":     round(acc_nueva - acc_anterior, 4),
-        "timestamp":      datetime.utcnow().isoformat(),
+        "status": "completado",
+        "resultado": resultado,
+        "acc_anterior": round(acc_anterior, 4),
+        "acc_nueva": round(acc_nueva, 4),
+        "diferencia": round(acc_nueva - acc_anterior, 4),
+        "timestamp": datetime.utcnow().isoformat(),
     }
     print(f"\nResumen: {json.dumps(resumen, indent=2)}")
     return resumen
@@ -209,6 +210,7 @@ def programar_reentrenamiento():
 
 if __name__ == "__main__":
     import sys
+
     if len(sys.argv) > 1 and sys.argv[1] == "--ahora":
         reentrenar_modelos()
     else:

@@ -10,11 +10,12 @@ Idempotente: guarda el último hash registrado en storage/cambios_state.json
 y solo añade commits nuevos. Pensado para correr a diario desde el scheduler
 y poderse lanzar a mano (backfill completo en la primera corrida).
 """
+
 import json
 import logging
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -23,8 +24,8 @@ import yaml
 
 logger = logging.getLogger("ATLAS")
 
-_REPO       = Path(__file__).parent.parent
-_CFG_PATH   = _REPO / "config.yaml"
+_REPO = Path(__file__).parent.parent
+_CFG_PATH = _REPO / "config.yaml"
 _STATE_PATH = _REPO / "storage" / "cambios_state.json"
 _MAX_ARCHIVOS_LISTADOS = 8
 
@@ -42,7 +43,10 @@ def _vault_path() -> Path | None:
 def _git(*args) -> str:
     out = subprocess.run(
         ["git", "-C", str(_REPO), *args],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
     )
     if out.returncode != 0:
@@ -70,8 +74,7 @@ def _commits_nuevos(desde_hash: str | None) -> list[dict]:
         raw = _git("log", "--reverse", f"--format={sep}%h|%cI|%s", rango)
     except RuntimeError as exc:
         # desde_hash puede no existir tras un rebase/clone — backfill completo
-        logger.warning("registrar_cambios: rango %s falló (%s) — log completo",
-                       rango, exc)
+        logger.warning("registrar_cambios: rango %s falló (%s) — log completo", rango, exc)
         raw = _git("log", "--reverse", f"--format={sep}%h|%cI|%s", "HEAD")
     commits = []
     for bloque in raw.split(sep):
@@ -80,12 +83,14 @@ def _commits_nuevos(desde_hash: str | None) -> list[dict]:
             continue
         hash_, fecha_iso, asunto = bloque.split("|", 2)
         archivos = _git("show", "--name-only", "--format=", hash_).split()
-        commits.append({
-            "hash":     hash_,
-            "fecha":    fecha_iso[:10],
-            "asunto":   asunto.strip(),
-            "archivos": archivos,
-        })
+        commits.append(
+            {
+                "hash": hash_,
+                "fecha": fecha_iso[:10],
+                "asunto": asunto.strip(),
+                "archivos": archivos,
+            }
+        )
     return commits
 
 
@@ -93,6 +98,7 @@ def _snapshot_rendimiento() -> str:
     """Línea con el estado acumulado de trades al momento de registrar."""
     try:
         from data.db import connect
+
         with connect() as conn:
             n, wins, gw, gl = conn.execute(
                 "SELECT COUNT(*), SUM(pnl > 0), "
@@ -117,7 +123,7 @@ def registrar() -> int:
         logger.info("registrar_cambios: vault Obsidian inactivo")
         return 0
 
-    estado  = _leer_estado()
+    estado = _leer_estado()
     commits = _commits_nuevos(estado.get("ultimo_hash"))
     if not commits:
         return 0
@@ -134,12 +140,15 @@ def registrar() -> int:
             encoding="utf-8",
         )
 
-    hoy = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    hoy = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     lineas = [f"\n## Registrado {hoy} — {_snapshot_rendimiento()}\n"]
     for c in commits:
         archivos = c["archivos"][:_MAX_ARCHIVOS_LISTADOS]
-        extra = (f" (+{len(c['archivos']) - len(archivos)} más)"
-                 if len(c["archivos"]) > len(archivos) else "")
+        extra = (
+            f" (+{len(c['archivos']) - len(archivos)} más)"
+            if len(c["archivos"]) > len(archivos)
+            else ""
+        )
         lineas.append(f"### {c['fecha']} `{c['hash']}` — {c['asunto']}")
         if archivos:
             lineas.append(f"- Archivos: {', '.join(archivos)}{extra}")
@@ -148,13 +157,17 @@ def registrar() -> int:
     with destino.open("a", encoding="utf-8") as f:
         f.write("\n".join(lineas))
 
-    _guardar_estado({
-        "ultimo_hash": commits[-1]["hash"],
-        "actualizado": hoy,
-    })
-    logger.info("registrar_cambios: %d commits registrados en "
-                "Wiki/cambios-del-sistema.md (hasta %s)",
-                len(commits), commits[-1]["hash"])
+    _guardar_estado(
+        {
+            "ultimo_hash": commits[-1]["hash"],
+            "actualizado": hoy,
+        }
+    )
+    logger.info(
+        "registrar_cambios: %d commits registrados en Wiki/cambios-del-sistema.md (hasta %s)",
+        len(commits),
+        commits[-1]["hash"],
+    )
     return len(commits)
 
 

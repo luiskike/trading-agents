@@ -1,8 +1,9 @@
-import sys
 import json
+import sys
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from data.db import connect, insertar_output_agente
@@ -30,7 +31,7 @@ class AgentBase(ABC):
             row = conn.execute(
                 "SELECT timestamp, output_json, confidence "
                 "FROM agent_outputs WHERE agent_name=? ORDER BY timestamp DESC LIMIT 1",
-                (self.name,)
+                (self.name,),
             ).fetchone()
         if row:
             return {

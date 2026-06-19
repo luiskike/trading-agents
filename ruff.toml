@@ -14,6 +14,8 @@ ignore = [
     "B008",   # llamadas en defaults (común en argparse/streamlit)
     "E701",   # varias sentencias en una línea (:) — estilo compacto deliberado
     "E702",   # varias sentencias en una línea (;) — estilo compacto deliberado
+    "E402",   # import tras sys.path.insert(...) — patrón intencional del proyecto
+    "E731",   # asignar lambda (p.ej. `hold = lambda r: {...}`) — estilo compacto deliberado
 ]
 
 [lint.per-file-ignores]
