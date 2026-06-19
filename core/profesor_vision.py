@@ -10,7 +10,9 @@ Requiere:
   - ANTHROPIC_API_KEY en el entorno o en .env  (la API de Claude SÍ cuesta dinero por uso;
     por eso es OPT-IN y no se llama sola).
 
-CLI: python -m core.profesor_vision ruta/al/grafico.png
+CLI:
+  python -m core.profesor_vision ruta/al/grafico.png   # analiza un archivo
+  python -m core.profesor_vision --pantalla            # captura y analiza tu pantalla
 """
 
 import base64
@@ -80,18 +82,61 @@ class ProfesorVision:
         return bool(self._key)
 
     def analizar_grafico(self, ruta_imagen: str, contexto_extra: str = "") -> str:
-        """Mira la imagen del gráfico y devuelve la lección. NO predice."""
+        """Mira la imagen de un ARCHIVO de gráfico y devuelve la lección. NO predice."""
         if not self._key:
-            return (
-                "⚠️ Falta ANTHROPIC_API_KEY (en .env o entorno). Esta función usa visión de "
-                "Claude, que cuesta por uso, por eso es opt-in. Añade tu clave para activarla."
-            )
+            return self._falta_key()
         p = Path(ruta_imagen)
         if not p.exists():
             return f"⚠️ No encuentro la imagen: {ruta_imagen}"
         media = _MEDIA.get(p.suffix.lower())
         if not media:
             return f"⚠️ Formato no soportado ({p.suffix}). Usa PNG, JPG, GIF o WEBP."
+        return self._analizar_bytes(p.read_bytes(), media, contexto_extra)
+
+    @staticmethod
+    def capturar_pantalla() -> bytes:
+        """Captura la pantalla completa (monitor primario) y la devuelve como PNG.
+        Lanza RuntimeError si Pillow/ImageGrab no está disponible."""
+        try:
+            import io
+
+            from PIL import ImageGrab
+        except ImportError as e:
+            raise RuntimeError("Falta Pillow para capturar pantalla (pip install pillow).") from e
+        img = ImageGrab.grab()  # monitor primario; multi-monitor: grab(all_screens=True)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    def analizar_pantalla(self, contexto_extra: str = "") -> str:
+        """Captura TU pantalla completa en vivo y enseña a leer el gráfico que tengas
+        abierto. NO predice. Devuelve la lección (o un aviso si falta clave/Pillow)."""
+        if not self._key:
+            return self._falta_key()
+        try:
+            img_bytes = self.capturar_pantalla()
+        except RuntimeError as e:
+            return f"⚠️ {e}"
+        return self._analizar_bytes(img_bytes, "image/png", contexto_extra, fuente="🖥️ pantalla")
+
+    def analizar_imagen_bytes(self, img_bytes: bytes, contexto_extra: str = "") -> str:
+        """Analiza una captura PNG ya tomada (bytes). Lo usa la app de escritorio, que
+        oculta su propia ventana antes de capturar la pantalla."""
+        if not self._key:
+            return self._falta_key()
+        return self._analizar_bytes(img_bytes, "image/png", contexto_extra, fuente="🖥️ pantalla")
+
+    @staticmethod
+    def _falta_key() -> str:
+        return (
+            "⚠️ Falta ANTHROPIC_API_KEY (en .env o entorno). Esta función usa visión de "
+            "Claude, que cuesta por uso, por eso es opt-in. Añade tu clave para activarla."
+        )
+
+    def _analizar_bytes(
+        self, img_bytes: bytes, media: str, contexto_extra: str = "", fuente: str = "📷 gráfico"
+    ) -> str:
+        """Núcleo: manda la imagen (en bytes) a la visión de Claude y devuelve la lección."""
         try:
             import anthropic
         except ImportError:
@@ -99,8 +144,7 @@ class ProfesorVision:
                 "⚠️ Falta el SDK: instala con  pip install anthropic  "
                 "(en tu venv) y vuelve a intentar."
             )
-
-        data = base64.standard_b64encode(p.read_bytes()).decode("utf-8")
+        data = base64.standard_b64encode(img_bytes).decode("utf-8")
         texto = _PROMPT + (f"\n\nContexto que te doy: {contexto_extra}" if contexto_extra else "")
         try:
             client = anthropic.Anthropic(api_key=self._key)
@@ -130,15 +174,19 @@ class ProfesorVision:
 
         partes = [b.text for b in resp.content if getattr(b, "type", "") == "text"]
         leccion = "\n".join(partes).strip() or "(sin contenido)"
-        return f"📷 Lectura del gráfico (enseñanza, NO señal):\n\n{leccion}"
+        return f"{fuente} — lectura (enseñanza, NO señal):\n\n{leccion}"
 
 
 def main():
     if len(sys.argv) < 2:
         print("Uso: python -m core.profesor_vision ruta/al/grafico.png")
+        print("     python -m core.profesor_vision --pantalla")
         return
     pv = ProfesorVision()
-    print(pv.analizar_grafico(sys.argv[1], " ".join(sys.argv[2:])))
+    if sys.argv[1] in ("--pantalla", "-p"):
+        print(pv.analizar_pantalla(" ".join(sys.argv[2:])))
+    else:
+        print(pv.analizar_grafico(sys.argv[1], " ".join(sys.argv[2:])))
 
 
 if __name__ == "__main__":

@@ -181,6 +181,15 @@ class ProfesorApp:
             fg=FG,
             relief="flat",
             font=("Segoe UI", 8),
+        ).pack(fill="x", padx=6, pady=(0, 3))
+        tk.Button(
+            ev,
+            text="🖥️ Analiza mi pantalla ahora (lee lo que veo)",
+            command=self.on_pantalla,
+            bg="#1f6feb",
+            fg="#ffffff",
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
         ).pack(fill="x", padx=6, pady=(0, 5))
 
         # ── área de respuesta ──
@@ -285,6 +294,37 @@ class ProfesorApp:
         self._append_resp(txt)
         if self.tg_var.get():
             send_telegram(txt)
+
+    def on_pantalla(self):
+        """Captura la pantalla completa y se la pasa al profesor para que enseñe a leerla.
+        Oculta esta ventana antes de capturar para no salir en la foto."""
+        if not self.vision.disponible:
+            messagebox.showinfo(
+                "Falta API key",
+                "Para analizar tu pantalla necesitas ANTHROPIC_API_KEY en .env "
+                "(usa visión de Claude, que cuesta por uso). Es opcional.",
+            )
+            return
+        ctx = self.tesis_var.get().strip()  # reutiliza la tesis como contexto opcional
+        self._append_resp("🖥️ Capturando tu pantalla y analizando… (puede tardar unos segundos)")
+        self.root.withdraw()  # ocúltate para no aparecer en la captura
+        # da ~150ms a que el sistema borre la ventana antes de capturar
+        self.root.after(150, lambda: self._capturar_y_analizar(ctx))
+
+    def _capturar_y_analizar(self, ctx):
+        try:
+            img_bytes = self.vision.capturar_pantalla()
+        except Exception as exc:
+            self.root.deiconify()
+            self._append_resp(f"⚠️ No se pudo capturar la pantalla: {exc}")
+            return
+        self.root.deiconify()  # vuelve a mostrar la ventana ya capturada
+
+        def _trabajo():
+            txt = self.vision.analizar_imagen_bytes(img_bytes, ctx)
+            self.root.after(0, lambda: self._mostrar_foto(txt))
+
+        threading.Thread(target=_trabajo, daemon=True).start()
 
     def on_revisar(self):
         revs = self.prof.revisar_decisiones()
