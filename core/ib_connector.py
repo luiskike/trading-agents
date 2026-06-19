@@ -1,4 +1,16 @@
-"""IBConnector — interfaz con Interactive Brokers via ib_insync."""
+"""IBConnector — interfaz con Interactive Brokers via ib_insync.
+
+ib_insync (igual que ib_async) NO es seguro de usar desde varios hilos: el objeto IB
+se liga al event loop del hilo que lo construye/conecta, y llamarlo desde otro hilo con
+un loop distinto CUELGA (p.ej. reqContractDetails no retorna nunca). Esto rompía el
+feed de precio: el hilo daemon de precio creaba su propio loop y se colgaba, así que
+precio_cache jamás se poblaba y ATLAS caía a yfinance.
+
+Solución: un único hilo dedicado ("IB-loop") es dueño del event loop y de la conexión.
+TODA llamada IB se serializa sobre ese loop con asyncio.run_coroutine_threadsafe. Los
+hilos externos (scheduler, etc.) solo envían trabajo a ese loop y esperan el resultado.
+El precio se actualiza con una task de polling que corre dentro del loop.
+"""
 
 import asyncio
 import logging
@@ -15,20 +27,11 @@ from ib_insync import IB, Future, MarketOrder
 
 logger = logging.getLogger("ATLAS")
 
-
-def _ensure_event_loop() -> None:
-    """ib_insync requiere un event loop en el thread llamante.
-    En threads no-principales Python 3.10+ no hay loop por defecto."""
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            raise RuntimeError("loop closed")
-    except RuntimeError:
-        asyncio.set_event_loop(asyncio.new_event_loop())
+_TIMEOUT = 15  # s máx. para una llamada IB marshalada al loop
 
 
 class IBConnector:
-    """Conector a IB Gateway / TWS para paper o live trading."""
+    """Conector a IB Gateway / TWS para paper o live trading (thread-safe)."""
 
     def __init__(
         self,
@@ -37,56 +40,75 @@ class IBConnector:
         client_id: int | None = None,
         cuenta: str = "",
     ):
-        self._ib = IB()
         self._host = host
         self._puerto = puerto
         # clientId dinámico basado en PID: cada proceso obtiene un ID único (1-999)
         self._client_id = client_id if client_id is not None else (os.getpid() % 999 + 1)
         self._cuenta = cuenta
         self._contratos: dict[str, object] = {}  # caché symbol → contrato calificado
-        self._precio_cache: float | None = None  # actualizado por el hilo dedicado
-        self._hilo_precio: threading.Thread | None = None
+        self._precio_cache: float | None = None  # poblado por la task de polling en el loop
+        self._ib: IB | None = None  # creado DENTRO del hilo IB (se liga a su loop)
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._ib_thread: threading.Thread | None = None
+        self._loop_listo = threading.Event()
+
+    # ── Hilo dueño del event loop ───────────────────────────────────────────────
+
+    def _run_ib_loop(self) -> None:
+        """Corre en el hilo IB-loop: crea el loop y el objeto IB (que se liga a este
+        loop) y procesa eventos para siempre."""
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._loop = loop
+        self._ib = IB()
+        self._loop_listo.set()
+        loop.run_forever()
+
+    def _submit(self, coro, timeout: float = _TIMEOUT):
+        """Ejecuta una corrutina en el loop del hilo IB y espera el resultado.
+        Seguro de llamar desde cualquier hilo EXCEPTO el propio hilo IB."""
+        if self._loop is None:
+            raise RuntimeError("IBConnector: loop no iniciado")
+        fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        return fut.result(timeout=timeout)
 
     # ── Conexión ──────────────────────────────────────────────────────────────
 
     def conectar(self, reintentos: int = 2, espera_retry: int = 18) -> bool:
-        """Conecta a IB Gateway y arranca el hilo de precio persistente.
-        Si clientId está en uso (Error 326), reintenta hasta `reintentos` veces
-        esperando `espera_retry` segundos — IB tarda ~15s en liberar la conexión."""
+        """Arranca el hilo IB-loop, conecta a IB Gateway y deja corriendo la
+        suscripción de precio. Si clientId está en uso (Error 326), reintenta."""
         import time
 
-        _ensure_event_loop()
+        if self._ib_thread is None or not self._ib_thread.is_alive():
+            self._ib_thread = threading.Thread(
+                target=self._run_ib_loop, daemon=True, name="IB-loop"
+            )
+            self._ib_thread.start()
+            if not self._loop_listo.wait(timeout=5):
+                logger.error("IBConnector: el hilo IB-loop no arrancó")
+                return False
+
         for intento in range(1, reintentos + 2):  # +2: intento base + reintentos
             try:
-                self._ib.connect(
-                    self._host,
-                    self._puerto,
-                    clientId=self._client_id,
-                    timeout=10,
-                    readonly=False,
+                self._submit(
+                    self._ib.connectAsync(
+                        self._host,
+                        self._puerto,
+                        clientId=self._client_id,
+                        timeout=10,
+                        readonly=False,
+                    ),
+                    timeout=20,
                 )
-                self._ib.reqMarketDataType(3)  # datos diferidos sin suscripción de mercado
-                cuentas = self._ib.managedAccounts()
-                if not self._cuenta and cuentas:
-                    self._cuenta = cuentas[0]
+                self._submit(self._post_connect("MNQ"))
                 logger.info(
                     "IBConnector: conectado %s:%s cuenta=%s", self._host, self._puerto, self._cuenta
                 )
-
-                # Hilo daemon: suscripción persistente — nunca cancela, precio siempre fresco
-                self._hilo_precio = threading.Thread(
-                    target=self._hilo_precio_loop,
-                    args=("MNQ",),
-                    daemon=True,
-                    name="IB-precio",
-                )
-                self._hilo_precio.start()
                 return True
-
             except Exception as exc:
                 msg = str(exc)
-                # Error 326 = clientId en uso — IB Gateway aún no liberó la conexión anterior
-                if "326" in msg or "clientId" in msg.lower() or "already in use" in msg.lower():
+                # Error 326 = clientId en uso — IB aún no liberó la conexión anterior
+                if "326" in msg or "clientid" in msg.lower() or "already in use" in msg.lower():
                     if intento <= reintentos:
                         logger.warning(
                             "IBConnector: clientId %d en uso, reintentando en %ds "
@@ -96,38 +118,90 @@ class IBConnector:
                             intento,
                             reintentos,
                         )
-                        self._ib = IB()  # nuevo objeto limpio para el retry
+                        try:
+                            self._submit(self._reset_ib())  # IB limpio para el retry
+                        except Exception:
+                            pass
                         time.sleep(espera_retry)
                         continue
                 logger.error("IBConnector.conectar: %s", exc)
                 return False
-        return False  # todos los reintentos agotados
+        return False  # reintentos agotados
+
+    async def _reset_ib(self) -> None:
+        self._ib = IB()
+
+    async def _post_connect(self, symbol: str) -> None:
+        """En el loop IB: tipo de datos diferidos, cuenta y suscripción persistente
+        de precio (con task de polling que actualiza precio_cache)."""
+        self._ib.reqMarketDataType(3)  # datos diferidos sin suscripción de mercado
+        cuentas = self._ib.managedAccounts()
+        if not self._cuenta and cuentas:
+            self._cuenta = cuentas[0]
+        contrato = await self._front_month_async(symbol)
+        ticker = self._ib.reqMktData(contrato, "", False, False)
+        logger.info("IBConnector: suscripcion persistente MktData iniciada (%s)", symbol)
+        self._loop.create_task(self._price_poll(ticker))
+
+    async def _price_poll(self, ticker) -> None:
+        """Task dentro del loop: lee el ticker cada 2s y actualiza precio_cache."""
+
+        def _v(x):
+            return x if x is not None and not math.isnan(x) and x > 0 else None
+
+        try:
+            while self._ib.isConnected():
+                await asyncio.sleep(2)
+                precio = _v(ticker.last) or _v(ticker.close) or _v(ticker.bid)
+                if precio:
+                    es_primer = self._precio_cache is None
+                    self._precio_cache = float(precio)
+                    if es_primer:
+                        logger.info("IB precio inicial: %.2f", self._precio_cache)
+        except Exception as exc:
+            logger.warning("IBConnector._price_poll: %s — polling terminado", exc)
 
     def desconectar(self):
-        if self._ib.isConnected():
-            self._ib.disconnect()
+        try:
+            if self._ib is not None and self._ib.isConnected():
+                self._submit(self._disconnect_coro(), timeout=10)
+        except Exception as exc:
+            logger.warning("IBConnector.desconectar: %s", exc)
+        finally:
+            if self._loop is not None:
+                self._loop.call_soon_threadsafe(self._loop.stop)
             logger.info("IBConnector: desconectado")
+
+    async def _disconnect_coro(self) -> None:
+        self._ib.disconnect()
 
     @property
     def conectado(self) -> bool:
-        return self._ib.isConnected()
+        # isConnected() solo lee un flag de estado — seguro fuera del loop.
+        return self._ib is not None and self._ib.isConnected()
 
     # ── Contrato ──────────────────────────────────────────────────────────────
 
-    def _front_month(self, symbol: str):
-        """Devuelve el contrato de futuros vigente más próximo (excluye expirados)."""
+    async def _front_month_async(self, symbol: str):
+        """Resuelve (y cachea) el contrato de futuros vigente más próximo.
+        Debe correr en el loop IB (usa la variante Async de reqContractDetails)."""
         if symbol in self._contratos:
             return self._contratos[symbol]
         gen = Future(symbol, exchange="CME", currency="USD")
-        detalles = self._ib.reqContractDetails(gen)
+        detalles = await self._ib.reqContractDetailsAsync(gen)
         if not detalles:
             raise ValueError(f"Sin detalles de contrato para {symbol}")
-        detalles.sort(key=lambda d: d.contract.lastTradeDateOrContractMonth)
-        # IB sigue listando el contrato vencido el día después de su last-trade
-        # (p.ej. MNQM6 lastTrade=20260618 el 2026-06-19), y tomar detalles[0] a
-        # ciegas elegía ese expirado → feed congelado / órdenes en contrato muerto.
-        # Roll: quedarnos con el vencimiento más próximo cuyo last-trade sea hoy o
-        # posterior. Si por algún motivo no hay vigentes, caer al más próximo.
+        contrato = self._seleccionar_front_month(detalles, symbol)
+        self._contratos[symbol] = contrato
+        return contrato
+
+    @staticmethod
+    def _seleccionar_front_month(detalles, symbol: str):
+        """Elige el vencimiento vigente más próximo, descartando los expirados.
+        IB sigue listando el contrato vencido el día después de su last-trade
+        (p.ej. MNQM6 lastTrade=20260618 el 2026-06-19); tomar el primero a ciegas
+        elegía ese muerto → feed congelado / órdenes en contrato vencido."""
+        detalles = sorted(detalles, key=lambda d: d.contract.lastTradeDateOrContractMonth)
         hoy = datetime.now(UTC).strftime("%Y%m%d")
         vigentes = [d for d in detalles if d.contract.lastTradeDateOrContractMonth >= hoy]
         contrato = (vigentes or detalles)[0].contract
@@ -139,142 +213,127 @@ class IBConnector:
                 detalles[0].contract.lastTradeDateOrContractMonth,
                 contrato.localSymbol,
             )
-        self._contratos[symbol] = contrato
-        logger.debug(
-            "IBConnector: front month %s = %s (%s)",
-            symbol,
-            contrato.localSymbol,
-            contrato.lastTradeDateOrContractMonth,
-        )
         return contrato
 
     # ── Precio ────────────────────────────────────────────────────────────────
 
     def obtener_precio(self, symbol: str = "MNQ") -> float | None:
-        """Retorna el precio en caché (actualizado cada ~2s por el hilo dedicado).
-        Retorna None si el hilo aún no recibió el primer tick → yfinance_loader usa yfinance."""
+        """Retorna el precio en caché (actualizado cada ~2s por la task del loop).
+        None si aún no llegó el primer tick → yfinance_loader usa yfinance."""
         return self._precio_cache
-
-    def _hilo_precio_loop(self, symbol: str) -> None:
-        """Hilo daemon con suscripción persistente a market data.
-        Se suscribe UNA vez al arrancar y actualiza _precio_cache cada 2s sin cancelar."""
-        _ensure_event_loop()
-        try:
-            contrato = self._front_month(symbol)
-            ticker = self._ib.reqMktData(contrato, "", False, False)
-            logger.info("IBConnector: suscripcion persistente MktData iniciada (%s)", symbol)
-
-            def _v(x):
-                return x if x is not None and not math.isnan(x) and x > 0 else None
-
-            while self._ib.isConnected():
-                self._ib.sleep(2)
-                precio = _v(ticker.last) or _v(ticker.close) or _v(ticker.bid)
-                if precio:
-                    es_primer = self._precio_cache is None
-                    self._precio_cache = float(precio)
-                    if es_primer:
-                        logger.info("IB precio inicial: %.2f", self._precio_cache)
-
-        except Exception as exc:
-            logger.warning("IBConnector._hilo_precio_loop: %s — hilo terminado", exc)
 
     # ── Órdenes ───────────────────────────────────────────────────────────────
 
     def colocar_orden(self, direccion: str, cantidad: int = 1, symbol: str = "MNQ") -> int | None:
         """Coloca una orden de mercado BUY o SELL. Retorna orderId o None."""
-        _ensure_event_loop()
         try:
-            contrato = self._front_month(symbol)
-            orden = MarketOrder(
-                action=direccion.upper(),
-                totalQuantity=cantidad,
-                account=self._cuenta,
-                tif="GTC",
-            )
-            trade = self._ib.placeOrder(contrato, orden)
-            self._ib.sleep(1)
-            logger.info(
-                "IBConnector: orden %s %d %s orderId=%s estado=%s",
-                direccion,
-                cantidad,
-                symbol,
-                trade.order.orderId,
-                trade.orderStatus.status,
-            )
-            return trade.order.orderId
+            return self._submit(self._colocar_orden_coro(direccion, cantidad, symbol))
         except Exception as exc:
             logger.error("IBConnector.colocar_orden: %s", exc)
             return None
 
+    async def _colocar_orden_coro(self, direccion: str, cantidad: int, symbol: str) -> int:
+        contrato = await self._front_month_async(symbol)
+        orden = MarketOrder(
+            action=direccion.upper(),
+            totalQuantity=cantidad,
+            account=self._cuenta,
+            tif="GTC",
+        )
+        trade = self._ib.placeOrder(contrato, orden)
+        await asyncio.sleep(1)
+        logger.info(
+            "IBConnector: orden %s %d %s orderId=%s estado=%s",
+            direccion,
+            cantidad,
+            symbol,
+            trade.order.orderId,
+            trade.orderStatus.status,
+        )
+        return trade.order.orderId
+
     def verificar_fill(self, order_id: int) -> dict | None:
         """Retorna el fill de una orden ejecutada, o None si no hay fill aún."""
         try:
-            for fill in self._ib.fills():
-                if fill.execution.orderId == order_id:
-                    return {
-                        "order_id": order_id,
-                        "precio_fill": float(fill.execution.price),
-                        "cantidad": int(fill.execution.shares),
-                        "tiempo": str(fill.execution.time),
-                        "comision": float(fill.commissionReport.commission),
-                    }
+            return self._submit(self._verificar_fill_coro(order_id))
         except Exception as exc:
             logger.warning("IBConnector.verificar_fill: %s", exc)
+            return None
+
+    async def _verificar_fill_coro(self, order_id: int) -> dict | None:
+        for fill in self._ib.fills():
+            if fill.execution.orderId == order_id:
+                return {
+                    "order_id": order_id,
+                    "precio_fill": float(fill.execution.price),
+                    "cantidad": int(fill.execution.shares),
+                    "tiempo": str(fill.execution.time),
+                    "comision": float(fill.commissionReport.commission),
+                }
         return None
 
     def cancelar_orden(self, order_id: int):
         """Cancela una orden pendiente por su orderId."""
         try:
-            for o in self._ib.orders():
-                if o.orderId == order_id:
-                    self._ib.cancelOrder(o)
-                    logger.info("IBConnector: orden %d cancelada", order_id)
-                    return
+            self._submit(self._cancelar_orden_coro(order_id))
         except Exception as exc:
             logger.warning("IBConnector.cancelar_orden: %s", exc)
+
+    async def _cancelar_orden_coro(self, order_id: int) -> None:
+        for o in self._ib.orders():
+            if o.orderId == order_id:
+                self._ib.cancelOrder(o)
+                logger.info("IBConnector: orden %d cancelada", order_id)
+                return
 
     # ── Posiciones y PnL ──────────────────────────────────────────────────────
 
     def obtener_posiciones(self) -> list[dict]:
         """Lista de posiciones abiertas en la cuenta."""
         try:
-            return [
-                {
-                    "simbolo": pos.contract.localSymbol,
-                    "cantidad": int(pos.position),
-                    "costo_avg": float(pos.avgCost),
-                    "cuenta": pos.account,
-                }
-                for pos in self._ib.positions(self._cuenta)
-            ]
+            return self._submit(self._obtener_posiciones_coro())
         except Exception as exc:
             logger.warning("IBConnector.obtener_posiciones: %s", exc)
-        return []
+            return []
+
+    async def _obtener_posiciones_coro(self) -> list[dict]:
+        return [
+            {
+                "simbolo": pos.contract.localSymbol,
+                "cantidad": int(pos.position),
+                "costo_avg": float(pos.avgCost),
+                "cuenta": pos.account,
+            }
+            for pos in self._ib.positions(self._cuenta)
+        ]
 
     def obtener_pnl(self) -> dict:
         """PnL realizado y no realizado de la cuenta."""
         try:
-            pnl_list = self._ib.pnl(self._cuenta)
-            if pnl_list:
-                p = pnl_list[0]
-                real = float(p.realizedPnL or 0.0)
-                no_real = float(p.unrealizedPnL or 0.0)
-                return {
-                    "realizado": real,
-                    "no_realizado": no_real,
-                    "total": real + no_real,
-                }
+            return self._submit(self._obtener_pnl_coro())
         except Exception as exc:
             logger.warning("IBConnector.obtener_pnl: %s", exc)
+            return {"realizado": 0.0, "no_realizado": 0.0, "total": 0.0}
+
+    async def _obtener_pnl_coro(self) -> dict:
+        pnl_list = self._ib.pnl(self._cuenta)
+        if pnl_list:
+            p = pnl_list[0]
+            real = float(p.realizedPnL or 0.0)
+            no_real = float(p.unrealizedPnL or 0.0)
+            return {"realizado": real, "no_realizado": no_real, "total": real + no_real}
         return {"realizado": 0.0, "no_realizado": 0.0, "total": 0.0}
 
     def saldo_cuenta(self) -> float:
         """Net Liquidation Value de la cuenta."""
         try:
-            for v in self._ib.accountValues(self._cuenta):
-                if v.tag == "NetLiquidation" and v.currency == "USD":
-                    return float(v.value)
+            return self._submit(self._saldo_cuenta_coro())
         except Exception as exc:
             logger.warning("IBConnector.saldo_cuenta: %s", exc)
+            return 0.0
+
+    async def _saldo_cuenta_coro(self) -> float:
+        for v in self._ib.accountValues(self._cuenta):
+            if v.tag == "NetLiquidation" and v.currency == "USD":
+                return float(v.value)
         return 0.0
