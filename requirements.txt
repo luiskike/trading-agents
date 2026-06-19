@@ -1,5 +1,4 @@
 absl-py==2.4.0
-aeventkit==2.1.0
 altair==6.1.0
 anthropic>=0.40
 anyio==4.13.0
@@ -27,7 +26,6 @@ grpcio==1.80.0
 h11==0.16.0
 h5py==3.14.0
 httptools==0.7.1
-ib_async==2.1.0
 idna==3.16
 itsdangerous==2.2.0
 Jinja2==3.1.6
@@ -87,7 +85,7 @@ threadpoolctl==3.6.0
 toml==0.10.2
 tqdm==4.67.3
 typing_extensions==4.15.0
-tzdata==2025.3   # ib_async exige tzdata>=2025.2,<2026.0 (reglas DST US/UTC sin cambios)
+tzdata==2026.2
 tzlocal==5.3.1
 urllib3==2.7.0
 uvicorn==0.48.0

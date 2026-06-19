@@ -1,4 +1,4 @@
-"""IBConnector — interfaz con Interactive Brokers via ib_async."""
+"""IBConnector — interfaz con Interactive Brokers via ib_insync."""
 
 import asyncio
 import logging
@@ -11,13 +11,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from ib_async import IB, Future, MarketOrder
+from ib_insync import IB, Future, MarketOrder
 
 logger = logging.getLogger("ATLAS")
 
 
 def _ensure_event_loop() -> None:
-    """ib_async requiere un event loop en el thread llamante.
+    """ib_insync requiere un event loop en el thread llamante.
     En threads no-principales Python 3.10+ no hay loop por defecto."""
     try:
         loop = asyncio.get_event_loop()

@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from ib_async import IB, Future, util
+from ib_insync import IB, Future, util
 
 HOST = "127.0.0.1"
 PUERTO = 4002

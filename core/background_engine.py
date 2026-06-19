@@ -54,9 +54,9 @@ from data.yfinance_loader import (
 
 logger = logging.getLogger("ATLAS")
 
-# Silenciar el ruido de "cancelMktData" de ib_async — no aporta señal y dificulta
+# Silenciar el ruido de "cancelMktData" de ib_insync — no aporta señal y dificulta
 # detectar problemas reales en el log (BUG-6, contexto-para-claude.md §16)
-logging.getLogger("ib_async.ib").setLevel(logging.CRITICAL)
+logging.getLogger("ib_insync.ib").setLevel(logging.CRITICAL)
 
 MAX_OPS_DIA = 3
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
@@ -251,7 +251,7 @@ class BackgroundEngine:
         self._check_trades_lock = threading.Lock()
         self._check_trades_corriendo = False
         self._check_trades_alerta_enviada = False
-        # Cierres de posición espejo IB pendientes. ib_async no es thread-safe
+        # Cierres de posición espejo IB pendientes. ib_insync no es thread-safe
         # (regresión 2026-06-11: llamarlo desde el hilo de check_open_trades
         # corrompía la conexión y colgaba run_cycle), así que los hilos de
         # cierre solo ENCOLAN aquí y run_cycle — el mismo contexto que ya
@@ -432,7 +432,7 @@ class BackgroundEngine:
     def run_cycle(self):
         try:
             # Cierres espejo IB encolados por check_open_trades/check_stops_basico
-            # — se ejecutan aquí porque ib_async solo es seguro en este contexto.
+            # — se ejecutan aquí porque ib_insync solo es seguro en este contexto.
             self._procesar_cierres_ib()
 
             df_raw = yf_download_seguro(
@@ -1869,7 +1869,7 @@ class BackgroundEngine:
                         trade_id, precio_actual, pnl, motivo, razon_cierre, slippage_pts=slippage
                     )
 
-                    # ib_async no es thread-safe — desde este hilo solo se
+                    # ib_insync no es thread-safe — desde este hilo solo se
                     # ENCOLA el cierre espejo; run_cycle lo ejecuta en su
                     # propio contexto (ver _procesar_cierres_ib). Llamar a
                     # self._ib.* aquí directamente corrompía la conexión
