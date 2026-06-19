@@ -6,6 +6,7 @@ import math
 import os
 import sys
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -114,7 +115,7 @@ class IBConnector:
     # ── Contrato ──────────────────────────────────────────────────────────────
 
     def _front_month(self, symbol: str):
-        """Devuelve el contrato de futuros del vencimiento más próximo."""
+        """Devuelve el contrato de futuros vigente más próximo (excluye expirados)."""
         if symbol in self._contratos:
             return self._contratos[symbol]
         gen = Future(symbol, exchange="CME", currency="USD")
@@ -122,7 +123,22 @@ class IBConnector:
         if not detalles:
             raise ValueError(f"Sin detalles de contrato para {symbol}")
         detalles.sort(key=lambda d: d.contract.lastTradeDateOrContractMonth)
-        contrato = detalles[0].contract
+        # IB sigue listando el contrato vencido el día después de su last-trade
+        # (p.ej. MNQM6 lastTrade=20260618 el 2026-06-19), y tomar detalles[0] a
+        # ciegas elegía ese expirado → feed congelado / órdenes en contrato muerto.
+        # Roll: quedarnos con el vencimiento más próximo cuyo last-trade sea hoy o
+        # posterior. Si por algún motivo no hay vigentes, caer al más próximo.
+        hoy = datetime.now(UTC).strftime("%Y%m%d")
+        vigentes = [d for d in detalles if d.contract.lastTradeDateOrContractMonth >= hoy]
+        contrato = (vigentes or detalles)[0].contract
+        if vigentes and detalles[0] is not vigentes[0]:
+            logger.info(
+                "IBConnector: %s rollover — descartado %s (lastTrade=%s) por vencido, usando %s",
+                symbol,
+                detalles[0].contract.localSymbol,
+                detalles[0].contract.lastTradeDateOrContractMonth,
+                contrato.localSymbol,
+            )
         self._contratos[symbol] = contrato
         logger.debug(
             "IBConnector: front month %s = %s (%s)",
