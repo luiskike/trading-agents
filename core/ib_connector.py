@@ -18,6 +18,7 @@ import math
 import os
 import sys
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,6 +29,10 @@ from ib_insync import IB, Future, MarketOrder
 logger = logging.getLogger("ATLAS")
 
 _TIMEOUT = 15  # s máx. para una llamada IB marshalada al loop
+# Un precio en caché más viejo que esto se considera STALE → obtener_precio devuelve None
+# y el consumidor cae a yfinance. Evita servir un feed IB congelado como si fuera vivo
+# (p.ej. si la task de polling murió o la conexión quedó muda tras un tropiezo).
+_PRECIO_MAX_EDAD_S = 30.0
 
 
 class IBConnector:
@@ -47,6 +52,7 @@ class IBConnector:
         self._cuenta = cuenta
         self._contratos: dict[str, object] = {}  # caché symbol → contrato calificado
         self._precio_cache: float | None = None  # poblado por la task de polling en el loop
+        self._precio_ts: float = 0.0  # time.monotonic() del último tick válido (para staleness)
         self._ib: IB | None = None  # creado DENTRO del hilo IB (se liga a su loop)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ib_thread: threading.Thread | None = None
@@ -71,6 +77,13 @@ class IBConnector:
             raise RuntimeError("IBConnector: loop no iniciado")
         fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
         return fut.result(timeout=timeout)
+
+    @staticmethod
+    def _siguiente_client_id(cid: int) -> int:
+        """Rota el clientId dentro de 1..999. Un reconexión inmediata reutilizando el
+        MISMO clientId que la conexión recién cerrada falla con timeout/Error 326 porque
+        IB Gateway todavía no lo ha liberado; rotar a otro id evita ese choque."""
+        return (cid % 999) + 1
 
     # ── Conexión ──────────────────────────────────────────────────────────────
 
@@ -107,23 +120,31 @@ class IBConnector:
                 return True
             except Exception as exc:
                 msg = str(exc)
-                # Error 326 = clientId en uso — IB aún no liberó la conexión anterior
-                if "326" in msg or "clientid" in msg.lower() or "already in use" in msg.lower():
-                    if intento <= reintentos:
-                        logger.warning(
-                            "IBConnector: clientId %d en uso, reintentando en %ds "
-                            "(intento %d/%d)...",
-                            self._client_id,
-                            espera_retry,
-                            intento,
-                            reintentos,
-                        )
-                        try:
-                            self._submit(self._reset_ib())  # IB limpio para el retry
-                        except Exception:
-                            pass
-                        time.sleep(espera_retry)
-                        continue
+                # Error 326 = clientId en uso; TimeoutError = IB aún no liberó la conexión
+                # anterior (su str viene vacío, así que se detecta por TIPO, no por texto).
+                es_id_ocupado = (
+                    "326" in msg or "clientid" in msg.lower() or "already in use" in msg.lower()
+                )
+                es_timeout = isinstance(exc, TimeoutError)  # cubre asyncio/concurrent (3.11+)
+                if intento <= reintentos and (es_id_ocupado or es_timeout):
+                    nuevo_id = self._siguiente_client_id(self._client_id)
+                    logger.warning(
+                        "IBConnector: conexión falló (%s) con clientId %d — reintento %d/%d "
+                        "con clientId %d en %ds...",
+                        "id ocupado" if es_id_ocupado else "timeout",
+                        self._client_id,
+                        intento,
+                        reintentos,
+                        nuevo_id,
+                        espera_retry,
+                    )
+                    self._client_id = nuevo_id  # rota: evita reusar el id no liberado
+                    try:
+                        self._submit(self._reset_ib())  # IB limpio para el retry
+                    except Exception:
+                        pass
+                    time.sleep(espera_retry)
+                    continue
                 logger.error("IBConnector.conectar: %s", exc)
                 return False
         return False  # reintentos agotados
@@ -156,6 +177,7 @@ class IBConnector:
                 if precio:
                     es_primer = self._precio_cache is None
                     self._precio_cache = float(precio)
+                    self._precio_ts = time.monotonic()
                     if es_primer:
                         logger.info("IB precio inicial: %.2f", self._precio_cache)
         except Exception as exc:
@@ -218,8 +240,13 @@ class IBConnector:
     # ── Precio ────────────────────────────────────────────────────────────────
 
     def obtener_precio(self, symbol: str = "MNQ") -> float | None:
-        """Retorna el precio en caché (actualizado cada ~2s por la task del loop).
-        None si aún no llegó el primer tick → yfinance_loader usa yfinance."""
+        """Retorna el precio en caché (actualizado cada ~2s por la task del loop), o None si
+        aún no llegó el primer tick o si el último es STALE (>_PRECIO_MAX_EDAD_S). En ambos
+        casos yfinance_loader cae a yfinance — nunca se opera sobre un feed IB congelado."""
+        if self._precio_cache is None:
+            return None
+        if time.monotonic() - self._precio_ts > _PRECIO_MAX_EDAD_S:
+            return None  # feed mudo (polling muerto/conexión muda): mejor yfinance fresco
         return self._precio_cache
 
     # ── Órdenes ───────────────────────────────────────────────────────────────
