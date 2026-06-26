@@ -17,6 +17,7 @@ CLI:
 
 import base64
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -45,7 +46,12 @@ _SYSTEM = (
     "3. Explicas QUÉ VIGILARÍA un trader experimentado en esta situación y POR QUÉ.\n"
     "4. Terminas con preguntas socráticas para el alumno: ¿cuál sería tu tesis? ¿dónde estaría "
     "tu invalidación (stop)? ¿el riesgo/recompensa? ¿encaja con la estructura o vas en contra?\n"
-    "5. Si la imagen no es un gráfico de trading legible, dilo con franqueza.\n\n"
+    "5. Si la imagen no es un gráfico de trading legible, dilo con franqueza.\n"
+    "6. Si te doy un 'estado que los agentes de ATLAS calculan', CONTRÁSTALO con lo que ves en la "
+    "imagen: si coinciden, dilo y explica por qué se refuerzan; si DIFIEREN (p. ej. ves una posible "
+    "ruptura pero el régimen calculado es rango, o las tendencias no se alinean con lo que aparenta "
+    "el gráfico), señálalo explícitamente como algo a vigilar — sin predecir cuál tiene razón. "
+    "Recuerda que ese estado puede ir con algo de retraso frente al gráfico del alumno.\n\n"
     "Responde en español, claro y didáctico, con viñetas. Cierra recordando que esto es "
     "contexto para que el alumno decida, no una señal."
 )
@@ -126,6 +132,29 @@ class ProfesorVision:
             return self._falta_key()
         return self._analizar_bytes(img_bytes, "image/png", contexto_extra, fuente="🖥️ pantalla")
 
+    def prompt_manual(self, contexto_extra: str = "") -> str:
+        """Prompt autónomo (reglas + contexto) para PEGAR en claude.ai junto con la captura.
+        Así usas tu SUSCRIPCIÓN de Claude en vez de la API de pago. claude.ai no tiene un
+        'system prompt' aparte → plegamos las reglas dentro del propio mensaje. No usa la API."""
+        partes = [_SYSTEM, "", "---", "", _PROMPT]
+        if contexto_extra:
+            partes += ["", contexto_extra]
+        partes += [
+            "",
+            "(Te adjunto la captura de mi pantalla/gráfico — analízala según las reglas de arriba. "
+            "No me digas si comprar o vender.)",
+        ]
+        return "\n".join(partes)
+
+    @staticmethod
+    def guardar_png(img_bytes: bytes, carpeta: str | Path) -> Path:
+        """Guarda los bytes PNG en `carpeta` con nombre por timestamp y devuelve la ruta."""
+        carpeta = Path(carpeta)
+        carpeta.mkdir(parents=True, exist_ok=True)
+        ruta = carpeta / f"captura_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        ruta.write_bytes(img_bytes)
+        return ruta
+
     @staticmethod
     def _falta_key() -> str:
         return (
@@ -145,7 +174,7 @@ class ProfesorVision:
                 "(en tu venv) y vuelve a intentar."
             )
         data = base64.standard_b64encode(img_bytes).decode("utf-8")
-        texto = _PROMPT + (f"\n\nContexto que te doy: {contexto_extra}" if contexto_extra else "")
+        texto = _PROMPT + (f"\n\n{contexto_extra}" if contexto_extra else "")
         try:
             client = anthropic.Anthropic(api_key=self._key)
             resp = client.messages.create(

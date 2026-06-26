@@ -20,6 +20,7 @@ from core.profesor_vision import ProfesorVision  # noqa: E402
 from core.telegram_notifier import send_telegram  # noqa: E402
 
 REFRESCO_MS = 15_000  # auto-refresh cada 15s
+CAPTURAS_DIR = Path(r"C:\ATLAS-Knowledge\Profesor\capturas")  # capturas del modo manual
 BG = "#0e1117"
 FG = "#e6e6e6"
 ACC = "#4da3ff"
@@ -190,6 +191,15 @@ class ProfesorApp:
             fg="#ffffff",
             relief="flat",
             font=("Segoe UI", 8, "bold"),
+        ).pack(fill="x", padx=6, pady=(0, 3))
+        tk.Button(
+            ev,
+            text="🎟️ Modo manual: usa tu cuenta Claude (sin coste API)",
+            command=self.on_manual,
+            bg="#21262d",
+            fg=OK,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
         ).pack(fill="x", padx=6, pady=(0, 5))
 
         # ── área de respuesta ──
@@ -215,6 +225,19 @@ class ProfesorApp:
         self.resp.configure(state="normal")
         self.resp.insert("1.0", contenido + "\n\n")
         self.resp.configure(state="disabled")
+
+    def _contexto_vision(self) -> str:
+        """Contexto que se le pasa a la visión: el estado vivo que calculan los agentes de
+        ATLAS + la tesis del alumno. Así el profesor contrasta el gráfico con los mismos datos."""
+        partes = []
+        try:
+            partes.append(self.prof.contexto_para_vision())
+        except Exception:
+            pass
+        tesis = self.tesis_var.get().strip()
+        if tesis:
+            partes.append(f"Lo que el alumno está pensando (su tesis): {tesis}")
+        return "\n\n".join(partes)
 
     @staticmethod
     def _num(s):
@@ -281,7 +304,7 @@ class ProfesorApp:
         )
         if not ruta:
             return
-        ctx = self.tesis_var.get().strip()  # reutiliza la tesis como contexto opcional
+        ctx = self._contexto_vision()  # estado vivo de ATLAS + tesis del alumno
         self._append_resp(f"📷 Analizando {Path(ruta).name}… (puede tardar unos segundos)")
 
         def _trabajo():
@@ -305,7 +328,7 @@ class ProfesorApp:
                 "(usa visión de Claude, que cuesta por uso). Es opcional.",
             )
             return
-        ctx = self.tesis_var.get().strip()  # reutiliza la tesis como contexto opcional
+        ctx = self._contexto_vision()  # estado vivo de ATLAS + tesis del alumno
         self._append_resp("🖥️ Capturando tu pantalla y analizando… (puede tardar unos segundos)")
         self.root.withdraw()  # ocúltate para no aparecer en la captura
         # da ~150ms a que el sistema borre la ventana antes de capturar
@@ -325,6 +348,63 @@ class ProfesorApp:
             self.root.after(0, lambda: self._mostrar_foto(txt))
 
         threading.Thread(target=_trabajo, daemon=True).start()
+
+    def on_manual(self):
+        """Modo GRATIS: captura la pantalla, genera el prompt (reglas + contexto vivo) y lo
+        deja en el portapapeles para que lo pegues en claude.ai con tu suscripción y adjuntes
+        la captura. No usa la API de pago ni necesita ANTHROPIC_API_KEY."""
+        self._append_resp("🎟️ Preparando modo manual (tu cuenta Claude)…")
+        self.root.withdraw()  # ocúltate para no salir en la captura
+        self.root.after(150, self._preparar_manual)
+
+    def _preparar_manual(self):
+        import os
+        import webbrowser
+
+        try:
+            img_bytes = self.vision.capturar_pantalla()
+        except Exception as exc:
+            self.root.deiconify()
+            self._append_resp(
+                f"⚠️ No se pudo capturar la pantalla: {exc}\n"
+                "(El modo manual necesita Pillow: pip install pillow.)"
+            )
+            return
+        self.root.deiconify()
+        try:
+            ruta = self.vision.guardar_png(img_bytes, CAPTURAS_DIR)
+        except Exception as exc:
+            self._append_resp(f"⚠️ No se pudo guardar la captura: {exc}")
+            return
+
+        prompt = self.vision.prompt_manual(self._contexto_vision())
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(prompt)
+            self.root.update()  # fuerza a que el portapapeles persista al cerrar
+            copiado = "✅ Prompt copiado al portapapeles (Ctrl+V para pegarlo)."
+        except Exception:
+            copiado = "⚠️ No pude copiar al portapapeles — copia el prompt del texto de abajo."
+        try:
+            os.startfile(ruta.parent)  # abre la carpeta para arrastrar la imagen  # noqa: S606
+        except Exception:
+            pass
+        try:
+            webbrowser.open("https://claude.ai/new")
+        except Exception:
+            pass
+
+        self._append_resp(
+            "🎟️ MODO MANUAL — usa tu cuenta Claude (sin coste de API):\n"
+            f"{copiado}\n"
+            f"📸 Captura guardada en:\n   {ruta}\n\n"
+            "Pasos:\n"
+            "1. En la pestaña de claude.ai que abrí, PEGA (Ctrl+V) el prompt en el chat.\n"
+            "2. Adjunta la imagen: arrástrala desde la carpeta que abrí (o usa el clip 📎).\n"
+            "3. Envía. Claude te enseñará a leer el gráfico con tu suscripción.\n\n"
+            "── Prompt (por si el portapapeles se sobrescribe) ──\n"
+            f"{prompt}"
+        )
 
     def on_revisar(self):
         revs = self.prof.revisar_decisiones()

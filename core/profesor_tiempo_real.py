@@ -170,6 +170,41 @@ class ProfesorTiempoReal:
             "ops_hoy": self._ops_hoy(datetime.now(UTC).strftime("%Y-%m-%d")),
         }
 
+    def contexto_para_vision(self) -> str:
+        """Resumen compacto del estado vivo de ATLAS para pasar a la visión como contexto.
+        Así el profesor reconcilia lo que VE en tu pantalla con lo que los agentes calculan
+        (régimen, tendencias, volumen, rango). NO es predicción — es el mismo marco didáctico."""
+        e = self.estado()
+        ag = e["agentes"]
+        reg = ag.get("RegimeAgent", {}).get("data", {}).get("regimen", "?")
+        ten = ag.get("TendenciaAgent", {}).get("data", {})
+        vol = ag.get("VolumenAgent", {}).get("data", {})
+        ses = ag.get("SessionAgent", {}).get("data", {})
+        t1m = ten.get("tendencia_1m", "—")
+        t15 = ten.get("tendencia_15m", "—")
+        t1h = ten.get("tendencia_1h", "—")
+        cons = ten.get("consenso", "—")
+        vol_rel = float(vol.get("volumen_relativo", 0) or 0)
+        momento = ses.get("momento", "?")
+        lo, hi = e["rango"]
+        frescura = (
+            f"(⚠️ datos con {e['stale_min']:.0f} min de antigüedad — el gráfico del alumno "
+            "puede ir por delante)"
+            if e["stale_min"] > 5
+            else "(datos en vivo)"
+        )
+        partes = [
+            f"Estado que los agentes de ATLAS calculan AHORA {frescura}:",
+            f"- Precio NQ: {e['precio']:,.2f}",
+            f"- Régimen: {reg}",
+            f"- Tendencias: 1m {t1m} / 15m {t15} / 1h {t1h} (consenso {cons})",
+            f"- Volumen relativo: {vol_rel:.1f}× promedio",
+            f"- Sesión: {momento}",
+        ]
+        if lo and hi:
+            partes.append(f"- Rango del día: {lo:,.0f}–{hi:,.0f}")
+        return "\n".join(partes)
+
     def coaching_actual(self, html: bool = False) -> str:
         e = self.estado()
         ag = e["agentes"]
