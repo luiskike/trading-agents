@@ -1,0 +1,119 @@
+{
+  "generado": "2026-06-26T07:21:43.641665+00:00",
+  "entradas": 25962,
+  "niveles": {
+    "nivel_25": {
+      "n_ops": 25962,
+      "win_rate_pct": 70.95,
+      "profit_factor": 1.1091,
+      "pnl_total_usd": 90974.11,
+      "expectativa_usd": 3.5,
+      "avg_win_usd": 50.19,
+      "avg_loss_usd": -110.53,
+      "max_drawdown_usd": 13395.97,
+      "motivos": {
+        "stop": 21273,
+        "take": 4680,
+        "fin_datos": 9
+      },
+      "pct_trailing_activado": 64.5
+    },
+    "nivel_35": {
+      "n_ops": 25962,
+      "win_rate_pct": 52.95,
+      "profit_factor": 1.1129,
+      "pnl_total_usd": 94137.4,
+      "expectativa_usd": 3.63,
+      "avg_win_usd": 67.49,
+      "avg_loss_usd": -110.53,
+      "max_drawdown_usd": 13671.09,
+      "motivos": {
+        "stop": 20128,
+        "take": 5825,
+        "fin_datos": 9
+      },
+      "pct_trailing_activado": 41.8
+    },
+    "nivel_50": {
+      "n_ops": 25962,
+      "win_rate_pct": 40.99,
+      "profit_factor": 1.1172,
+      "pnl_total_usd": 97657.37,
+      "expectativa_usd": 3.76,
+      "avg_win_usd": 87.49,
+      "avg_loss_usd": -110.53,
+      "max_drawdown_usd": 16159.22,
+      "motivos": {
+        "stop": 18961,
+        "take": 6986,
+        "fin_datos": 15
+      },
+      "pct_trailing_activado": 23.0
+    },
+    "nivel_75": {
+      "n_ops": 25962,
+      "win_rate_pct": 34.57,
+      "profit_factor": 1.1213,
+      "pnl_total_usd": 101120.34,
+      "expectativa_usd": 3.89,
+      "avg_win_usd": 104.14,
+      "avg_loss_usd": -110.53,
+      "max_drawdown_usd": 16138.42,
+      "motivos": {
+        "stop": 18115,
+        "take": 7831,
+        "fin_datos": 16
+      },
+      "pct_trailing_activado": 8.6
+    },
+    "nivel_100": {
+      "n_ops": 25962,
+      "win_rate_pct": 32.83,
+      "profit_factor": 1.1229,
+      "pnl_total_usd": 102444.68,
+      "expectativa_usd": 3.95,
+      "avg_win_usd": 109.82,
+      "avg_loss_usd": -110.53,
+      "max_drawdown_usd": 16087.96,
+      "motivos": {
+        "stop": 17853,
+        "take": 8093,
+        "fin_datos": 16
+      },
+      "pct_trailing_activado": 3.4
+    },
+    "nivel_125": {
+      "n_ops": 25962,
+      "win_rate_pct": 32.17,
+      "profit_factor": 1.1193,
+      "pnl_total_usd": 99426.48,
+      "expectativa_usd": 3.83,
+      "avg_win_usd": 111.71,
+      "avg_loss_usd": -110.53,
+      "max_drawdown_usd": 17213.89,
+      "motivos": {
+        "stop": 17764,
+        "take": 8182,
+        "fin_datos": 16
+      },
+      "pct_trailing_activado": 1.5
+    },
+    "nivel_150": {
+      "n_ops": 25962,
+      "win_rate_pct": 31.94,
+      "profit_factor": 1.119,
+      "pnl_total_usd": 99206.45,
+      "expectativa_usd": 3.82,
+      "avg_win_usd": 112.47,
+      "avg_loss_usd": -110.53,
+      "max_drawdown_usd": 17688.7,
+      "motivos": {
+        "stop": 17730,
+        "take": 8216,
+        "fin_datos": 16
+      },
+      "pct_trailing_activado": 0.6
+    }
+  },
+  "mejor_expectativa_nivel": 100
+}

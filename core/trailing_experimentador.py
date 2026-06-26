@@ -9,6 +9,13 @@ import yaml
 logger = logging.getLogger("ATLAS")
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
 
+# Mínimo de ops por nivel para que una comparación tenga potencia estadística.
+# Con std de PnL ~$300/trade, el error estándar de la media a n<30 (±$55) se traga
+# cualquier diferencia plausible entre niveles → declarar "ganador" sería ajustar ruido.
+# El backtest (training/backtest_trailing_niveles.py, 26k ops) ya zanjó la pregunta:
+# el nivel apenas mueve la expectativa ($0.45/op de rango). Por eso el modo pasa a 'fijo'.
+_MIN_OPS_CONCLUYENTE = 30
+
 
 def _leer_cfg() -> dict:
     return yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
@@ -65,13 +72,14 @@ class TrailingExperimentador:
             )
 
             # % de la ganancia máxima que se capturó (acumulado / acumulado).
-            # Antes dividía el PnL de UNA op entre el máximo ACUMULADO de todas
-            # — métrica sin sentido. Ahora usa el PnL total acumulado en pts.
+            # Solo es interpretable cuando es positivo: por debajo de -100% el numerador
+            # (PnL neto) es más negativo que toda la excursión favorable (stop completo),
+            # lo que producía valores basura (-648%). Lo acotamos en -100% para no emitir
+            # ruido; la métrica de decisión real es pnl_promedio (expectativa).
             pnl_pts_acc = bucket["pnl_total"] / 2.0  # MNQ ~$2/punto
             max_pts_acc = bucket["max_ganancia_total_pts"]
-            bucket["ganancia_capturada_pct"] = round(
-                (pnl_pts_acc / max_pts_acc * 100) if max_pts_acc > 0 else 0.0, 1
-            )
+            pct = (pnl_pts_acc / max_pts_acc * 100) if max_pts_acc > 0 else 0.0
+            bucket["ganancia_capturada_pct"] = round(max(pct, -100.0), 1)
 
             res[key] = bucket
             ts["resultados"] = res
@@ -97,6 +105,8 @@ class TrailingExperimentador:
         try:
             cfg = _leer_cfg()
             ts = cfg.get("trailing_stop", {})
+            if ts.get("modo") == "fijo":
+                return  # experimento cerrado: nivel fijado por backtest, no avanzar
             nivel = int(ts.get("nivel_actual", 100))
             niveles = [int(n) for n in ts.get("niveles_prueba", [100])]
             ops_req = int(ts.get("ops_por_nivel", 3))
@@ -151,16 +161,31 @@ class TrailingExperimentador:
 
             ganador = mejor_pnl  # prioridad: PnL real
 
+            # ¿Tiene potencia la comparación? Sin un mínimo de ops por nivel, la
+            # diferencia es indistinguible del ruido y no debe declararse ganador.
+            min_ops = min(res.get(f"nivel_{n}", {}).get("ops", 0) for n in niveles)
+            concluyente = min_ops >= _MIN_OPS_CONCLUYENTE
+            if concluyente:
+                justificacion = (
+                    f"Nivel {ganador} pts obtuvo el mejor PnL promedio "
+                    f"(${res[f'nivel_{ganador}']['pnl_promedio']:+.2f}) con ≥{_MIN_OPS_CONCLUYENTE} "
+                    "ops por nivel."
+                )
+            else:
+                justificacion = (
+                    f"NO CONCLUYENTE: solo {min_ops} ops en el nivel más flojo (mín "
+                    f"{_MIN_OPS_CONCLUYENTE}). Con std ~$300/trade la diferencia es ruido. "
+                    "La decisión del trailing se toma por backtest "
+                    "(training/backtest_trailing_niveles.py), no por este experimento en vivo."
+                )
+
             return {
                 "ganador": ganador,
+                "concluyente": concluyente,
                 "mejor_pnl": mejor_pnl,
                 "mejor_captura": mejor_capt,
                 "datos": {f"nivel_{n}": res[f"nivel_{n}"] for n in niveles},
-                "justificacion": (
-                    f"Nivel {ganador} pts obtuvo el mejor PnL promedio "
-                    f"(${res[f'nivel_{ganador}']['pnl_promedio']:+.2f}) "
-                    f"en {ops_req} operaciones de prueba."
-                ),
+                "justificacion": justificacion,
             }
         except Exception as exc:
             logger.error("TrailingExperimentador.generar_conclusion: %s", exc)

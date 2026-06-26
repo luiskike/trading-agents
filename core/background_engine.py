@@ -1930,11 +1930,16 @@ class BackgroundEngine:
                         exp.siguiente_nivel()
                         if exp.experimento_completo():
                             conclusion = exp.generar_conclusion()
-                            if conclusion:
+                            if conclusion and conclusion.get("concluyente"):
                                 exp.guardar_en_obsidian(conclusion)
                                 logger.info(
                                     "Experimento completo. Mejor nivel: %d pts — %s",
                                     conclusion["ganador"],
+                                    conclusion["justificacion"],
+                                )
+                            elif conclusion:
+                                logger.info(
+                                    "Experimento trailing NO concluyente: %s",
                                     conclusion["justificacion"],
                                 )
                     except Exception as exc_exp:
