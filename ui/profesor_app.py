@@ -291,18 +291,15 @@ class ProfesorApp:
             send_telegram(txt)
 
     def on_foto(self):
-        if not self.vision.disponible:
-            messagebox.showinfo(
-                "Falta API key",
-                "Para analizar fotos del gráfico necesitas ANTHROPIC_API_KEY en .env "
-                "(usa visión de Claude, que cuesta por uso). Es opcional.",
-            )
-            return
         ruta = filedialog.askopenfilename(
             title="Elige una captura del gráfico",
             filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.gif *.webp")],
         )
         if not ruta:
+            return
+        # Sin API key → modo manual con esa imagen (usa tu cuenta Claude, gratis).
+        if not self.vision.disponible:
+            self._entregar_manual(Path(ruta))
             return
         ctx = self._contexto_vision()  # estado vivo de ATLAS + tesis del alumno
         self._append_resp(f"📷 Analizando {Path(ruta).name}… (puede tardar unos segundos)")
@@ -324,8 +321,9 @@ class ProfesorApp:
         if not self.vision.disponible:
             messagebox.showinfo(
                 "Falta API key",
-                "Para analizar tu pantalla necesitas ANTHROPIC_API_KEY en .env "
-                "(usa visión de Claude, que cuesta por uso). Es opcional.",
+                "El análisis automático usa ANTHROPIC_API_KEY en .env (visión de Claude, "
+                "cuesta por uso). Si no la tienes, usa el botón 🎟️ «Modo manual»: hace lo "
+                "mismo gratis con tu cuenta de Claude.",
             )
             return
         ctx = self._contexto_vision()  # estado vivo de ATLAS + tesis del alumno
@@ -358,9 +356,6 @@ class ProfesorApp:
         self.root.after(150, self._preparar_manual)
 
     def _preparar_manual(self):
-        import os
-        import webbrowser
-
         try:
             img_bytes = self.vision.capturar_pantalla()
         except Exception as exc:
@@ -376,6 +371,14 @@ class ProfesorApp:
         except Exception as exc:
             self._append_resp(f"⚠️ No se pudo guardar la captura: {exc}")
             return
+        self._entregar_manual(ruta)
+
+    def _entregar_manual(self, ruta: Path):
+        """Genera el prompt (reglas + contexto vivo + tesis), lo copia al portapapeles, abre
+        claude.ai y la carpeta de la imagen, y muestra las instrucciones. Compartido por la
+        captura de pantalla (🎟️) y por subir una foto sin API key. No usa la API de pago."""
+        import os
+        import webbrowser
 
         prompt = self.vision.prompt_manual(self._contexto_vision())
         try:
@@ -397,7 +400,7 @@ class ProfesorApp:
         self._append_resp(
             "🎟️ MODO MANUAL — usa tu cuenta Claude (sin coste de API):\n"
             f"{copiado}\n"
-            f"📸 Captura guardada en:\n   {ruta}\n\n"
+            f"📸 Imagen:\n   {ruta}\n\n"
             "Pasos:\n"
             "1. En la pestaña de claude.ai que abrí, PEGA (Ctrl+V) el prompt en el chat.\n"
             "2. Adjunta la imagen: arrástrala desde la carpeta que abrí (o usa el clip 📎).\n"
