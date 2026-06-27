@@ -1,6 +1,13 @@
 # Roadmap: adecuación a cuenta fondeada (Apex u otra)
 
-> Documento vivo. Última actualización: 2026-06-16.
+> **⏸️ DORMIDO (2026-06-27).** El rumbo del proyecto cambió a *entrenar al humano*
+> (Profesor + harness) — ver [`docs/rumbo.md`](rumbo.md), que **manda sobre este
+> documento**. Este plan queda como objetivo de diseño congelado: la investigación
+> 2026-06-17 probó que no hay edge direccional base, así que **no se persigue cuenta
+> fondeada como ingreso** hasta que una idea pase el harness. Se conserva intacto
+> para reactivarlo si/cuando eso ocurra.
+>
+> Documento vivo (congelado). Última actualización de contenido: 2026-06-16.
 > Decisión estratégica + plan por fases para pasar de **recopilación de datos**
 > a operar una cuenta fondeada sin violar reglas.
 

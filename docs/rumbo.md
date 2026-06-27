@@ -1,0 +1,93 @@
+# Rumbo del proyecto ATLAS
+
+> Documento canónico de dirección. Si otro doc contradice a este, **manda este**.
+> Decidido 2026-06-27. Revisar cuando cambien la motivación o las compuertas.
+
+## Norte (una frase)
+
+**ATLAS es un sistema de entrenamiento honesto para volver buen trader de NQ al
+usuario humano.** No es un bot que gana dinero solo; es un entrenador + un
+laboratorio de validación.
+
+- **Motivación del usuario:** *aprender a operar él mismo* (volverse buen trader
+  discrecional). El edge lo desarrolla la persona, no el bot.
+- **Estructura elegida:** *híbrido Profesor + harness* — el Profesor es la cara de
+  uso diario, el harness es la columna de validación debajo, y hay un carril lento
+  de investigación de edge propio en paralelo.
+
+## Por qué este rumbo (lo que ya probamos)
+
+1. **El alpha direccional no existe en OHLCV crudo** (investigación 2026-06-17, 6
+   backtests rigurosos en NQ + cripto). El "edge" aparente era siempre la deriva
+   alcista. Market-neutral dio un solo sí-parcial demasiado fino para arriesgar.
+   → Un auto-trader direccional para ingresos **no tiene base honesta**.
+2. **El activo real** que quedó de esa investigación es el **harness honesto** (IC,
+   deciles neto, Deflated Sharpe, permutación, block-bootstrap, control de azar,
+   costos) + la infraestructura autónoma (agentes, IB, Obsidian, learning loop).
+3. La única vía honesta a un edge es **que el humano lo desarrolle** con criterio, y
+   que el harness lo valide antes de creérselo. De ahí Profesor (formar criterio) +
+   harness (validar criterio).
+
+## Los carriles (y su prioridad)
+
+| Carril | Rol | Prioridad |
+|--------|-----|-----------|
+| **Profesor en tiempo real** | Cara de uso diario: enseña contexto y razonamiento, **NUNCA predice**. App de escritorio junto a TradingView + learning loop que juzga el PROCESO. | **Primario** |
+| **Harness honesto** | Columna de validación: convierte una intuición del humano en un "sí/no" con rigor antes de confiar en ella. | **Soporte (primario)** |
+| **Investigación de edge propio** | Carril lento de fondo: market-neutral / fuentes de datos alternativas; solo asciende a primer plano si cruza TODAS las compuertas pre-fijadas del harness. | **Lento / fondo** |
+| **Auto-trader → cuenta fondeada (Apex/Tradeify)** | Objetivo de diseño **DORMIDO**. Se reactiva **solo** si la investigación produce un edge validado por el harness. Doc: `roadmap_apex.md` (marcado dormido). | **Congelado** |
+
+**Principio rector no negociable:** el Profesor enseña contexto y razonamiento,
+**nunca predice dirección** — porque probamos que decir "compra" sería mentir con
+falsa confianza.
+
+## Qué pasa con el motor que corre hoy
+
+El motor (`background_engine`, modo `aprendizaje`, simulado) **deja de entenderse
+como "recopilar trades etiquetados para entrenar un modelo direccional"** (hipótesis
+muerta). Su valor ahora es:
+
+- **Alimentar al Profesor** con contexto vivo (régimen, sesión, niveles, tendencia
+  multi-marco) desde los agentes existentes.
+- Mantener **caliente** la infraestructura autónoma (feed, Obsidian, alertas).
+
+No se borra nada; se **reencuadra**. El auto-trade de órdenes simuladas direccionales
+es ruido para el norte actual y puede silenciarse/ignorarse sin perder la infra.
+
+## Roadmap por fases (con compuertas)
+
+### Fase A — Loop de práctica diaria sin fricción *(siguiente)*
+El hábito que de verdad te hace mejor: mirar NQ → tesis → Profesor coachea contexto →
+registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop juzga tu
+**proceso** (no el resultado). Casi todo existe (`profesor_tiempo_real`,
+`diario-decisiones`, `revisar_decisiones`, app flotante).
+- [ ] Confirmar que la app de escritorio + el learning loop corren fiables a diario.
+- [ ] **Reporte semanal de práctica deliberada:** el Profesor agrega TUS decisiones y
+      saca tus fricciones recurrentes (p.ej. "entras contra-tendencia", "ensanchas el
+      stop") + un foco de mejora para la semana siguiente.
+- **Compuerta:** 2 semanas de uso diario con decisiones registradas y revisadas.
+
+### Fase B — Currículo / aprendizaje estructurado
+- [ ] Checklist de habilidades que el Profesor recorre contigo (lectura de régimen,
+      VWAP/niveles, estructura de sesión, R:R, disciplina anti-sobreoperar).
+- [ ] Etiquetar cada decisión con la habilidad que ejercita → medir progreso por
+      habilidad, no solo PnL simulado.
+- **Compuerta:** currículo cubierto + mejora medible en las fricciones de la Fase A.
+
+### Fase C — Puente al harness
+- [ ] Un comando "valida mi idea": tomas un setup repetible que notaste, lo expresas
+      como regla y lo pasas por el harness (`training/`) con las compuertas honestas.
+- **Compuerta:** al menos una intuición tuya pasada por el harness (sí o no limpio).
+
+### Fase D — Carril lento de investigación *(fondo)*
+- [ ] Mantener market-neutral / datos alternativos a fuego lento; solo promover si
+      cruza TODAS las compuertas pre-fijadas.
+
+### DORMIDO — Cuenta fondeada
+Congelado hasta que la Fase C/D produzca un edge ejecutable validado. `roadmap_apex.md`
+se conserva como plan "si/cuando", marcado dormido.
+
+## Higiene para quitar la incoherencia *(hecho 2026-06-27)*
+- [x] README reescrito: "rumbo = entrenar al humano", auto-trading dormido.
+- [x] Este `docs/rumbo.md` como fuente de verdad.
+- [ ] `roadmap_apex.md`: añadir cabecera "DORMIDO — ver rumbo.md".
