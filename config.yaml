@@ -11,6 +11,12 @@ apex_shadow:
   lock_buffer: 100
   trailing_drawdown: 2000
 broker:
+  # tipo: qué broker usa ATLAS. La factory core.broker_base.crear_broker despacha por
+  # este valor. Cualquier broker que implemente el Protocol BrokerConnector es
+  # intercambiable sin tocar el motor.
+  #   simulado            -> sin broker: precio por yfinance, fills simulados
+  #   ib_paper / ib_real  -> Interactive Brokers (paper / real) via core.ib_connector
+  # Para anadir otro broker: implementa BrokerConnector y registra su rama en la factory.
   contrato: MNQ
   cuenta: DU1234567
   host: 127.0.0.1

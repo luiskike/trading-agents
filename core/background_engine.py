@@ -264,26 +264,25 @@ class BackgroundEngine:
     # ── Conexión IB Gateway (opcional) ───────────────────────────────────────
 
     def _inicializar_ib(self):
-        """Conecta a IB Gateway si broker.tipo es ib_paper o ib_real."""
+        """Conecta al broker configurado (broker.tipo) vía la factory broker-agnóstica.
+        Si el tipo es "simulado"/desconocido o la conexión falla, ATLAS corre con
+        precio por yfinance y fills simulados."""
         try:
             cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
             broker_cfg = cfg.get("broker", {})
-            tipo = broker_cfg.get("tipo", "simulado")
-            if tipo not in ("ib_paper", "ib_real"):
-                return
-            from core.ib_connector import IBConnector
+            from core.broker_base import crear_broker
 
-            ib = IBConnector(
-                host=broker_cfg.get("host", "127.0.0.1"),
-                puerto=int(broker_cfg.get("puerto", 4002)),
-                cuenta=broker_cfg.get("cuenta", ""),
-            )
-            if ib.conectar():
-                self._ib = ib
-                set_ib_connector(ib)
-                logger.info("IB Gateway conectado — precio via IB")
+            broker = crear_broker(broker_cfg)
+            if broker is None:
+                return  # modo simulado: sin conector de broker
+            if broker.conectar():
+                self._ib = broker
+                set_ib_connector(broker)
+                logger.info(
+                    "Broker '%s' conectado — precio y órdenes via broker", broker_cfg.get("tipo")
+                )
             else:
-                logger.warning("IB Gateway no disponible — usando yfinance")
+                logger.warning("Broker no disponible — usando yfinance")
         except Exception as exc:
             logger.warning("_inicializar_ib: %s — usando yfinance", exc)
 
