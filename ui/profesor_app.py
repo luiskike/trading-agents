@@ -176,6 +176,15 @@ class ProfesorApp:
         ).pack(fill="x", padx=6, pady=(0, 3))
         tk.Button(
             ev,
+            text="📈 Reporte semanal (mis patrones de proceso)",
+            command=self.on_reporte,
+            bg="#21262d",
+            fg=FG,
+            relief="flat",
+            font=("Segoe UI", 8),
+        ).pack(fill="x", padx=6, pady=(0, 3))
+        tk.Button(
+            ev,
             text="📷 Subir foto del gráfico (enséñame a leerlo)",
             command=self.on_foto,
             bg="#21262d",
@@ -420,6 +429,24 @@ class ProfesorApp:
             self._append_resp(r)
             if self.tg_var.get():
                 send_telegram(r)
+
+    def on_reporte(self):
+        """Reporte de práctica deliberada: agrega tus decisiones y te muestra tus patrones de
+        proceso (cuadrantes, fricciones recurrentes, foco de la semana). En hilo para no
+        congelar la UI; el envío a Telegram también va en el hilo (es de red)."""
+        self._append_resp("📈 Generando reporte de práctica deliberada…")
+        enviar_tg = self.tg_var.get()
+
+        def _trabajo():
+            try:
+                txt = self.prof.reporte_semanal(dias=7, html=False)
+                if enviar_tg:
+                    send_telegram(self.prof.reporte_semanal(dias=7, html=True))
+            except Exception as exc:
+                txt = f"⚠️ No se pudo generar el reporte: {exc}"
+            self.root.after(0, lambda: self._append_resp(txt))
+
+        threading.Thread(target=_trabajo, daemon=True).start()
 
 
 def main():

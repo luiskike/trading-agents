@@ -59,8 +59,9 @@ el mercado real y rellena resultado/MFE/MAE/veredicto).
 
 1. **(Datos)** Usar el Profesor a diario y registrar decisiones reales — sin esto el
    reporte no tiene de qué aprender. Es la compuerta de la Fase A (2 semanas de uso).
-2. **(Opcional, código)** Botón "📈 Reporte semanal" en `ui/profesor_app.py` (mismo patrón
-   que los otros botones; llama `reporte_semanal()` en un hilo y muestra el texto).
+2. ~~Botón "📈 Reporte semanal" en `ui/profesor_app.py`~~ ✅ HECHO (2026-06-27): `on_reporte`
+   en hilo llama `reporte_semanal()` y lo muestra (Telegram opcional). Falta probarlo con un
+   clic real cuando arranques la app (no se pudo verificar en GUI esta sesión).
 3. **(Fase B)** Currículo de habilidades: checklist que el Profesor recorre + etiquetar
    cada decisión con la habilidad que ejercita (medir progreso por habilidad, no PnL).
 4. **(Fase C)** Puente al harness: comando "valida mi idea" que toma un setup repetible y

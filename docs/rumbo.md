@@ -69,7 +69,8 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       reportes-semanales.md`. Tests pasan. Ver `docs/handoff_fase_a.md`.
 - [ ] Confirmar que la app de escritorio + el learning loop corren fiables a diario (usar
       el Profesor de verdad y registrar tesis para que el reporte tenga datos).
-- [ ] (Opcional) Botón "📈 Reporte semanal" en la app de escritorio (`ui/profesor_app.py`).
+- [x] Botón "📈 Reporte semanal" en la app de escritorio (`ui/profesor_app.py`, 2026-06-27):
+      `on_reporte` en hilo llama `reporte_semanal()` y lo muestra (con Telegram opcional).
 - **Compuerta:** 2 semanas de uso diario con decisiones registradas y revisadas.
 
 ### Fase B — Currículo / aprendizaje estructurado
