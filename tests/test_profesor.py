@@ -10,8 +10,137 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from core.profesor_tiempo_real import ProfesorTiempoReal  # noqa: E402
+from core.profesor_tiempo_real import (  # noqa: E402
+    ProfesorTiempoReal,
+    _agregar_decisiones,
+    _clasificar_decision,
+    _focos_semana,
+    _render_reporte,
+)
 from data.db import connect  # noqa: E402
+
+
+def _dec(
+    estado="revisada",
+    direccion="BUY",
+    regimen="RANGO_LATERAL",
+    resultado="objetivo alcanzado",
+    n_fric=0,
+    fric="",
+    entry=100.0,
+    inval=99.0,
+    obj=102.0,
+    mfe=3.0,
+    mae=1.0,
+    ts="2026-06-26T15:00:00",
+):
+    return {
+        "estado": estado,
+        "direccion": direccion,
+        "regimen": regimen,
+        "resultado": resultado,
+        "n_fricciones": n_fric,
+        "fricciones": fric,
+        "precio_entrada": entry,
+        "invalidacion": inval,
+        "objetivo": obj,
+        "mfe_pts": mfe,
+        "mae_pts": mae,
+        "ts_utc": ts,
+    }
+
+
+def test_clasificar_cuadrantes():
+    # favorable + sin fricción → sólido
+    assert (
+        _clasificar_decision(_dec(resultado="objetivo alcanzado", n_fric=0))["cuadrante"]
+        == "solido"
+    )
+    # favorable + con fricción → suerte
+    assert (
+        _clasificar_decision(_dec(resultado="objetivo alcanzado", n_fric=1))["cuadrante"]
+        == "suerte"
+    )
+    # adverso + sin fricción → pérdida de buen proceso
+    assert (
+        _clasificar_decision(_dec(resultado="invalidación tocada", n_fric=0))["cuadrante"]
+        == "perdida_buen_proceso"
+    )
+    # adverso + con fricción → fricción materializada
+    assert (
+        _clasificar_decision(_dec(resultado="invalidación tocada", n_fric=1))["cuadrante"]
+        == "friccion_materializada"
+    )
+
+
+def test_clasificar_neto_sin_resolver():
+    assert (
+        _clasificar_decision(_dec(resultado="sin resolver en 6h (neto +3.2 pts)"))["favorable"]
+        is True
+    )
+    assert (
+        _clasificar_decision(_dec(resultado="sin resolver en 6h (neto -4.0 pts)"))["favorable"]
+        is False
+    )
+
+
+def test_clasificar_contra_tendencia_y_rr():
+    c = _clasificar_decision(
+        _dec(direccion="BUY", regimen="TENDENCIA_BAJISTA_FUERTE", entry=100, inval=98, obj=104)
+    )
+    assert c["contra_tendencia"] is True
+    assert abs(c["rr"] - 2.0) < 1e-9  # reward 4 / risk 2
+    assert _clasificar_decision(_dec(inval=None))["sin_stop"] is True
+
+
+def test_agregar_y_focos_detecta_contra_tendencia():
+    # 3 de 4 decisiones contra-tendencia (>30%) → foco debe mencionarlo
+    ds = [
+        _dec(
+            direccion="SELL",
+            regimen="TENDENCIA_ALCISTA_FUERTE",
+            resultado="invalidación tocada",
+            n_fric=1,
+            fric="contra-tendencia",
+        ),
+        _dec(
+            direccion="SELL",
+            regimen="TENDENCIA_ALCISTA_FUERTE",
+            resultado="invalidación tocada",
+            n_fric=1,
+            fric="contra-tendencia",
+        ),
+        _dec(
+            direccion="BUY",
+            regimen="TENDENCIA_BAJISTA_FUERTE",
+            resultado="objetivo alcanzado",
+            n_fric=1,
+            fric="contra-tendencia",
+        ),
+        _dec(direccion="BUY", regimen="RANGO_LATERAL", resultado="objetivo alcanzado", n_fric=0),
+    ]
+    r = _agregar_decisiones(ds)
+    assert r["n_revisadas"] == 4
+    assert r["contra_tendencia"] == 3
+    focos = _focos_semana(r)
+    assert any("contra-tendencia" in f.lower() for f in focos)
+
+
+def test_agregar_sin_stop_y_render():
+    ds = [_dec(inval=None, resultado="sin resolver en 6h (neto +1.0 pts)")]
+    r = _agregar_decisiones(ds)
+    assert r["sin_stop"] == 1
+    txt = _render_reporte(r, dias=7)
+    assert "PRÁCTICA DELIBERADA" in txt
+    assert "Foco de la semana" in txt
+    assert any("invalidación" in f.lower() for f in _focos_semana(r))
+
+
+def test_reporte_vacio_no_rompe():
+    r = _agregar_decisiones([])
+    txt = _render_reporte(r, dias=7)
+    assert "0" in txt  # 0 decisiones
+    assert _focos_semana(r)  # da una guía aunque no haya datos
 
 
 def _velas_recientes(n=300):

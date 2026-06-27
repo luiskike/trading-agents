@@ -22,7 +22,9 @@ Entrega: consola y/o Telegram. (Dashboard = siguiente fase.) Sin dependencias nu
 
 import argparse
 import json
+import re
 import sys
+from collections import Counter
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -74,6 +76,227 @@ def _utc_a_et(ts: str) -> str:
         return dt.astimezone(_ET).strftime("%Y-%m-%d %H:%M:%S-04:00")
     except Exception:
         return ts
+
+
+# ── Agregación para el reporte semanal de práctica deliberada ────────────────────
+# Lógica pura (no toca la DB): toma decisiones ya leídas y saca patrones del PROCESO
+# del alumno. NO predice nada — solo describe cómo decidió, para enseñarle a decidir mejor.
+
+# Buckets de fricciones por palabras clave del texto que genera evaluar_propuesta.
+_FRICCION_BUCKETS = [
+    ("contra-tendencia", ("contra-tendencia",)),
+    ("ruptura en rango", ("ruptura", "fakeout", "trampa")),
+    ("continuación en sobreextendido", ("sobreextendido",)),
+    ("consenso en contra", ("consenso",)),
+    ("tesis vaga", ("muy corta", "vaga", "impulso")),
+    ("sobreoperar", ("ops hoy", "revancha", "sobreoper")),
+]
+
+_CUADRANTES = {
+    "solido": "proceso sólido ✅",
+    "suerte": "suerte pese a fricciones ⚠️",
+    "perdida_buen_proceso": "pérdida de buen proceso 🟦",
+    "friccion_materializada": "fricción materializada 🟥",
+}
+
+
+def _buckets_friccion(txt: str) -> set[str]:
+    """Categorías de fricción presentes en el texto de fricciones de una decisión."""
+    t = (txt or "").lower()
+    return {nombre for nombre, claves in _FRICCION_BUCKETS if any(c in t for c in claves)}
+
+
+def _clasificar_decision(d: dict) -> dict:
+    """Clasifica una decisión revisada: cuadrante PROCESO×RESULTADO, contra-tendencia,
+    R:R planeado y si llevaba stop. Reglas alineadas con _revisar_una."""
+    direccion = (d.get("direccion") or "").upper()
+    regimen = (d.get("regimen") or "").upper()
+    resultado = d.get("resultado") or ""
+    had_fric = int(d.get("n_fricciones") or 0) > 0
+
+    if "objetivo" in resultado:
+        favorable = True
+    elif "invalidaci" in resultado:
+        favorable = False
+    else:
+        m = re.search(r"neto\s*([+-]?[0-9]+(?:\.[0-9]+)?)", resultado)
+        favorable = float(m.group(1)) > 0 if m else False
+
+    if favorable and not had_fric:
+        cuad = "solido"
+    elif favorable and had_fric:
+        cuad = "suerte"
+    elif not favorable and not had_fric:
+        cuad = "perdida_buen_proceso"
+    else:
+        cuad = "friccion_materializada"
+
+    contra = (direccion == "BUY" and "BAJISTA" in regimen) or (
+        direccion == "SELL" and "ALCISTA" in regimen
+    )
+
+    entry, inval, obj = d.get("precio_entrada"), d.get("invalidacion"), d.get("objetivo")
+    rr = None
+    if entry and inval is not None and obj is not None:
+        risk = abs(float(entry) - float(inval))
+        reward = abs(float(obj) - float(entry))
+        if risk > 0:
+            rr = reward / risk
+
+    return {
+        "favorable": favorable,
+        "had_fric": had_fric,
+        "cuadrante": cuad,
+        "contra_tendencia": contra,
+        "rr": rr,
+        "sin_stop": inval is None,
+    }
+
+
+def _agregar_decisiones(decisiones: list[dict]) -> dict:
+    """Resume una lista de decisiones (de la ventana del reporte) en métricas de proceso."""
+    revisadas = [d for d in decisiones if d.get("estado") == "revisada"]
+    pendientes = [d for d in decisiones if d.get("estado") != "revisada"]
+    clasif = [(_clasificar_decision(d), d) for d in revisadas]
+
+    cuad = Counter(c["cuadrante"] for c, _ in clasif)
+    contra = sum(1 for c, _ in clasif if c["contra_tendencia"])
+    sin_stop = sum(1 for c, _ in clasif if c["sin_stop"])
+    rrs = [c["rr"] for c, _ in clasif if c["rr"] is not None]
+    avg_rr = sum(rrs) / len(rrs) if rrs else None
+    mfes = [float(d.get("mfe_pts") or 0) for _, d in clasif]
+    maes = [float(d.get("mae_pts") or 0) for _, d in clasif]
+    avg_mfe = sum(mfes) / len(mfes) if mfes else None
+    avg_mae = sum(maes) / len(maes) if maes else None
+
+    buckets = Counter()
+    for _, d in clasif:
+        for nombre in _buckets_friccion(d.get("fricciones")):
+            buckets[nombre] += 1
+
+    # días con sobreoperar (≥4 decisiones en la misma fecha ET), sobre TODAS las decisiones
+    por_dia = Counter()
+    for d in decisiones:
+        fecha = _utc_a_et(d.get("ts_utc") or "").split(" ")[0]
+        if fecha:
+            por_dia[fecha] += 1
+    overtrading = sorted([(f, n) for f, n in por_dia.items() if n >= 4], reverse=True)
+
+    n_rev = len(revisadas)
+    return {
+        "n_total": len(decisiones),
+        "n_revisadas": n_rev,
+        "n_pendientes": len(pendientes),
+        "cuadrantes": dict(cuad),
+        "solidos": cuad.get("solido", 0),
+        "tasa_solido": (cuad.get("solido", 0) / n_rev) if n_rev else None,
+        "contra_tendencia": contra,
+        "frac_contra": (contra / n_rev) if n_rev else None,
+        "sin_stop": sin_stop,
+        "avg_rr": avg_rr,
+        "avg_mfe": avg_mfe,
+        "avg_mae": avg_mae,
+        "fricciones_top": buckets.most_common(3),
+        "overtrading": overtrading,
+    }
+
+
+def _focos_semana(r: dict) -> list[str]:
+    """Deriva 1–3 focos de mejora concretos del resumen. Honesto: solo lo que dicen los datos."""
+    focos = []
+    nrev = r["n_revisadas"]
+    if r["sin_stop"]:
+        focos.append(
+            f"SIEMPRE define invalidación antes de entrar: {r['sin_stop']} decisión(es) sin stop. "
+            "Sin stop no hay plan, hay esperanza."
+        )
+    if r["frac_contra"] is not None and r["frac_contra"] >= 0.3:
+        focos.append(
+            f"Deja de operar contra-tendencia: {r['contra_tendencia']}/{nrev} decisiones iban "
+            "contra el régimen. Espera alineación de marcos antes de una tesis direccional."
+        )
+    if r["avg_rr"] is not None and r["avg_rr"] < 1.5:
+        focos.append(
+            f"Sube tu R:R: promedio {r['avg_rr']:.2f} (objetivo ≥1.5). Stop más ajustado con "
+            "invalidación real, u objetivo donde el movimiento de verdad puede llegar."
+        )
+    if r["cuadrantes"].get("suerte", 0):
+        focos.append(
+            f"Cuidado con la suerte: ganaste {r['cuadrantes']['suerte']} vez(es) PESE a fricciones "
+            "que avisé. No lo confundas con habilidad; el % no te acompaña si lo repites."
+        )
+    if r["overtrading"]:
+        dias = ", ".join(f"{f} ({n})" for f, n in r["overtrading"])
+        focos.append(
+            f"Reduce frecuencia: días con ≥4 decisiones → {dias}. ¿Cada una tuvo tesis propia?"
+        )
+    if r["fricciones_top"]:
+        dominante, cnt = r["fricciones_top"][0]
+        if cnt >= 2 and not any("contra-tendencia" in f for f in focos):
+            focos.append(
+                f"Fricción recurrente: '{dominante}' apareció en {cnt} decisiones. "
+                "Resuélvela ANTES de entrar (confirmación, retest, esperar)."
+            )
+    if not focos:
+        if nrev == 0:
+            focos.append(
+                "Aún no hay decisiones revisadas esta semana. Registra tus tesis con --evaluar "
+                "(con --stop) para que la próxima vez el reporte te enseñe tus patrones."
+            )
+        else:
+            focos.append(
+                "Sin fricciones recurrentes claras — buen proceso. Mantén la disciplina de stop "
+                "y sigue registrando tesis para detectar patrones más finos."
+            )
+    return focos[:3]
+
+
+def _render_reporte(r: dict, dias: int, html: bool = False) -> str:
+    b = "<b>" if html else ""
+    _b = "</b>" if html else ""
+    L = [f"🎓 {b}REPORTE DE PRÁCTICA DELIBERADA — últimos {dias} días{_b}"]
+    L.append(
+        f"Decisiones: {r['n_total']} ({r['n_revisadas']} revisadas, {r['n_pendientes']} pendientes)"
+    )
+    if r["n_revisadas"] == 0:
+        L.append("")
+        L.append(f"📌 {b}Foco de la semana{_b}:")
+        for f in _focos_semana(r):
+            L.append(f"• {f}")
+        return "\n".join(L)
+
+    L.append("")
+    L.append(f"📊 {b}Tu proceso (sobre {r['n_revisadas']} decisiones revisadas){_b}:")
+    for clave, etiqueta in _CUADRANTES.items():
+        n = r["cuadrantes"].get(clave, 0)
+        if n:
+            L.append(f"• {etiqueta}: {n}")
+    if r["tasa_solido"] is not None:
+        L.append(f"• Tasa de proceso sólido: {r['tasa_solido'] * 100:.0f}%")
+    L.append("")
+    L.append(f"🔎 {b}Métricas{_b}:")
+    if r["frac_contra"] is not None:
+        L.append(
+            f"• Contra-tendencia: {r['contra_tendencia']}/{r['n_revisadas']} ({r['frac_contra'] * 100:.0f}%)"
+        )
+    L.append(f"• Decisiones sin stop definido: {r['sin_stop']}")
+    if r["avg_rr"] is not None:
+        L.append(f"• R:R planeado promedio: {r['avg_rr']:.2f}")
+    if r["avg_mfe"] is not None and r["avg_mae"] is not None:
+        L.append(f"• Recorrido medio: MFE +{r['avg_mfe']:.0f} pts / MAE -{r['avg_mae']:.0f} pts")
+    if r["fricciones_top"]:
+        top = ", ".join(f"{n} ({c})" for n, c in r["fricciones_top"])
+        L.append(f"• Fricciones más frecuentes: {top}")
+    L.append("")
+    L.append(f"📌 {b}Foco de la semana{_b} (lo más accionable):")
+    for f in _focos_semana(r):
+        L.append(f"• {f}")
+    L.append("")
+    L.append(
+        "Recuerda: esto mide tu PROCESO, no el resultado. Un buen proceso con pérdida es "
+        "correcto; un mal proceso con ganancia es una trampa. Mejora el proceso."
+    )
+    return "\n".join(L)
 
 
 class ProfesorTiempoReal:
@@ -641,6 +864,83 @@ class ProfesorTiempoReal:
                 reviews.append(txt)
         return reviews
 
+    # ── reporte semanal de práctica deliberada ───────────────────────────────
+    _REPORTE_COLS = [
+        "id",
+        "ts_utc",
+        "direccion",
+        "tesis",
+        "precio_entrada",
+        "invalidacion",
+        "objetivo",
+        "regimen",
+        "consenso",
+        "fricciones",
+        "n_fricciones",
+        "estado",
+        "mfe_pts",
+        "mae_pts",
+        "toco_invalidacion",
+        "toco_objetivo",
+        "resultado",
+    ]
+
+    def _decisiones_ventana(self, dias: int) -> list[dict]:
+        corte = (datetime.now(UTC) - timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%S")
+        try:
+            with connect() as conn:
+                rows = conn.execute(
+                    f"SELECT {', '.join(self._REPORTE_COLS)} FROM decisiones_profesor "
+                    "WHERE ts_utc >= ? ORDER BY id ASC",
+                    (corte,),
+                ).fetchall()
+        except Exception:
+            return []
+        return [dict(zip(self._REPORTE_COLS, r, strict=True)) for r in rows]
+
+    def reporte_semanal(self, dias: int = 7, html: bool = False) -> str:
+        """Reporte de práctica deliberada: agrega TUS decisiones de la ventana, saca tus
+        fricciones recurrentes y un foco de mejora. Espeja una copia humana en el vault."""
+        decisiones = self._decisiones_ventana(dias)
+        resumen = _agregar_decisiones(decisiones)
+        texto = _render_reporte(resumen, dias, html=html)
+        if not html:
+            self._guardar_reporte_vault(texto)
+        return texto
+
+    def _quizas_push_reporte(self, cada_dias: int = 7):
+        """Empuja el reporte semanal a Telegram una vez cada `cada_dias` (marcador
+        persistente en el vault, sobrevive reinicios). Pensado para correr_loop."""
+        try:
+            marca = Path(r"C:\ATLAS-Knowledge") / "Profesor" / ".ultimo_reporte"
+            ahora = datetime.now(UTC)
+            if marca.exists():
+                try:
+                    ultimo = datetime.fromisoformat(marca.read_text(encoding="utf-8").strip())
+                    if (ahora - ultimo).days < cada_dias:
+                        return
+                except Exception:
+                    pass
+            self.reporte_semanal(dias=cada_dias, html=False)  # espeja al vault
+            if send_telegram(self.reporte_semanal(dias=cada_dias, html=True)):
+                marca.parent.mkdir(parents=True, exist_ok=True)
+                marca.write_text(ahora.strftime("%Y-%m-%dT%H:%M:%S"), encoding="utf-8")
+                print("[Profesor loop] reporte semanal enviado")
+        except Exception as exc:
+            print(f"[Profesor loop] reporte semanal: {exc}")
+
+    def _guardar_reporte_vault(self, texto: str):
+        try:
+            ruta = Path(r"C:\ATLAS-Knowledge") / "Profesor" / "reportes-semanales.md"
+            ruta.parent.mkdir(parents=True, exist_ok=True)
+            cab = f"\n\n## Reporte {datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} UTC\n\n"
+            if not ruta.exists():
+                ruta.write_text("# Reportes semanales de práctica deliberada\n", encoding="utf-8")
+            with ruta.open("a", encoding="utf-8") as f:
+                f.write(cab + texto + "\n")
+        except Exception:
+            pass
+
     # ── push automático en vivo ──────────────────────────────────────────────
     def correr_loop(self, intervalo_min: int = 15, check_seg: int = 60, stale_max: float = 12.0):
         """Empuja coaching a Telegram en cambios de régimen y cada `intervalo_min`;
@@ -688,6 +988,8 @@ class ProfesorTiempoReal:
                 for txt in self.revisar_decisiones():
                     send_telegram(txt.replace("📚", "<b>📚</b>"))
                     print("[Profesor loop] lección enviada")
+                # reporte semanal de práctica deliberada (una vez cada ~7 días)
+                self._quizas_push_reporte()
             except KeyboardInterrupt:
                 print("[Profesor loop] detenido.")
                 break
@@ -697,6 +999,12 @@ class ProfesorTiempoReal:
 
 
 def main():
+    # Consola robusta: el coaching/reporte llevan emojis; una consola cp1252 (Windows)
+    # los rompería al imprimir. UTF-8 con 'replace' evita el crash sin tocar el contenido.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     p = argparse.ArgumentParser(description="Profesor ATLAS en tiempo real")
     p.add_argument("--telegram", action="store_true", help="enviar a Telegram")
     p.add_argument(
@@ -723,8 +1031,21 @@ def main():
     p.add_argument(
         "--intervalo", type=int, default=15, help="minutos entre push en --loop (default 15)"
     )
+    p.add_argument(
+        "--reporte",
+        action="store_true",
+        help="reporte de práctica deliberada: agrega tus decisiones y saca tus patrones",
+    )
+    p.add_argument("--dias", type=int, default=7, help="ventana del reporte en días (default 7)")
     args = p.parse_args()
     prof = ProfesorTiempoReal()
+
+    if args.reporte:
+        print(prof.reporte_semanal(dias=args.dias, html=False))
+        if args.telegram:
+            ok = send_telegram(prof.reporte_semanal(dias=args.dias, html=True))
+            print("\n[Telegram enviado]" if ok else "\n[Telegram no configurado/falló]")
+        return
 
     if args.loop:
         prof.correr_loop(intervalo_min=args.intervalo)

@@ -1,0 +1,78 @@
+# Handoff — Fase A (loop de práctica diaria) · 2026-06-27
+
+> **Cómo continuar:** lee este doc + [`docs/rumbo.md`](rumbo.md). El rumbo manda.
+> Estado: **Fase A en curso.** El deliverable principal (reporte semanal de práctica
+> deliberada) está **hecho, testeado y commiteado**. Falta sobre todo **usar el
+> Profesor a diario** para que el reporte tenga datos reales, y un botón opcional en la app.
+
+## Contexto en 30 segundos
+
+El proyecto cambió de rumbo (ver `docs/rumbo.md`): ATLAS = **sistema de entrenamiento
+honesto para volver buen trader de NQ al usuario**. Cara visible = **Profesor en tiempo
+real** (`core/profesor_tiempo_real.py`) que enseña contexto y **nunca predice**. Columna
+de validación = el **harness honesto** (carpeta `training/`). Auto-trading/Apex **dormido**
+(no hay edge direccional probado). El motor en simulado solo da contexto vivo al Profesor.
+
+## Qué se construyó hoy (Fase A)
+
+**Reporte semanal de práctica deliberada** en `core/profesor_tiempo_real.py`:
+
+- `reporte_semanal(dias=7, html=False)` — lee las decisiones del alumno de la ventana
+  (tabla `decisiones_profesor`), las agrega y devuelve el reporte. Espeja una copia humana
+  en `C:\ATLAS-Knowledge\Profesor\reportes-semanales.md`.
+- Lógica pura (testeable sin DB): `_clasificar_decision`, `_agregar_decisiones`,
+  `_focos_semana`, `_render_reporte`. Clasifica cada decisión revisada por cuadrante
+  PROCESO×RESULTADO (sólido ✅ / suerte ⚠️ / pérdida de buen proceso 🟦 / fricción
+  materializada 🟥) y saca:
+  - % contra-tendencia, decisiones sin stop, R:R planeado promedio, MFE/MAE medio,
+    fricciones recurrentes (buckets: contra-tendencia, ruptura en rango, sobreextendido,
+    consenso en contra, tesis vaga, sobreoperar), días de sobreoperar.
+  - **Foco de la semana**: 1–3 mejoras concretas derivadas SOLO de los datos (honesto).
+- **CLI:** `python -m core.profesor_tiempo_real --reporte [--dias N] [--telegram]`.
+- **Push automático** cada ~7 días dentro de `correr_loop` (`_quizas_push_reporte`,
+  marcador persistente `C:\ATLAS-Knowledge\Profesor\.ultimo_reporte`).
+- **Robustez consola:** `main()` reconfigura stdout a UTF-8 (los emojis rompían cp1252).
+- **Tests:** `tests/test_profesor.py` (+6 casos de agregación, 9/9 verdes). Ruff limpio.
+
+Construido **encima** del learning loop ya existente (no se duplicó): `evaluar_propuesta`
+(registra la decisión + fricciones), `revisar_decisiones`/`_revisar_una` (la juzga contra
+el mercado real y rellena resultado/MFE/MAE/veredicto).
+
+## Cómo se usa (flujo del alumno)
+
+1. Arranca el Profesor (elige uno):
+   - App de escritorio flotante junto a TradingView: `start_profesor_app.bat`
+     (`python -m ui.profesor_app`).
+   - Push a Telegram + learning loop + reporte automático: `start_profesor.bat`
+     (`python -m core.profesor_tiempo_real --loop --intervalo 15`).
+2. Antes de operar, mira el coaching de contexto (app o `--telegram` sin args).
+3. Registra tu tesis (esto alimenta el reporte):
+   `python -m core.profesor_tiempo_real --evaluar BUY "rompe el rango con volumen" --stop 29350 --target 29500`
+4. Más tarde, el loop revisa la decisión y manda la lección. Manual:
+   `python -m core.profesor_tiempo_real --revisar`
+5. Semanal (o automático): `python -m core.profesor_tiempo_real --reporte --dias 7 --telegram`
+
+> Hoy el reporte sale "0 decisiones" porque aún no has registrado tesis. En cuanto uses
+> `--evaluar` unos días, el reporte empieza a enseñarte tus patrones.
+
+## Próximos pasos (en orden) para la siguiente sesión
+
+1. **(Datos)** Usar el Profesor a diario y registrar decisiones reales — sin esto el
+   reporte no tiene de qué aprender. Es la compuerta de la Fase A (2 semanas de uso).
+2. **(Opcional, código)** Botón "📈 Reporte semanal" en `ui/profesor_app.py` (mismo patrón
+   que los otros botones; llama `reporte_semanal()` en un hilo y muestra el texto).
+3. **(Fase B)** Currículo de habilidades: checklist que el Profesor recorre + etiquetar
+   cada decisión con la habilidad que ejercita (medir progreso por habilidad, no PnL).
+4. **(Fase C)** Puente al harness: comando "valida mi idea" que toma un setup repetible y
+   lo pasa por `training/` con las compuertas honestas.
+
+## Archivos tocados hoy
+- `core/profesor_tiempo_real.py` — reporte semanal + push automático + stdout UTF-8.
+- `tests/test_profesor.py` — tests de agregación.
+- `docs/rumbo.md` — Fase A marcada en curso, reporte hecho.
+- `docs/handoff_fase_a.md` — este doc.
+
+## Verificación
+- `venv/Scripts/python.exe -m pytest tests/test_profesor.py -q` → 9 passed.
+- `venv/Scripts/python.exe -m ruff check core/profesor_tiempo_real.py tests/test_profesor.py` → limpio.
+- `venv/Scripts/python.exe -m core.profesor_tiempo_real --reporte --dias 30` → imprime y espeja al vault.

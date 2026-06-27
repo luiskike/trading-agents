@@ -56,15 +56,20 @@ es ruido para el norte actual y puede silenciarse/ignorarse sin perder la infra.
 
 ## Roadmap por fases (con compuertas)
 
-### Fase A — Loop de práctica diaria sin fricción *(siguiente)*
+### Fase A — Loop de práctica diaria sin fricción *(EN CURSO)*
 El hábito que de verdad te hace mejor: mirar NQ → tesis → Profesor coachea contexto →
 registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop juzga tu
 **proceso** (no el resultado). Casi todo existe (`profesor_tiempo_real`,
 `diario-decisiones`, `revisar_decisiones`, app flotante).
-- [ ] Confirmar que la app de escritorio + el learning loop corren fiables a diario.
-- [ ] **Reporte semanal de práctica deliberada:** el Profesor agrega TUS decisiones y
-      saca tus fricciones recurrentes (p.ej. "entras contra-tendencia", "ensanchas el
-      stop") + un foco de mejora para la semana siguiente.
+- [x] **Reporte semanal de práctica deliberada** (2026-06-27): `reporte_semanal()` agrega
+      TUS decisiones, las clasifica por cuadrante PROCESO×RESULTADO, saca fricciones
+      recurrentes (contra-tendencia, ruptura en rango, sin stop, R:R bajo, sobreoperar) y
+      un **foco de la semana**. CLI `--reporte [--dias N] [--telegram]`, push automático
+      cada ~7 días en `correr_loop`, espejo en `C:\ATLAS-Knowledge\Profesor\
+      reportes-semanales.md`. Tests pasan. Ver `docs/handoff_fase_a.md`.
+- [ ] Confirmar que la app de escritorio + el learning loop corren fiables a diario (usar
+      el Profesor de verdad y registrar tesis para que el reporte tenga datos).
+- [ ] (Opcional) Botón "📈 Reporte semanal" en la app de escritorio (`ui/profesor_app.py`).
 - **Compuerta:** 2 semanas de uso diario con decisiones registradas y revisadas.
 
 ### Fase B — Currículo / aprendizaje estructurado
