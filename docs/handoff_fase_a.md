@@ -62,10 +62,24 @@ el mercado real y rellena resultado/MFE/MAE/veredicto).
 2. ~~Botón "📈 Reporte semanal" en `ui/profesor_app.py`~~ ✅ HECHO (2026-06-27): `on_reporte`
    en hilo llama `reporte_semanal()` y lo muestra (Telegram opcional). Falta probarlo con un
    clic real cuando arranques la app (no se pudo verificar en GUI esta sesión).
-3. **(Fase B)** Currículo de habilidades: checklist que el Profesor recorre + etiquetar
-   cada decisión con la habilidad que ejercita (medir progreso por habilidad, no PnL).
-4. **(Fase C)** Puente al harness: comando "valida mi idea" que toma un setup repetible y
-   lo pasa por `training/` con las compuertas honestas.
+3. ~~(Fase B) Currículo de habilidades~~ ✅ HECHO (2026-06-27): `core/curriculo.py` +
+   `reporte_curriculo()` + CLI `--curriculo` + botón en la app. Infiere por decisión qué
+   habilidades ejercitó y mide el progreso por habilidad (no PnL). Falta probar el botón en
+   GUI y usarlo con decisiones reales. Probado end-to-end con datos sintéticos (foco salió
+   "Lectura del régimen" 33%).
+4. **(Fase C, siguiente)** Puente al harness: comando "valida mi idea" que toma un setup
+   repetible y lo pasa por `training/` con las compuertas honestas.
+
+## Fase B — Currículo (resumen)
+
+- `core/curriculo.py` (lógica pura): `HABILIDADES` (6 competencias), `evaluar_habilidades`
+  (por decisión → True/False/None por habilidad), `progreso_curriculo`, `siguiente_foco`,
+  `render_curriculo`. Tests: `tests/test_curriculo.py` (8/8).
+- `ProfesorTiempoReal.reporte_curriculo(dias=30, html)` lee las decisiones y rinde el
+  progreso; espejo en `C:\ATLAS-Knowledge\Profesor\curriculo.md`.
+- Verás: por cada habilidad estado (dominado ✅ / en progreso 🟡 / a trabajar 🔸 / sin datos
+  ⚪) + X/Y bien + la **habilidad a trabajar ahora**.
+- Uso: `python -m core.profesor_tiempo_real --curriculo` o el botón "🎓 Currículo" en la app.
 
 ## Archivos tocados hoy
 - `core/profesor_tiempo_real.py` — reporte semanal + push automático + stdout UTF-8.

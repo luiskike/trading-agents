@@ -73,11 +73,18 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       `on_reporte` en hilo llama `reporte_semanal()` y lo muestra (con Telegram opcional).
 - **Compuerta:** 2 semanas de uso diario con decisiones registradas y revisadas.
 
-### Fase B — Currículo / aprendizaje estructurado
-- [ ] Checklist de habilidades que el Profesor recorre contigo (lectura de régimen,
-      VWAP/niveles, estructura de sesión, R:R, disciplina anti-sobreoperar).
-- [ ] Etiquetar cada decisión con la habilidad que ejercita → medir progreso por
-      habilidad, no solo PnL simulado.
+### Fase B — Currículo / aprendizaje estructurado *(EN CURSO)*
+- [x] **Currículo de habilidades** (2026-06-27): `core/curriculo.py` define 6 habilidades
+      núcleo (tesis clara, gestión de riesgo+R:R, lectura del régimen, alineación de
+      tendencias, disciplina de stop, anti-sobreoperar). Para cada decisión **infiere
+      automáticamente** qué habilidades ejercitó y si las demostró bien (sin etiquetado
+      manual, desde los datos ya capturados). `reporte_curriculo()` mide el **progreso por
+      habilidad** (no por PnL) y señala la habilidad a trabajar. CLI `--curriculo`, botón en
+      la app, espejo en `Profesor/curriculo.md`. Tests 8/8. Ver `docs/handoff_fase_a.md`.
+- [ ] Usarlo con decisiones reales para que el progreso por habilidad tenga señal.
+- [ ] (Opcional) Habilidades sin métrica automática aún (niveles/VWAP, estructura de
+      sesión): hoy se enseñan en el coaching pero no se puntúan — añadir señal si se captura
+      el dato por decisión.
 - **Compuerta:** currículo cubierto + mejora medible en las fricciones de la Fase A.
 
 ### Fase C — Puente al harness

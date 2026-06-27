@@ -929,13 +929,26 @@ class ProfesorTiempoReal:
         except Exception as exc:
             print(f"[Profesor loop] reporte semanal: {exc}")
 
-    def _guardar_reporte_vault(self, texto: str):
+    def reporte_curriculo(self, dias: int = 30, html: bool = False) -> str:
+        """Currículo: progreso del alumno POR HABILIDAD (no por PnL) sobre las decisiones
+        de la ventana. Espeja una copia humana en el vault."""
+        from core import curriculo
+
+        decisiones = self._decisiones_ventana(dias)
+        progreso = curriculo.progreso_curriculo(decisiones)
+        texto = curriculo.render_curriculo(progreso, dias, html=html)
+        if not html:
+            self._guardar_reporte_vault(texto, nombre="curriculo.md")
+        return texto
+
+    def _guardar_reporte_vault(self, texto: str, nombre: str = "reportes-semanales.md"):
         try:
-            ruta = Path(r"C:\ATLAS-Knowledge") / "Profesor" / "reportes-semanales.md"
+            ruta = Path(r"C:\ATLAS-Knowledge") / "Profesor" / nombre
             ruta.parent.mkdir(parents=True, exist_ok=True)
-            cab = f"\n\n## Reporte {datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} UTC\n\n"
+            cab = f"\n\n## {datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} UTC\n\n"
             if not ruta.exists():
-                ruta.write_text("# Reportes semanales de práctica deliberada\n", encoding="utf-8")
+                titulo = nombre.replace(".md", "").replace("-", " ").capitalize()
+                ruta.write_text(f"# {titulo}\n", encoding="utf-8")
             with ruta.open("a", encoding="utf-8") as f:
                 f.write(cab + texto + "\n")
         except Exception:
@@ -1037,8 +1050,21 @@ def main():
         help="reporte de práctica deliberada: agrega tus decisiones y saca tus patrones",
     )
     p.add_argument("--dias", type=int, default=7, help="ventana del reporte en días (default 7)")
+    p.add_argument(
+        "--curriculo",
+        action="store_true",
+        help="currículo: progreso por habilidad (no por PnL)",
+    )
     args = p.parse_args()
     prof = ProfesorTiempoReal()
+
+    if args.curriculo:
+        dias = args.dias if args.dias != 7 else 30  # currículo mira una ventana más larga
+        print(prof.reporte_curriculo(dias=dias, html=False))
+        if args.telegram:
+            ok = send_telegram(prof.reporte_curriculo(dias=dias, html=True))
+            print("\n[Telegram enviado]" if ok else "\n[Telegram no configurado/falló]")
+        return
 
     if args.reporte:
         print(prof.reporte_semanal(dias=args.dias, html=False))

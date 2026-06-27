@@ -185,6 +185,15 @@ class ProfesorApp:
         ).pack(fill="x", padx=6, pady=(0, 3))
         tk.Button(
             ev,
+            text="🎓 Currículo (progreso por habilidad)",
+            command=self.on_curriculo,
+            bg="#21262d",
+            fg=FG,
+            relief="flat",
+            font=("Segoe UI", 8),
+        ).pack(fill="x", padx=6, pady=(0, 3))
+        tk.Button(
+            ev,
             text="📷 Subir foto del gráfico (enséñame a leerlo)",
             command=self.on_foto,
             bg="#21262d",
@@ -444,6 +453,22 @@ class ProfesorApp:
                     send_telegram(self.prof.reporte_semanal(dias=7, html=True))
             except Exception as exc:
                 txt = f"⚠️ No se pudo generar el reporte: {exc}"
+            self.root.after(0, lambda: self._append_resp(txt))
+
+        threading.Thread(target=_trabajo, daemon=True).start()
+
+    def on_curriculo(self):
+        """Currículo: progreso por habilidad (no por PnL). En hilo, igual que el reporte."""
+        self._append_resp("🎓 Generando currículo (progreso por habilidad)…")
+        enviar_tg = self.tg_var.get()
+
+        def _trabajo():
+            try:
+                txt = self.prof.reporte_curriculo(dias=30, html=False)
+                if enviar_tg:
+                    send_telegram(self.prof.reporte_curriculo(dias=30, html=True))
+            except Exception as exc:
+                txt = f"⚠️ No se pudo generar el currículo: {exc}"
             self.root.after(0, lambda: self._append_resp(txt))
 
         threading.Thread(target=_trabajo, daemon=True).start()
