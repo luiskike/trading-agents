@@ -258,6 +258,7 @@ class BackgroundEngine:
         # coloca órdenes de apertura sin problemas — las ejecuta.
         self._ib_cierres_pendientes: deque = deque()
         self._ib = None  # IBConnector activo (None si broker=simulado o IB no disponible)
+        self._broker_tipo = "simulado"  # tipo configurado; lo fija _inicializar_ib
         self._inicializar_ib()
         logger.info("BackgroundEngine iniciado.")
 
@@ -270,6 +271,7 @@ class BackgroundEngine:
         try:
             cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
             broker_cfg = cfg.get("broker", {})
+            self._broker_tipo = broker_cfg.get("tipo", "simulado")
             from core.broker_base import crear_broker
 
             broker = crear_broker(broker_cfg)
@@ -2099,8 +2101,12 @@ class BackgroundEngine:
     def start(self):
         # Banner de fuente de precio
         if self._ib and self._ib.conectado:
-            logger.info("IB Gateway conectado — precio via IB")
+            logger.info("Broker conectado — precio via broker")
+        elif self._broker_tipo == "simulado":
+            logger.info("Modo simulado — precio via yfinance, fills simulados")
         else:
+            # Un broker estaba configurado pero no conectó: aviso real (el launcher
+            # lo pinta como "offline" y la fuente cae a yfinance).
             logger.warning("IB Gateway no disponible — usando yfinance")
 
         # Descarga inicial de velas 1h antes de arrancar el scheduler

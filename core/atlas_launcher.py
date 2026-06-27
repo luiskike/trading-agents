@@ -540,10 +540,14 @@ def format_line(raw: str) -> str | None:
         if v:
             return f"{G}  [{t}] ✓ Analizando mercado... NQ: {v.group(1)}{Z}"
 
-        # ── IB Gateway status (desde background_engine) ────────────────────────
-        if "IB Gateway conectado" in msg:
+        # ── Broker status (desde background_engine) ────────────────────────────
+        if "IB Gateway conectado" in msg or "Broker conectado" in msg:
             _state["ib_estado"] = "CONECTADO"
-            return f"{G}{B}  [{t}] ✅ IB Gateway conectado — precio via IB{Z}"
+            return f"{G}{B}  [{t}] ✅ Broker conectado — precio via broker{Z}"
+
+        if "Modo simulado" in msg:
+            _state["ib_estado"] = "SIMULADO"
+            return f"{C}  [{t}] 🧪 Modo simulado — precio via yfinance, fills simulados{Z}"
 
         if "IB Gateway no disponible" in msg:
             return None  # ya manejado en WARNING
