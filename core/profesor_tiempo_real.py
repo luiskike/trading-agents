@@ -1055,8 +1055,43 @@ def main():
         action="store_true",
         help="currículo: progreso por habilidad (no por PnL)",
     )
+    p.add_argument(
+        "--validar",
+        metavar="NOMBRE",
+        help="Fase C: valida una idea (filtro ORB) por el harness honesto. "
+        'Ej: --validar "ruptura jueves" --vdias jue',
+    )
+    p.add_argument("--vlado", choices=["BUY", "SELL"], help="validar: solo largos/cortos")
+    p.add_argument("--vdias", help="validar: días de semana, ej: jue,vie")
+    vg = p.add_mutually_exclusive_group()
+    vg.add_argument("--valineado", action="store_true", help="validar: a favor de dir. interna")
+    vg.add_argument("--vcontra", action="store_true", help="validar: en contra de dir. interna")
+    p.add_argument("--vrango-min", type=float, help="validar: rango ORB mínimo (pts)")
+    p.add_argument("--vrango-max", type=float, help="validar: rango ORB máximo (pts)")
     args = p.parse_args()
     prof = ProfesorTiempoReal()
+
+    if args.validar:
+        from training.validar_idea import guardar, parsear_idea, render, validar
+
+        alineado = True if args.valineado else (False if args.vcontra else None)
+        spec = parsear_idea(
+            args.validar,
+            lado=args.vlado,
+            dias=args.vdias,
+            alineado=alineado,
+            rango_min=args.vrango_min,
+            rango_max=args.vrango_max,
+        )
+        print("Simulando 8 años de candidatos ORB (puede tardar)...")
+        res = validar(spec)
+        texto = render(res)
+        print("\n" + texto)
+        guardar(res)
+        if args.telegram:
+            ok = send_telegram(f"<pre>{texto}</pre>")
+            print("\n[Telegram enviado]" if ok else "\n[Telegram no configurado/falló]")
+        return
 
     if args.curriculo:
         dias = args.dias if args.dias != 7 else 30  # currículo mira una ventana más larga

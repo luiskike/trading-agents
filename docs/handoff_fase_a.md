@@ -67,8 +67,27 @@ el mercado real y rellena resultado/MFE/MAE/veredicto).
    habilidades ejercitó y mide el progreso por habilidad (no PnL). Falta probar el botón en
    GUI y usarlo con decisiones reales. Probado end-to-end con datos sintéticos (foco salió
    "Lectura del régimen" 33%).
-4. **(Fase C, siguiente)** Puente al harness: comando "valida mi idea" que toma un setup
-   repetible y lo pasa por `training/` con las compuertas honestas.
+4. ~~(Fase C) Puente al harness~~ ✅ HECHO (2026-06-29): `training/validar_idea.py` +
+   `--validar` en el Profesor. Toma un setup repetible como FILTRO sobre los candidatos
+   del ORB y lo pasa por 3 compuertas honestas (bootstrap IC, permutación, walk-forward)
+   + compuerta de poder → veredicto sí/no limpio. Tests 10/10. Probado en vivo (la idea
+   "jueves" sale NO/probable azar, 1/3). Ver `docs/handoff_fase_c.md`. **Falta: usarlo con
+   una intuición REAL tuya.**
+
+## Fase C — Valida mi idea (resumen)
+
+- `training/validar_idea.py` (lógica pura + CLI): `IdeaSpec` (filtro: lado/días/alineado/
+  rango), `aplicar_filtro`, `gate_bootstrap`, `gate_permutacion`, `gate_walkforward`,
+  `validar` → `Resultado` (votos/3, veredicto, avisos), `render`, `guardar`.
+- Reutiliza la infra ORB probada (`backtest_orb_filtros.simular_todos` + `metricas` +
+  `COSTO_RT`), cacheada para no re-simular 8 años entre ideas. Sin deps nuevas.
+- Honestidad incorporada: compuerta de poder (n<30 → INSUFICIENTE), todo NETO de costos,
+  aviso de data-snooping, y nota si el PF filtrado no supera al ORB base.
+- Uso: `python -m core.profesor_tiempo_real --validar "ruptura jueves" --vdias jue
+  [--vlado BUY] [--valineado|--vcontra] [--vrango-min 60]`; o módulo directo
+  `python -m training.validar_idea "..." --dias jue`. Tests: `tests/test_validar_idea.py`.
+- **Límite honesto:** hoy solo valida ideas expresables como filtro del ORB (el único
+  setup con generador de candidatos + 8 años). Otros setups necesitarían su generador.
 
 ## Fase B — Currículo (resumen)
 

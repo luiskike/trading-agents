@@ -87,9 +87,19 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       el dato por decisión.
 - **Compuerta:** currículo cubierto + mejora medible en las fricciones de la Fase A.
 
-### Fase C — Puente al harness
-- [ ] Un comando "valida mi idea": tomas un setup repetible que notaste, lo expresas
-      como regla y lo pasas por el harness (`training/`) con las compuertas honestas.
+### Fase C — Puente al harness *(EN CURSO)*
+- [x] **Comando "valida mi idea"** (2026-06-29): `training/validar_idea.py` toma un setup
+      repetible expresado como FILTRO sobre los candidatos del ORB (lado / días / a favor
+      o en contra de la dirección interna / rango) y lo pasa por las **3 compuertas
+      honestas** del harness, netas de costos: bootstrap IC95% de la media, permutación
+      vs subconjuntos aleatorios del mismo tamaño, y walk-forward train(≤2023)/test(≥2024).
+      Más una compuerta de **poder** (n mínimo → si no, INSUFICIENTE). Veredicto sí/no
+      limpio (votos/3) + aviso de data-snooping. CLI `python -m training.validar_idea` o
+      `python -m core.profesor_tiempo_real --validar "nombre" --vdias jue ...`. Espejo en
+      `Profesor/valida-idea-*.md` + `storage/validar_idea_*.json`. Tests 10/10. Probado en
+      vivo: la idea "ruptura solo jueves" (PF 1.26 vs 1.05 base) saca **NO — probable azar**
+      (1/3: IC incluye 0, p=0.061), coherente con la validación ORB previa.
+- [ ] Usarlo con una intuición REAL tuya (no de prueba) y registrar el sí/no en el vault.
 - **Compuerta:** al menos una intuición tuya pasada por el harness (sí o no limpio).
 
 ### Fase D — Carril lento de investigación *(fondo)*
