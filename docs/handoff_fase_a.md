@@ -60,8 +60,10 @@ el mercado real y rellena resultado/MFE/MAE/veredicto).
 1. **(Datos)** Usar el Profesor a diario y registrar decisiones reales — sin esto el
    reporte no tiene de qué aprender. Es la compuerta de la Fase A (2 semanas de uso).
 2. ~~Botón "📈 Reporte semanal" en `ui/profesor_app.py`~~ ✅ HECHO (2026-06-27): `on_reporte`
-   en hilo llama `reporte_semanal()` y lo muestra (Telegram opcional). Falta probarlo con un
-   clic real cuando arranques la app (no se pudo verificar en GUI esta sesión).
+   en hilo llama `reporte_semanal()` y lo muestra (Telegram opcional). **Verificado en GUI
+   real (2026-07-02):** la app arranca sin errores, refresca precio/coaching en vivo, y los
+   clics en "Reporte semanal" y "Currículo" generan sus espejos en el vault (entradas
+   15:49 y 15:43 UTC). El "Modo manual" también corrió (captura PNG guardada).
 3. ~~(Fase B) Currículo de habilidades~~ ✅ HECHO (2026-06-27): `core/curriculo.py` +
    `reporte_curriculo()` + CLI `--curriculo` + botón en la app. Infiere por decisión qué
    habilidades ejercitó y mide el progreso por habilidad (no PnL). Falta probar el botón en
