@@ -685,10 +685,12 @@ class ATLASProfesor:
         self, trade_id: int, pnl: float, direccion: str, precio_entrada: float
     ) -> str:
         try:
+            from core.trailing_experimentador import leer_resultados
+
             cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
             ts = cfg.get("trailing_stop", {})
             nivel = int(ts.get("nivel_actual", 100))
-            res = ts.get("resultados", {}).get(f"nivel_{nivel}", {})
+            res = leer_resultados().get(f"nivel_{nivel}", {})
 
             # Buscar max ganancia desde market_data durante la op
             max_ganancia = 0.0

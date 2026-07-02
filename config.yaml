@@ -91,40 +91,6 @@ trailing_stop:
   - 50
   - 75
   ops_por_nivel: 3
-  resultados:
-    nivel_100:
-      ganancia_capturada_pct: -34.2
-      max_ganancia_total_pts: 980.75
-      ops: 38
-      pnl_promedio: -17.66
-      pnl_total: -671.0
-    nivel_125:
-      ganancia_capturada_pct: 45.0
-      max_ganancia_total_pts: 176.75
-      ops: 3
-      pnl_promedio: 117.83
-      pnl_total: 353.5
-    nivel_150:
-      ganancia_capturada_pct: -5.4
-      max_ganancia_total_pts: 588.25
-      ops: 12
-      pnl_promedio: 34.42
-      pnl_total: 413.0
-    nivel_25:
-      ganancia_capturada_pct: -41.9
-      max_ganancia_total_pts: 40.0
-      ops: 3
-      pnl_promedio: -11.17
-      pnl_total: -33.5
-    nivel_35:
-      ganancia_capturada_pct: -188.1
-      max_ganancia_total_pts: 71.5
-      ops: 3
-      pnl_promedio: -89.67
-      pnl_total: -269.0
-    nivel_50:
-      ganancia_capturada_pct: -648.6
-      max_ganancia_total_pts: 37.0
-      ops: 2
-      pnl_promedio: -240.0
-      pnl_total: -480.0
+  # resultados acumulados por nivel: viven en storage/trailing_resultados.json
+  # (estado de runtime — registrarlos aquí hacía que cada trade cerrado
+  # reescribiera config.yaml con yaml.dump y borrara todos los comentarios)
