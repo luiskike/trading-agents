@@ -110,3 +110,22 @@ el mercado real y rellena resultado/MFE/MAE/veredicto).
 - `venv/Scripts/python.exe -m pytest tests/test_profesor.py -q` → 9 passed.
 - `venv/Scripts/python.exe -m ruff check core/profesor_tiempo_real.py tests/test_profesor.py` → limpio.
 - `venv/Scripts/python.exe -m core.profesor_tiempo_real --reporte --dias 30` → imprime y espeja al vault.
+
+## Actualización 2026-07-02 (sesión autónoma)
+
+- **Currículo pasa de 6 a 8 habilidades**: "Anclaje en niveles (VWAP/estructura)"
+  (¿la tesis nombra su nivel de referencia? — `NIVEL_KEYWORDS`) y "Estructura de
+  sesión" (¿la decisión cae en RTH fuera del lunch, por hora ET del `ts_utc`?).
+  El coaching en vivo añade las fricciones equivalentes y el reporte semanal las
+  agrega como buckets. Tests: `test_curriculo.py` 10/10.
+- **Nudge de práctica** (`core/nudge_practica.py`): lun–vie 09:25 ET, si no hay
+  decisiones hoy, Telegram recuerda con la racha real. Gate:
+  `profesor.nudge_practica` en config. Tests 5/5.
+- **Catch-up de jobs diarios** en `background_engine`: si el motor no estaba vivo
+  a la hora del cron, `lesson_diaria` y `sentiment_diario` se recuperan al
+  arranque (validado en vivo, y validado que NO doble-dispara si la fila ya existe).
+- **`config.yaml` ya no se reescribe por trade**: `trailing_stop.resultados` migró
+  a `storage/trailing_resultados.json` (era lo que borraba los comentarios).
+- Revisión sentiment↔pnl (pendiente del 2026-07-01): **INSUFICIENTE** (5 lecturas
+  en 20 días por los huecos de uptime que motivaron el catch-up). Reprogramada ~2026-08-01.
+- Suite completa: **72/72**.
