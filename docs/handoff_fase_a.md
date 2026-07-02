@@ -152,5 +152,25 @@ el mercado real y rellena resultado/MFE/MAE/veredicto).
   p=0.056 (la mejora se parece a la deriva alcista, no a un edge del filtro).
 - Sistema en vivo verificado tras el reinicio de hoy: reconciliación cerró el trade
   #108 al stop teórico, decisión 117 (autor=atlas) registrada y revisada por el
-  learning loop. `broker.tipo: simulado` es deliberado (IB apagado por rumbo).
+  learning loop.
 - Suite completa: **87/87**. Ruff limpio.
+
+## Actualización 2026-07-02 (noche) — FUSIÓN de las dos fases del proyecto
+
+Decisión del usuario: fusionar el proyecto original (bot autónomo → cuenta fondeada)
+con la fase Profesor+harness. **Nuevo norte en `docs/rumbo.md`: un profesor, un
+harness, dos alumnos.**
+
+- `config.yaml` → `broker.tipo: ib_paper`: el motor volvió a operar contra IB
+  Gateway paper (DU1234567, $0 reales). Verificado en vivo tras reinicio 15:28:
+  conectado al primer intento (clientId 475), suscripción persistente MNQ (contrato
+  sep-2026 — rollover OK), precio inicial 29,553.50. Esto también cierra la
+  verificación pendiente de `docs/handoff_feed_ib.md` (la reconexión con rotación
+  de clientId quedará ejercitada con el uso). Datos IB diferidos (warning 10167),
+  como siempre en esta cuenta paper.
+- `docs/rumbo.md` reescrito (norte, carriles, Fase D activa, cuenta fondeada pasa
+  de DORMIDA a GATEADA), README y cabecera de `roadmap_apex.md` alineados.
+- Compuerta intacta: nada de dinero real/evaluaciones hasta que un edge (humano o
+  del motor) pase las 3 compuertas del harness.
+- Siguiente paso del carril máquina: minar patrones del descubridor/contrafactuales
+  → `IdeaSpec` → `validar_idea` (mismo estándar que las corazonadas humanas).

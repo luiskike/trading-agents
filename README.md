@@ -1,21 +1,21 @@
 # Trading Agents — Sistema Multi-Agente NQ
 
-Sistema multi-agente de IA para **entrenar a un trader humano** a operar el Nasdaq 100
-(NQ/MNQ): contexto de mercado en vivo, coaching socrático y validación honesta de ideas.
+Sistema multi-agente de IA que **entrena a dos traders a la vez** sobre el Nasdaq 100
+(NQ/MNQ): a un humano (coaching de contexto y proceso) y a sí mismo (motor autónomo en
+IB paper), con un mismo harness de validación honesta por delante del dinero real.
 
-> **🎯 RUMBO ACTUAL: ENTRENAR AL HUMANO (Profesor + harness).** Ver el documento
-> canónico de dirección: [`docs/rumbo.md`](docs/rumbo.md).
+> **🎯 RUMBO ACTUAL: FUSIÓN (2026-07-02) — un profesor, un harness, dos alumnos.**
+> Ver el documento canónico de dirección: [`docs/rumbo.md`](docs/rumbo.md).
 >
-> ATLAS es tu **sistema de entrenamiento honesto** para volverte buen trader de NQ.
-> Cara visible = el **Profesor en tiempo real** (enseña contexto y razonamiento,
-> **nunca predice dirección**). Columna de validación = el **harness honesto** (IC,
-> deciles neto, Deflated Sharpe, permutación, bootstrap, costos). Carril lento =
-> investigación de edge propio.
->
-> **Auto-trading DORMIDO.** La investigación 2026-06-17 probó con rigor que las
-> señales direccionales sobre OHLCV **no tienen edge tradeable** (6 backtests, PF
-> ~1.0). Por eso ATLAS **no auto-opera para ganar dinero** ni va hacia cuenta
-> fondeada por ahora: el plan Apex ([`docs/roadmap_apex.md`](docs/roadmap_apex.md))
-> queda como objetivo de diseño dormido, a reactivar **solo** si una idea pasa el
-> harness. El motor corre en simulado para dar **contexto vivo al Profesor**, no
-> para entrenar un modelo direccional.
+> - **Carril humano:** el **Profesor en tiempo real** te enseña contexto y
+>   razonamiento (**nunca predice dirección**), juzga tu proceso, mide tu progreso
+>   por habilidad y valida tus intuiciones con el harness (`valida mi idea`,
+>   setups ORB y VWAP).
+> - **Carril máquina:** el motor autónomo opera en **IB paper** (cuenta DU1234567,
+>   $0 reales), sus decisiones las evalúa el MISMO Profesor (`autor=atlas`) y sus
+>   patrones descubiertos pasan por el MISMO harness.
+> - **Compuerta compartida:** la investigación 2026-06-17 probó que las señales
+>   direccionales OHLCV **no tienen edge tradeable** (PF ~1.0), así que **nada
+>   asciende a dinero real / cuenta fondeada** ([`docs/roadmap_apex.md`](docs/roadmap_apex.md))
+>   hasta que un edge — tuyo o del motor — pase las 3 compuertas del harness
+>   (bootstrap IC, permutación, walk-forward; neto de costos).

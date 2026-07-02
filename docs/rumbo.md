@@ -1,19 +1,23 @@
 # Rumbo del proyecto ATLAS
 
 > Documento canónico de dirección. Si otro doc contradice a este, **manda este**.
-> Decidido 2026-06-27. Revisar cuando cambien la motivación o las compuertas.
+> Decidido 2026-06-27; **fusionado 2026-07-02** (decisión del usuario: unir la fase
+> original —bot autónomo→cuenta fondeada— con la fase Profesor+harness).
+> Revisar cuando cambien la motivación o las compuertas.
 
 ## Norte (una frase)
 
-**ATLAS es un sistema de entrenamiento honesto para volver buen trader de NQ al
-usuario humano.** No es un bot que gana dinero solo; es un entrenador + un
-laboratorio de validación.
+**ATLAS entrena a DOS traders a la vez — al usuario humano y a sí mismo — con un
+mismo profesor y un mismo harness de validación; el primero de los dos que produzca
+un edge validado asciende hacia la cuenta fondeada.**
 
-- **Motivación del usuario:** *aprender a operar él mismo* (volverse buen trader
-  discrecional). El edge lo desarrolla la persona, no el bot.
-- **Estructura elegida:** *híbrido Profesor + harness* — el Profesor es la cara de
-  uso diario, el harness es la columna de validación debajo, y hay un carril lento
-  de investigación de edge propio en paralelo.
+- **Carril humano:** el usuario aprende a operar NQ (trader discrecional con
+  criterio). El Profesor coachea contexto y proceso, NUNCA predice.
+- **Carril máquina:** el motor autónomo opera en **IB paper** (sin dinero real),
+  registra sus decisiones como alumno del mismo Profesor, y sus patrones
+  descubiertos se validan con el mismo harness que las intuiciones del humano.
+- **Compuerta compartida:** nada asciende a dinero real / cuenta fondeada sin pasar
+  las 3 compuertas del harness. Ni la corazonada del humano ni la estadística del bot.
 
 ## Por qué este rumbo (lo que ya probamos)
 
@@ -28,31 +32,38 @@ laboratorio de validación.
    que el harness lo valide antes de creérselo. De ahí Profesor (formar criterio) +
    harness (validar criterio).
 
-## Los carriles (y su prioridad)
+## Los carriles (y su prioridad) — fusión 2026-07-02
 
 | Carril | Rol | Prioridad |
 |--------|-----|-----------|
-| **Profesor en tiempo real** | Cara de uso diario: enseña contexto y razonamiento, **NUNCA predice**. App de escritorio junto a TradingView + learning loop que juzga el PROCESO. | **Primario** |
-| **Harness honesto** | Columna de validación: convierte una intuición del humano en un "sí/no" con rigor antes de confiar en ella. | **Soporte (primario)** |
-| **Investigación de edge propio** | Carril lento de fondo: market-neutral / fuentes de datos alternativas; solo asciende a primer plano si cruza TODAS las compuertas pre-fijadas del harness. | **Lento / fondo** |
-| **Auto-trader → cuenta fondeada (Apex/Tradeify)** | Objetivo de diseño **DORMIDO**. Se reactiva **solo** si la investigación produce un edge validado por el harness. Doc: `roadmap_apex.md` (marcado dormido). | **Congelado** |
+| **Profesor en tiempo real** | Cara de uso diario del carril humano: enseña contexto y razonamiento, **NUNCA predice**. App de escritorio junto a TradingView + learning loop que juzga el PROCESO (del humano Y del motor — "ATLAS como alumno"). | **Primario** |
+| **Harness honesto** | Columna de validación compartida: convierte una intuición (humana o descubierta por el motor) en un "sí/no" con rigor antes de confiar en ella. `valida_idea` con setups ORB y VWAP. | **Soporte (primario)** |
+| **Motor autónomo en IB paper** | Carril máquina: opera en paper (broker `ib_paper`), alimenta al Profesor con contexto vivo, genera decisiones-alumno y materia prima para la investigación (contrafactuales, patrones, post-mortems). **Cero dinero real.** | **Activo** |
+| **Investigación de edge propio** | Market-neutral / pairs / filtros sobre setups (ORB, VWAP) / datos alternativos; asciende solo si cruza TODAS las compuertas del harness. | **Activo (fondo)** |
+| **Cuenta fondeada (Apex/Tradeify/MFFU)** | Objetivo de diseño **gateado**: se persigue en cuanto un edge (del humano o del motor) pase el harness. Doc: `roadmap_apex.md`. | **Compuerta** |
 
-**Principio rector no negociable:** el Profesor enseña contexto y razonamiento,
-**nunca predice dirección** — porque probamos que decir "compra" sería mentir con
-falsa confianza.
+**Principios rectores no negociables:**
+1. El Profesor enseña contexto y razonamiento al humano, **nunca predice dirección**
+   — probamos que decir "compra" sería mentir con falsa confianza.
+2. El motor **no toca dinero real ni cuenta fondeada** sin un edge validado por el
+   harness — probamos (2026-06-17) que sus señales direccionales OHLCV no lo tienen.
+3. Un solo estándar de evidencia para los dos alumnos: las 3 compuertas, netas de
+   costos, con aviso de data-snooping.
 
-## Qué pasa con el motor que corre hoy
+## Qué es el motor tras la fusión
 
-El motor (`background_engine`, modo `aprendizaje`, simulado) **deja de entenderse
-como "recopilar trades etiquetados para entrenar un modelo direccional"** (hipótesis
-muerta). Su valor ahora es:
+El motor (`background_engine`, modo `aprendizaje`, broker `ib_paper`) es el **alumno
+autónomo** y el generador de materia prima del carril de investigación:
 
-- **Alimentar al Profesor** con contexto vivo (régimen, sesión, niveles, tendencia
-  multi-marco) desde los agentes existentes.
-- Mantener **caliente** la infraestructura autónoma (feed, Obsidian, alertas).
-
-No se borra nada; se **reencuadra**. El auto-trade de órdenes simuladas direccionales
-es ruido para el norte actual y puede silenciarse/ignorarse sin perder la infra.
+- Opera en IB paper con su stack completo (régimen, sizing, trailing, circuit
+  breaker, learning loop, contrafactuales ~400/día, descubridor de patrones).
+- Cada trade suyo se registra como decisión `autor=atlas` y el Profesor lo evalúa
+  con las MISMAS fricciones que al humano (espejos `reportes-atlas.md`/
+  `curriculo-atlas.md`) — ejemplo diario trabajado para el humano, y medición
+  honesta de si el proceso del motor mejora.
+- Sus hallazgos (patrones, filtros con buena pinta) NO se creen por PnL de paper:
+  se formalizan como `IdeaSpec` y pasan por `validar_idea` igual que una corazonada
+  humana.
 
 ## Roadmap por fases (con compuertas)
 
@@ -120,13 +131,22 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
 - [ ] Usarlo con una intuición REAL tuya (no de prueba) y registrar el sí/no en el vault.
 - **Compuerta:** al menos una intuición tuya pasada por el harness (sí o no limpio).
 
-### Fase D — Carril lento de investigación *(fondo)*
-- [ ] Mantener market-neutral / datos alternativos a fuego lento; solo promover si
-      cruza TODAS las compuertas pre-fijadas.
+### Fase D — Carril máquina + investigación de edge *(ACTIVO tras la fusión 2026-07-02)*
+- [x] (2026-07-02) **Motor reactivado en IB paper** (`broker.tipo: ib_paper`): el bot
+      vuelve a operar contra el Gateway (cuenta paper DU1234567, $0 reales) con todo su
+      stack de aprendizaje. Además cierra la verificación en vivo pendiente del fix de
+      reconexión IB (rotación de clientId, `docs/handoff_feed_ib.md`).
+- [x] (2026-07-02) ATLAS como alumno del Profesor (hecho en Fase B — es el puente).
+- [ ] **Minar los hallazgos del motor hacia el harness**: convertir patrones del
+      descubridor/contrafactuales en `IdeaSpec` y pasarlos por `validar_idea`
+      (mismo estándar que las corazonadas humanas).
+- [ ] Market-neutral / pairs / datos alternativos: siguiente apuesta de investigación
+      (ver memoria 2026-06-17); solo promover si cruza TODAS las compuertas.
 
-### DORMIDO — Cuenta fondeada
-Congelado hasta que la Fase C/D produzca un edge ejecutable validado. `roadmap_apex.md`
-se conserva como plan "si/cuando", marcado dormido.
+### GATEADO — Cuenta fondeada (antes "dormido")
+Ya no está congelado como objetivo: **se persigue activamente en cuanto un edge
+(humano o del motor) pase el harness**. Hasta entonces, nada de dinero real ni
+evaluaciones pagadas. `roadmap_apex.md` es el plan de ejecución para ese momento.
 
 ## Higiene para quitar la incoherencia *(hecho 2026-06-27)*
 - [x] README reescrito: "rumbo = entrenar al humano", auto-trading dormido.
