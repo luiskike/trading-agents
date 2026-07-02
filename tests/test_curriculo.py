@@ -26,6 +26,7 @@ def _dec(
     mae=1.0,
     toco_inval=0,
     ts="2026-06-26T15:00:00",
+    tesis="",
 ):
     return {
         "direccion": direccion,
@@ -38,6 +39,7 @@ def _dec(
         "mae_pts": mae,
         "toco_invalidacion": toco_inval,
         "ts_utc": ts,
+        "tesis": tesis,
     }
 
 
@@ -98,6 +100,26 @@ def test_progreso_y_foco_apunta_a_la_peor():
     assert by["gestion_riesgo_rr"]["pct"] == 1.0  # R:R 3.0 en todas
     foco = siguiente_foco(prog)
     assert foco["id"] == "lectura_regimen"  # la peor
+
+
+def test_anclaje_niveles_por_tesis():
+    # tesis que nombra un ancla → bien
+    ev = evaluar_habilidades(_dec(tesis="rebote en el VWAP con retest del soporte de apertura"))
+    assert ev["anclaje_niveles"] is True
+    # tesis sin ningún nivel de referencia → mal (opinión sin ancla)
+    ev2 = evaluar_habilidades(_dec(tesis="creo que esto sube fuerte hoy"))
+    assert ev2["anclaje_niveles"] is False
+
+
+def test_estructura_sesion_por_hora_et():
+    # 15:00 UTC = 11:00 ET → dentro de la mañana RTH
+    assert evaluar_habilidades(_dec(ts="2026-06-26T15:00:00"))["estructura_sesion"] is True
+    # 17:00 UTC = 13:00 ET → lunch, mal
+    assert evaluar_habilidades(_dec(ts="2026-06-26T17:00:00"))["estructura_sesion"] is False
+    # 03:00 UTC = 23:00 ET → overnight, mal
+    assert evaluar_habilidades(_dec(ts="2026-06-26T03:00:00"))["estructura_sesion"] is False
+    # timestamp roto → no aplica
+    assert evaluar_habilidades(_dec(ts="no-es-fecha"))["estructura_sesion"] is None
 
 
 def test_render_y_vacio():

@@ -90,6 +90,8 @@ _FRICCION_BUCKETS = [
     ("consenso en contra", ("consenso",)),
     ("tesis vaga", ("muy corta", "vaga", "impulso")),
     ("sobreoperar", ("ops hoy", "revancha", "sobreoper")),
+    ("tesis sin nivel de referencia", ("nivel de referencia",)),
+    ("hora de baja participación", ("mediodía", "fuera del horario regular")),
 ]
 
 _CUADRANTES = {
@@ -610,6 +612,30 @@ class ProfesorTiempoReal:
         if e["ops_hoy"] >= 4:
             fricciones.append(
                 f"Llevas {e['ops_hoy']} ops hoy — revisa si esto es disciplina o revancha."
+            )
+        # anclaje en niveles: una tesis operable nombra dónde se apoya
+        from core.curriculo import NIVEL_KEYWORDS
+
+        if tl.strip() and not any(k in tl for k in NIVEL_KEYWORDS):
+            fricciones.append(
+                "Tu tesis no nombra ningún nivel de referencia (VWAP, soporte/resistencia, "
+                "HOD/LOD, apertura...). ¿Dónde exactamente se apoya la entrada — y dónde "
+                "deja de valer?"
+            )
+        # estructura de sesión: hora ET de la decisión
+        ahora_et = datetime.now(_ET)
+        h_dec = ahora_et.hour + ahora_et.minute / 60.0
+        if 12.0 <= h_dec < 14.0:
+            fricciones.append(
+                "Estás entrando en pleno mediodía ET (12-14h), la franja con menos "
+                "participación: los niveles se respetan peor y el rango se encoge. "
+                "¿Por qué ahora y no en la apertura o la tarde?"
+            )
+        elif not (9.5 <= h_dec < 16.0):
+            fricciones.append(
+                "Estás fuera del horario regular (RTH 09:30-16:00 ET): menos liquidez y "
+                "movimientos más erráticos. Práctica deliberada = practicar en el horario "
+                "donde jugarás el partido."
             )
 
         fricciones_txt = " | ".join(fricciones) if fricciones else ""

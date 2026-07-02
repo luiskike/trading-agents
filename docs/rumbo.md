@@ -82,9 +82,11 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       habilidad** (no por PnL) y señala la habilidad a trabajar. CLI `--curriculo`, botón en
       la app, espejo en `Profesor/curriculo.md`. Tests 8/8. Ver `docs/handoff_fase_a.md`.
 - [ ] Usarlo con decisiones reales para que el progreso por habilidad tenga señal.
-- [ ] (Opcional) Habilidades sin métrica automática aún (niveles/VWAP, estructura de
-      sesión): hoy se enseñan en el coaching pero no se puntúan — añadir señal si se captura
-      el dato por decisión.
+- [x] (2026-07-02) Habilidades "anclaje en niveles (VWAP/estructura)" y "estructura de
+      sesión" ahora SÍ se puntúan, con datos ya capturados: la tesis (¿nombra su nivel de
+      referencia?) y la hora ET de la decisión (¿RTH fuera del lunch?). Además el coaching
+      en vivo añade las fricciones correspondientes y el reporte semanal las agrega como
+      buckets. Currículo: 8 habilidades.
 - **Compuerta:** currículo cubierto + mejora medible en las fricciones de la Fase A.
 
 ### Fase C — Puente al harness *(EN CURSO)*

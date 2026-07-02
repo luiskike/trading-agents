@@ -18,6 +18,33 @@ from datetime import UTC, datetime, timedelta, timezone
 
 _ET = timezone(timedelta(hours=-4))  # Eastern aprox (consistente con profesor_tiempo_real)
 
+# Anclas de nivel que una tesis operable suele nombrar. Señal barata pero honesta:
+# se mide sobre la tesis que el alumno YA escribe, sin etiquetado manual.
+NIVEL_KEYWORDS = (
+    "vwap",
+    "soporte",
+    "resistencia",
+    "nivel",
+    "orb",
+    "hod",
+    "lod",
+    "poc",
+    "value area",
+    "apertura",
+    "premarket",
+    "pre-market",
+    "retest",
+    "gap",
+    "máximo",
+    "maximo",
+    "mínimo",
+    "minimo",
+    "ema",
+    "sma",
+    "media móvil",
+    "media movil",
+)
+
 # Habilidades núcleo de un trader discrecional de NQ. El orden importa: las primeras son
 # las más fundamentales (las que el profesor prioriza si están flojas).
 HABILIDADES = [
@@ -40,10 +67,24 @@ HABILIDADES = [
         "criterio": "No va contra-tendencia ni busca ruptura en un rango.",
     },
     {
+        "id": "anclaje_niveles",
+        "nombre": "Anclaje en niveles (VWAP/estructura)",
+        "didactica": "Toda tesis se apoya en un nivel concreto: VWAP, soporte/resistencia, "
+        "HOD/LOD, apertura. Sin ancla, es opinión.",
+        "criterio": "La tesis nombra el nivel de referencia en que se apoya.",
+    },
+    {
         "id": "tendencia_multimarco",
         "nombre": "Alineación de tendencias",
         "didactica": "Alinea 1m/15m/1h antes de una tesis direccional fuerte.",
         "criterio": "El consenso de tendencias no contradice tu dirección.",
+    },
+    {
+        "id": "estructura_sesion",
+        "nombre": "Estructura de sesión",
+        "didactica": "Opera las horas con participación (apertura y tarde ET) y respeta "
+        "el mediodía sin volumen.",
+        "criterio": "La decisión cae en RTH fuera del lunch (09:30-12:00 o 14:00-16:00 ET).",
     },
     {
         "id": "disciplina_stop",
@@ -71,6 +112,18 @@ def _dia_et(ts_utc: str) -> str:
         return dt.astimezone(_ET).strftime("%Y-%m-%d")
     except Exception:
         return ""
+
+
+def _hora_et(ts_utc: str) -> float | None:
+    """Hora ET como decimal (14.5 = 14:30) de un timestamp UTC ISO; None si no parsea."""
+    try:
+        dt = datetime.fromisoformat((ts_utc or "").replace("T", " "))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        et = dt.astimezone(_ET)
+        return et.hour + et.minute / 60.0
+    except Exception:
+        return None
 
 
 def _contra_tendencia(d: dict) -> bool:
@@ -115,12 +168,23 @@ def evaluar_habilidades(d: dict, ops_ese_dia: int = 1) -> dict[str, bool | None]
             _contra_tendencia(d) or "ruptura" in fric or "fakeout" in fric
         )
 
+    # Anclaje en niveles — siempre aplica: una tesis operable nombra su nivel
+    tesis = (d.get("tesis") or "").lower()
+    out["anclaje_niveles"] = any(k in tesis for k in NIVEL_KEYWORDS)
+
     # Alineación de tendencias — aplica si hay consenso conocido
     cons = d.get("consenso") or ""
     if cons in ("", "—", "?"):
         out["tendencia_multimarco"] = None
     else:
         out["tendencia_multimarco"] = "consenso" not in fric  # 'consenso en contra' ausente
+
+    # Estructura de sesión — aplica si el timestamp parsea: RTH fuera del lunch
+    h = _hora_et(d.get("ts_utc") or "")
+    if h is None:
+        out["estructura_sesion"] = None
+    else:
+        out["estructura_sesion"] = (9.5 <= h < 12.0) or (14.0 <= h < 16.0)
 
     # Disciplina de stop — solo evaluable si había stop y se tocó
     inval, entry, mae = d.get("invalidacion"), d.get("precio_entrada"), d.get("mae_pts")
