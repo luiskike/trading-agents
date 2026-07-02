@@ -1,0 +1,174 @@
+{
+  "ts_utc": "2026-07-02T20:48:42.033091",
+  "n_dataset": 4285,
+  "n_oos": 857,
+  "k_reglas": 5,
+  "alpha_corregido": 0.01,
+  "estado": "ok",
+  "avisos": [
+    "p-valores corregidos por Bonferroni (k=5 reglas → significativo si p<0.0100).",
+    "Outcome = ret_30m neto (movimiento a 30 min), NO un trade completo: una regla que pasa necesita backtest como setup con stop/salida antes de operarse."
+  ],
+  "reglas": [
+    {
+      "tipo": "ANTI-REGLA",
+      "condiciones": [
+        [
+          "volumen_relativo",
+          "<=",
+          2.134999990463257
+        ],
+        [
+          "umbral",
+          "<=",
+          0.4725000113248825
+        ],
+        [
+          "regimen=TENDENCIA_BAJISTA_FUERTE",
+          ">",
+          0.5
+        ]
+      ],
+      "descripcion": "volumen_relativo <= 2.13 Y umbral <= 0.47 Y regimen = TENDENCIA_BAJISTA_FUERTE",
+      "n_oos": 0,
+      "media_neta_pts": null,
+      "poder_ok": false,
+      "bootstrap": null,
+      "permutacion": null,
+      "walk_forward": null,
+      "votos": 0,
+      "veredicto": "INSUFICIENTE — poca muestra fuera-de-muestra"
+    },
+    {
+      "tipo": "ANTI-REGLA",
+      "condiciones": [
+        [
+          "volumen_relativo",
+          "<=",
+          2.134999990463257
+        ],
+        [
+          "umbral",
+          ">",
+          0.4725000113248825
+        ],
+        [
+          "f2",
+          "<=",
+          0.14330000430345535
+        ],
+        [
+          "f2",
+          ">",
+          0.0580499991774559
+        ]
+      ],
+      "descripcion": "volumen_relativo <= 2.13 Y umbral > 0.47 Y f2 <= 0.14 Y f2 > 0.06",
+      "n_oos": 94,
+      "media_neta_pts": 41.05,
+      "poder_ok": true,
+      "bootstrap": {
+        "media": 41.05,
+        "ic95": [
+          28.97,
+          53.03
+        ],
+        "excluye_0": true
+      },
+      "permutacion": {
+        "p": 0.0002,
+        "significativo": true
+      },
+      "walk_forward": {
+        "oos1": {
+          "n": 47,
+          "media": 66.6
+        },
+        "oos2": {
+          "n": 47,
+          "media": 15.49
+        },
+        "ambos_positivos": true
+      },
+      "votos": 3,
+      "veredicto": "SÍ — pasa el harness (3/3)"
+    },
+    {
+      "tipo": "REGLA",
+      "condiciones": [
+        [
+          "volumen_relativo",
+          "<=",
+          2.134999990463257
+        ],
+        [
+          "umbral",
+          ">",
+          0.4725000113248825
+        ],
+        [
+          "f2",
+          ">",
+          0.14330000430345535
+        ]
+      ],
+      "descripcion": "volumen_relativo <= 2.13 Y umbral > 0.47 Y f2 > 0.14",
+      "n_oos": 4,
+      "media_neta_pts": null,
+      "poder_ok": false,
+      "bootstrap": null,
+      "permutacion": null,
+      "walk_forward": null,
+      "votos": 0,
+      "veredicto": "INSUFICIENTE — poca muestra fuera-de-muestra"
+    },
+    {
+      "tipo": "ANTI-REGLA",
+      "condiciones": [
+        [
+          "volumen_relativo",
+          ">",
+          2.134999990463257
+        ],
+        [
+          "hora_utc",
+          "<=",
+          2.5
+        ]
+      ],
+      "descripcion": "volumen_relativo > 2.13 Y hora_utc <= 2.50",
+      "n_oos": 0,
+      "media_neta_pts": null,
+      "poder_ok": false,
+      "bootstrap": null,
+      "permutacion": null,
+      "walk_forward": null,
+      "votos": 0,
+      "veredicto": "INSUFICIENTE — poca muestra fuera-de-muestra"
+    },
+    {
+      "tipo": "ANTI-REGLA",
+      "condiciones": [
+        [
+          "volumen_relativo",
+          ">",
+          2.134999990463257
+        ],
+        [
+          "hora_utc",
+          ">",
+          2.5
+        ]
+      ],
+      "descripcion": "volumen_relativo > 2.13 Y hora_utc > 2.50",
+      "n_oos": 2,
+      "media_neta_pts": null,
+      "poder_ok": false,
+      "bootstrap": null,
+      "permutacion": null,
+      "walk_forward": null,
+      "votos": 0,
+      "veredicto": "INSUFICIENTE — poca muestra fuera-de-muestra"
+    }
+  ]
+}

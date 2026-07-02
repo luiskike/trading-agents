@@ -174,3 +174,25 @@ harness, dos alumnos.**
   del motor) pase las 3 compuertas del harness.
 - Siguiente paso del carril máquina: minar patrones del descubridor/contrafactuales
   → `IdeaSpec` → `validar_idea` (mismo estándar que las corazonadas humanas).
+  **HECHO la misma noche** — ver abajo.
+
+## Actualización 2026-07-02 (noche, 2) — el carril máquina presenta exámenes
+
+- **`training/minar_ideas.py`**: puente descubridor → harness. Toma las reglas
+  candidatas del árbol (`tools/descubridor_patrones.py`, refactor: la lógica pura
+  ahora es `entrenar_y_extraer(df)`) y las pasa por bootstrap + permutación +
+  walk-forward **solo sobre el 20% temporal fuera-de-muestra**, neto de costos,
+  con **Bonferroni** (k reglas → p<0.05/k). Anti-reglas en espejo. Compuerta de
+  poder n≥30 OOS. CLI `python -m training.minar_ideas`; job semanal
+  `minar_ideas_semanal` (dom 14:30 UTC, tras el meta tracker) en background_engine
+  — activo tras el próximo reinicio del motor.
+- Salidas: `storage/minar_ideas.json` + vault `Patrones/patrones-harness.md`.
+- **Primer examen real** (4,285 señales, 857 OOS): 5 reglas → 1 SÍ 3/3: anti-regla
+  "volumen_relativo≤2.13 y umbral>0.47 y f2∈(0.06,0.14]" pierde 41 pts netos
+  (IC95 [+29,+53] en espejo, p=0.0002 < 0.01 corregido, ambas mitades OOS
+  positivas) — valida que el endurecimiento de umbral bloquea señales perdedoras.
+  El resto: INSUFICIENTE (poca muestra OOS).
+- Límite honesto (declarado en el render): outcome = ret_30m, no un trade con
+  stop/salida; regla que pase = candidata a backtest de setup, no a operarse ya.
+- Tests: +5 (`tests/test_minar_ideas.py`, patrón plantado pasa / ruido no pasa /
+  espejo anti-regla / poder / walk-forward). Suite **92/92**. Ruff limpio.

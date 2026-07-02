@@ -137,9 +137,16 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       stack de aprendizaje. Además cierra la verificación en vivo pendiente del fix de
       reconexión IB (rotación de clientId, `docs/handoff_feed_ib.md`).
 - [x] (2026-07-02) ATLAS como alumno del Profesor (hecho en Fase B — es el puente).
-- [ ] **Minar los hallazgos del motor hacia el harness**: convertir patrones del
-      descubridor/contrafactuales en `IdeaSpec` y pasarlos por `validar_idea`
-      (mismo estándar que las corazonadas humanas).
+- [x] (2026-07-02) **Minar los hallazgos del motor hacia el harness**
+      (`training/minar_ideas.py` + job semanal `minar_ideas` dom 14:30 UTC): las reglas
+      del descubridor de patrones presentan examen ante las 3 compuertas sobre el 20%
+      fuera-de-muestra que el árbol nunca vio, con corrección Bonferroni por barrido y
+      neto de costos; anti-reglas se validan en espejo (evitar señales perdedoras).
+      Espejo en `Patrones/patrones-harness.md`. Primer examen real: 5 reglas, 1 pasa
+      3/3 (anti-regla que confirma con p=0.0002 que el endurecimiento de umbral bloquea
+      señales que pierden ~41 pts netos a 30 min). Límite honesto declarado: outcome =
+      ret_30m, no un trade completo — lo que pase necesita backtest como setup antes de
+      operarse.
 - [ ] Market-neutral / pairs / datos alternativos: siguiente apuesta de investigación
       (ver memoria 2026-06-17); solo promover si cruza TODAS las compuertas.
 

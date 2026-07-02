@@ -2363,6 +2363,17 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        self._scheduler.add_job(
+            self._ejecutar_minar_ideas,
+            trigger="cron",
+            day_of_week="sun",
+            hour=14,
+            minute=30,  # después del meta tracker — carril máquina del rumbo fusionado
+            id="minar_ideas_semanal",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         logger.info("Scheduler iniciado. Ciclo cada 60s | Velas 1h cada hora.")
         logger.info(
             "Job reporte semanal: domingos 13:00 UTC | proximo: %s",
@@ -2445,6 +2456,24 @@ class BackgroundEngine:
             descubrir()
         except Exception as exc:
             logger.warning("descubridor_patrones: %s", exc)
+
+    def _ejecutar_minar_ideas(self):
+        """Carril máquina del rumbo fusionado: pasa las reglas del descubridor
+        por las 3 compuertas del harness sobre el 20% fuera-de-muestra (con
+        Bonferroni) y espeja el examen en Patrones/patrones-harness.md."""
+        try:
+            from training.minar_ideas import guardar, validar_reglas
+
+            res = validar_reglas()
+            guardar(res)
+            aprobadas = sum(1 for r in res.reglas if r.votos == 3)
+            logger.info(
+                "minar_ideas: %d reglas examinadas, %d pasan el harness (3/3)",
+                res.k_reglas,
+                aprobadas,
+            )
+        except Exception as exc:
+            logger.warning("minar_ideas: %s", exc)
 
     def _ejecutar_registro_cambios(self):
         """Registra los commits nuevos del repo en Wiki/cambios-del-sistema.md
