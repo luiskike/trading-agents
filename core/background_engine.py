@@ -2275,6 +2275,18 @@ class BackgroundEngine:
             misfire_grace_time=3600,
         )
         self._scheduler.add_job(
+            self._ejecutar_nudge_practica,
+            trigger="cron",
+            day_of_week="mon-fri",
+            hour=13,
+            minute=25,  # 09:25 ET — 5 min antes de la apertura RTH
+            timezone="UTC",
+            id="nudge_practica",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=1800,
+        )
+        self._scheduler.add_job(
             self._ejecutar_estudio_mercado,
             trigger="cron",
             hour=9,
@@ -2578,6 +2590,17 @@ class BackgroundEngine:
             analyze_trader_profile()
         except Exception as exc:
             logger.error("Error analizando perfil de trader: %s", exc)
+
+    def _ejecutar_nudge_practica(self):
+        """Recordatorio de práctica deliberada antes de la apertura ET: si el
+        usuario no ha registrado decisiones con el Profesor, Telegram se lo
+        recuerda con su racha real (las compuertas A-C de rumbo.md son de USO)."""
+        try:
+            from core.nudge_practica import enviar_nudge
+
+            enviar_nudge()
+        except Exception as exc:
+            logger.warning("nudge_practica: %s", exc)
 
     def _ejecutar_sentiment_diario(self):
         """Recolecta sentiment de mercado (titulares yfinance, gratis) y lo
