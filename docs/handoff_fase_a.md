@@ -88,8 +88,12 @@ el mercado real y rellena resultado/MFE/MAE/veredicto).
 - Uso: `python -m core.profesor_tiempo_real --validar "ruptura jueves" --vdias jue
   [--vlado BUY] [--valineado|--vcontra] [--vrango-min 60]`; o módulo directo
   `python -m training.validar_idea "..." --dias jue`. Tests: `tests/test_validar_idea.py`.
-- **Límite honesto:** hoy solo valida ideas expresables como filtro del ORB (el único
-  setup con generador de candidatos + 8 años). Otros setups necesitarían su generador.
+- **Límite honesto:** ~~hoy solo valida ideas expresables como filtro del ORB~~ →
+  (2026-07-02) hay un **segundo setup**: retroceso a VWAP (`--setup vwap` en el módulo,
+  `--vsetup vwap` en el Profesor; `training/backtest_vwap_pullback.py`, reglas
+  pre-declaradas sin optimizar, pool 1,803 candidatos 2019-2026, PF base 1.12, tests
+  9/9 en `tests/test_vwap_pullback.py`). Ideas fuera de ORB/VWAP siguen necesitando
+  su generador.
 
 ## Fase B — Currículo (resumen)
 
@@ -131,3 +135,22 @@ el mercado real y rellena resultado/MFE/MAE/veredicto).
 - Revisión sentiment↔pnl (pendiente del 2026-07-01): **INSUFICIENTE** (5 lecturas
   en 20 días por los huecos de uptime que motivaron el catch-up). Reprogramada ~2026-08-01.
 - Suite completa: **72/72**.
+
+## Actualización 2026-07-02 (tarde) — segundo setup del harness
+
+- **"Valida mi idea" ya no es solo ORB**: nuevo generador de candidatos
+  `training/backtest_vwap_pullback.py` (retroceso al VWAP de sesión — la habilidad
+  "anclaje en niveles" del currículo). `validar_idea` ganó `--setup orb|vwap`
+  (registro `SETUPS`, cache por setup, magnitud genérica `magnitud`/`orb_range`)
+  y el Profesor `--vsetup`. Ej.:
+  `python -m core.profesor_tiempo_real --validar "toque vwap solo largos" --vsetup vwap --vlado BUY`
+- Reglas del setup pre-declaradas (NO optimizadas): extensión ≥30 pts desde 10:00 ET
+  fija el lado; entrada al primer toque del VWAP 10:30–15:00; stop fijo 30 pts;
+  salida 15:55 ET; MNQ $2/pt, neto de costos. Pool: 1,803 candidatos 2019–2026,
+  PF base 1.12 (baseline en `storage/backtest_vwap_pullback.json`).
+- Verificación honesta end-to-end: "solo largos" → 2/3 PROMETEDOR, pero permutación
+  p=0.056 (la mejora se parece a la deriva alcista, no a un edge del filtro).
+- Sistema en vivo verificado tras el reinicio de hoy: reconciliación cerró el trade
+  #108 al stop teórico, decisión 117 (autor=atlas) registrada y revisada por el
+  learning loop. `broker.tipo: simulado` es deliberado (IB apagado por rumbo).
+- Suite completa: **87/87**. Ruff limpio.

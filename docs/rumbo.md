@@ -108,6 +108,15 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       `Profesor/valida-idea-*.md` + `storage/validar_idea_*.json`. Tests 10/10. Probado en
       vivo: la idea "ruptura solo jueves" (PF 1.26 vs 1.05 base) saca **NO — probable azar**
       (1/3: IC incluye 0, p=0.061), coherente con la validación ORB previa.
+- [x] (2026-07-02) **Segundo setup: retroceso a VWAP** (`training/backtest_vwap_pullback.py`):
+      el "límite honesto" era que solo se validaban ideas expresables como filtro del ORB.
+      Ahora `--setup vwap` (Profesor: `--vsetup vwap`) valida ideas ancladas en el VWAP —
+      justo la habilidad "anclaje en niveles" del currículo. Reglas pre-declaradas sin
+      optimizar (extensión ≥30 pts desde 10:00 ET fija el lado, entrada al primer toque
+      del VWAP 10:30-15:00, stop fijo 30 pts, salida 15:55; MNQ, neto de costos). Pool:
+      1,803 candidatos 2019-2026, PF base 1.12. Mismas 3 compuertas + poder. Ejemplo
+      honesto verificado: "solo largos" da 2/3 (PROMETEDOR) pero la permutación (p=0.056)
+      sospecha deriva alcista, coherente con la investigación 2026-06-17.
 - [ ] Usarlo con una intuición REAL tuya (no de prueba) y registrar el sí/no en el vault.
 - **Compuerta:** al menos una intuición tuya pasada por el harness (sí o no limpio).
 

@@ -74,6 +74,27 @@ def test_parsear_idea_dia_invalido():
         parsear_idea("x", dias="lunes")
 
 
+def test_parsear_idea_setup_vwap_e_invalido():
+    spec = parsear_idea("retroceso vwap", setup="vwap", rango_min=50)
+    assert spec.setup == "vwap"
+    assert "extensión previa a VWAP" in spec.descripcion()
+    with pytest.raises(ValueError):
+        parsear_idea("x", setup="fibonacci")
+
+
+def test_aplicar_filtro_magnitud_generica():
+    # candidatos estilo vwap: llevan `magnitud` en vez de `orb_range`
+    trades = [
+        {**_trade("2020-01-02", 3), "magnitud": 80.0},
+        {**_trade("2020-01-03", 4), "magnitud": 35.0},
+    ]
+    for t in trades:
+        t.pop("orb_range")
+    spec = IdeaSpec("x", rango_min=50, setup="vwap")
+    sub = aplicar_filtro(trades, spec)
+    assert len(sub) == 1 and sub[0]["magnitud"] == 80.0
+
+
 # ── Compuertas individuales ─────────────────────────────────────────────────────
 def test_gate_bootstrap_excluye_0_con_serie_positiva():
     rng = np.random.default_rng(0)

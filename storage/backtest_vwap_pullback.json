@@ -1,0 +1,96 @@
+{
+  "variantes": {
+    "Baseline (todos)": {
+      "n": 1803,
+      "wr": 27.1,
+      "pnl": 9380.0,
+      "avg": 5.2,
+      "pf": 1.12,
+      "exp": 5.2
+    },
+    "Solo BUY": {
+      "n": 919,
+      "wr": 29.9,
+      "pnl": 9622.0,
+      "avg": 10.5,
+      "pf": 1.24,
+      "exp": 10.5
+    },
+    "Solo SELL": {
+      "n": 884,
+      "wr": 24.2,
+      "pnl": -242.0,
+      "avg": -0.3,
+      "pf": 0.99,
+      "exp": -0.3
+    },
+    "A favor de pendiente VWAP": {
+      "n": 1676,
+      "wr": 27.7,
+      "pnl": 8950.0,
+      "avg": 5.3,
+      "pf": 1.12,
+      "exp": 5.3
+    },
+    "Contra pendiente VWAP": {
+      "n": 127,
+      "wr": 19.7,
+      "pnl": 430.0,
+      "avg": 3.4,
+      "pf": 1.07,
+      "exp": 3.4
+    },
+    "Extensión >= 50 pts": {
+      "n": 1175,
+      "wr": 25.7,
+      "pnl": 5613.0,
+      "avg": 4.8,
+      "pf": 1.1,
+      "exp": 4.8
+    }
+  },
+  "por_dia": {
+    "Lun": {
+      "n": 351,
+      "wr": 28.2,
+      "pnl": 1472.0,
+      "avg": 4.2,
+      "pf": 1.1,
+      "exp": 4.2
+    },
+    "Mar": {
+      "n": 358,
+      "wr": 27.9,
+      "pnl": 1109.0,
+      "avg": 3.1,
+      "pf": 1.07,
+      "exp": 3.1
+    },
+    "Mié": {
+      "n": 388,
+      "wr": 22.2,
+      "pnl": -2760.0,
+      "avg": -7.1,
+      "pf": 0.85,
+      "exp": -7.1
+    },
+    "Jue": {
+      "n": 376,
+      "wr": 26.6,
+      "pnl": 3091.0,
+      "avg": 8.2,
+      "pf": 1.19,
+      "exp": 8.2
+    },
+    "Vie": {
+      "n": 330,
+      "wr": 31.5,
+      "pnl": 6468.0,
+      "avg": 19.6,
+      "pf": 1.47,
+      "exp": 19.6
+    }
+  },
+  "n_total": 1803,
+  "definicion": "VWAP RTH desde 09:30 ET; extensión >=30pts desde 10:00 fija lado; entrada al primer toque del VWAP 10:30-15:00; stop fijo 30pts; salida 15:55 ET; MNQ $2/pt"
+}

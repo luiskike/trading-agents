@@ -1248,16 +1248,26 @@ def main():
     p.add_argument(
         "--validar",
         metavar="NOMBRE",
-        help="Fase C: valida una idea (filtro ORB) por el harness honesto. "
+        help="Fase C: valida una idea (filtro sobre un setup) por el harness honesto. "
         'Ej: --validar "ruptura jueves" --vdias jue',
+    )
+    p.add_argument(
+        "--vsetup",
+        choices=["orb", "vwap"],
+        default="orb",
+        help="validar: pool de candidatos (orb = ruptura apertura, vwap = retroceso a VWAP)",
     )
     p.add_argument("--vlado", choices=["BUY", "SELL"], help="validar: solo largos/cortos")
     p.add_argument("--vdias", help="validar: días de semana, ej: jue,vie")
     vg = p.add_mutually_exclusive_group()
-    vg.add_argument("--valineado", action="store_true", help="validar: a favor de dir. interna")
-    vg.add_argument("--vcontra", action="store_true", help="validar: en contra de dir. interna")
-    p.add_argument("--vrango-min", type=float, help="validar: rango ORB mínimo (pts)")
-    p.add_argument("--vrango-max", type=float, help="validar: rango ORB máximo (pts)")
+    vg.add_argument(
+        "--valineado", action="store_true", help="validar: a favor (dir. interna/pendiente VWAP)"
+    )
+    vg.add_argument(
+        "--vcontra", action="store_true", help="validar: en contra (dir. interna/pendiente VWAP)"
+    )
+    p.add_argument("--vrango-min", type=float, help="validar: magnitud mínima (pts)")
+    p.add_argument("--vrango-max", type=float, help="validar: magnitud máxima (pts)")
     args = p.parse_args()
     prof = ProfesorTiempoReal()
 
@@ -1272,8 +1282,9 @@ def main():
             alineado=alineado,
             rango_min=args.vrango_min,
             rango_max=args.vrango_max,
+            setup=args.vsetup,
         )
-        print("Simulando 8 años de candidatos ORB (puede tardar)...")
+        print(f"Simulando 8 años de candidatos {args.vsetup.upper()} (puede tardar)...")
         res = validar(spec)
         texto = render(res)
         print("\n" + texto)

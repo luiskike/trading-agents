@@ -7,10 +7,12 @@ rango", "necesito rango ancho")... y en lugar de creérselo por intuición, lo
 **expresa como una regla** y el harness le responde con rigor: ¿eso es un edge real
 o es selección por azar?
 
-Hoy valida ideas expresadas como FILTROS sobre el setup de ruptura del rango de
-apertura (ORB) en NQ — el único setup intradía con generador de candidatos y 8 años
-de datos (Databento 1m). La idea = un filtro de contexto sobre los candidatos del
-ORB. El harness pregunta: ese filtro, ¿añade edge sobre el ORB base, o no?
+Valida ideas expresadas como FILTROS sobre un setup con generador de candidatos y
+8 años de datos (Databento 1m). Setups disponibles (`--setup`):
+  - orb  — ruptura del rango de apertura (backtest_orb_filtros).
+  - vwap — retroceso al VWAP de sesión (backtest_vwap_pullback).
+La idea = un filtro de contexto sobre los candidatos del setup. El harness
+pregunta: ese filtro, ¿añade edge sobre el setup base, o no?
 
 Tres compuertas (mismo espíritu que backtest_orb_validacion.py), todas NETAS de costos:
   1. BOOTSTRAP — IC95% de la media neta del subconjunto: ¿excluye 0?
@@ -50,14 +52,33 @@ VAULT_DIR = Path("C:/ATLAS-Knowledge/Profesor")
 
 DIAS_MAP = {"lun": 0, "mar": 1, "mie": 2, "mié": 2, "jue": 3, "vie": 4}
 
+# Setups con generador de candidatos. Cada uno define cómo se llama su pool, su
+# medida de magnitud (sobre la que filtran rango_min/max) y qué significa `aligned`.
+SETUPS = {
+    "orb": {
+        "etiqueta": "ORB — ruptura del rango de apertura",
+        "corto": "ORB base",
+        "magnitud": "rango ORB",
+        "alineado": "la dirección interna del rango",
+    },
+    "vwap": {
+        "etiqueta": "Retroceso a VWAP",
+        "corto": "VWAP base",
+        "magnitud": "extensión previa a VWAP",
+        "alineado": "la pendiente del VWAP",
+    },
+}
+
 
 @dataclass
 class IdeaSpec:
-    """Una idea del alumno expresada como filtro sobre los candidatos del ORB.
+    """Una idea del alumno expresada como filtro sobre los candidatos de un setup.
 
     Campos None = "no filtra por esto". `dias` es un conjunto de weekdays 0-4.
-    `alineado`: True = solo entradas a favor de la dirección interna del rango;
-    False = solo en contra; None = ambas.
+    `alineado`: True = solo entradas a favor (orb: dirección interna del rango;
+    vwap: pendiente del VWAP); False = solo en contra; None = ambas.
+    `rango_min`/`rango_max` filtran la magnitud del setup (orb: rango en pts;
+    vwap: extensión previa al retroceso en pts).
     """
 
     nombre: str
@@ -66,22 +87,24 @@ class IdeaSpec:
     alineado: bool | None = None
     rango_min: float | None = None
     rango_max: float | None = None
+    setup: str = "orb"
 
     def descripcion(self) -> str:
+        cfg = SETUPS[self.setup]
         partes = []
         if self.lado:
             partes.append("solo " + ("largos" if self.lado == "BUY" else "cortos"))
         if self.dias is not None:
             partes.append("días " + "/".join(DIAS[d] for d in sorted(self.dias)))
         if self.alineado is True:
-            partes.append("a favor de la dirección interna")
+            partes.append(f"a favor de {cfg['alineado']}")
         elif self.alineado is False:
-            partes.append("en contra de la dirección interna")
+            partes.append(f"en contra de {cfg['alineado']}")
         if self.rango_min is not None:
-            partes.append(f"rango ≥ {self.rango_min:g} pts")
+            partes.append(f"{cfg['magnitud']} ≥ {self.rango_min:g} pts")
         if self.rango_max is not None:
-            partes.append(f"rango ≤ {self.rango_max:g} pts")
-        return "; ".join(partes) if partes else "sin filtros (= ORB base)"
+            partes.append(f"{cfg['magnitud']} ≤ {self.rango_max:g} pts")
+        return "; ".join(partes) if partes else f"sin filtros (= {cfg['corto']})"
 
 
 def parsear_idea(
@@ -91,8 +114,11 @@ def parsear_idea(
     alineado: bool | None = None,
     rango_min: float | None = None,
     rango_max: float | None = None,
+    setup: str = "orb",
 ) -> IdeaSpec:
     """Construye un IdeaSpec desde argumentos de CLI (dias = 'jue,vie')."""
+    if setup not in SETUPS:
+        raise ValueError(f"setup debe ser uno de {sorted(SETUPS)}, no {setup!r}")
     lado_n = lado.upper() if lado else None
     if lado_n not in (None, "BUY", "SELL"):
         raise ValueError(f"lado debe ser BUY o SELL, no {lado!r}")
@@ -109,11 +135,17 @@ def parsear_idea(
         alineado=alineado,
         rango_min=rango_min,
         rango_max=rango_max,
+        setup=setup,
     )
 
 
+def _magnitud(t: dict) -> float:
+    """Magnitud del candidato: `magnitud` (setups nuevos) u `orb_range` (ORB)."""
+    return t.get("magnitud", t.get("orb_range", 0.0))
+
+
 def aplicar_filtro(trades: list[dict], spec: IdeaSpec) -> list[dict]:
-    """Aplica el filtro del alumno a los candidatos del ORB (función pura)."""
+    """Aplica el filtro del alumno a los candidatos del setup (función pura)."""
     out = trades
     if spec.lado:
         out = [t for t in out if t["side"] == spec.lado]
@@ -122,9 +154,9 @@ def aplicar_filtro(trades: list[dict], spec: IdeaSpec) -> list[dict]:
     if spec.alineado is not None:
         out = [t for t in out if bool(t["aligned"]) == spec.alineado]
     if spec.rango_min is not None:
-        out = [t for t in out if t["orb_range"] >= spec.rango_min]
+        out = [t for t in out if _magnitud(t) >= spec.rango_min]
     if spec.rango_max is not None:
-        out = [t for t in out if t["orb_range"] <= spec.rango_max]
+        out = [t for t in out if _magnitud(t) <= spec.rango_max]
     return out
 
 
@@ -190,7 +222,7 @@ def validar(
 ) -> Resultado:
     """Pasa la idea por las tres compuertas y devuelve un veredicto honesto."""
     if trades is None:
-        trades = cargar_candidatos()
+        trades = cargar_candidatos(spec.setup)
     rng = np.random.default_rng(seed)
 
     sub = aplicar_filtro(trades, spec)
@@ -229,12 +261,13 @@ def validar(
     else:
         res.veredicto = "NO — probable azar (≤1/3)"
 
-    # Honestidad: el ORB base es delgado; un filtro que no supera al base no añade edge.
+    # Honestidad: el setup base es delgado; un filtro que no supera al base no añade edge.
     base_pf = base_m["pf"] or 0.0
     sub_pf = sub_m["pf"] or 0.0
     if votos >= 2 and sub_pf <= base_pf + 0.03:
         res.avisos.append(
-            f"Tu PF ({sub_pf:.2f}) no supera de forma clara al ORB base ({base_pf:.2f}): "
+            f"Tu PF ({sub_pf:.2f}) no supera de forma clara al "
+            f"{SETUPS[spec.setup]['corto']} ({base_pf:.2f}): "
             "el filtro casi no añade edge sobre operar todo."
         )
     res.avisos.append(
@@ -244,15 +277,21 @@ def validar(
     return res
 
 
-# Cache del set de candidatos (simular 8 años es caro; se reutiliza entre ideas).
-_CACHE_TRADES: list[dict] | None = None
+# Cache por setup (simular 8 años es caro; se reutiliza entre ideas).
+_CACHE_TRADES: dict[str, list[dict]] = {}
 
 
-def cargar_candidatos(verbose: bool = False) -> list[dict]:
-    global _CACHE_TRADES
-    if _CACHE_TRADES is None:
-        _CACHE_TRADES = simular_todos(verbose=verbose)
-    return _CACHE_TRADES
+def cargar_candidatos(setup: str = "orb", verbose: bool = False) -> list[dict]:
+    if setup not in SETUPS:
+        raise ValueError(f"setup debe ser uno de {sorted(SETUPS)}, no {setup!r}")
+    if setup not in _CACHE_TRADES:
+        if setup == "vwap":
+            from training.backtest_vwap_pullback import simular_todos_vwap
+
+            _CACHE_TRADES[setup] = simular_todos_vwap(verbose=verbose)
+        else:
+            _CACHE_TRADES[setup] = simular_todos(verbose=verbose)
+    return _CACHE_TRADES[setup]
 
 
 def _fmt_m(m: dict) -> str:
@@ -263,13 +302,14 @@ def _fmt_m(m: dict) -> str:
 
 def render(res: Resultado) -> str:
     s = res.spec
+    cfg = SETUPS[s.setup]
     L = [
-        "🔬 VALIDA MI IDEA — harness honesto (ORB NQ, neto de costos)",
+        f"🔬 VALIDA MI IDEA — harness honesto ({cfg['etiqueta']}, NQ, neto de costos)",
         "",
         f"Idea: «{s.nombre}»",
         f"Filtro: {s.descripcion()}",
         "",
-        f"  ORB base:  {_fmt_m(res.base)}",
+        f"  {cfg['corto']:<10} {_fmt_m(res.base)}",
         f"  Tu idea:   {_fmt_m(res.sub)}",
     ]
     if not res.poder_ok:
@@ -304,6 +344,7 @@ def _to_dict(res: Resultado) -> dict:
     s = res.spec
     return {
         "idea": s.nombre,
+        "setup": s.setup,
         "filtro": {
             "lado": s.lado,
             "dias": list(s.dias) if s.dias is not None else None,
@@ -313,7 +354,7 @@ def _to_dict(res: Resultado) -> dict:
             "descripcion": s.descripcion(),
         },
         "n": res.n,
-        "orb_base": res.base,
+        "setup_base": res.base,
         "subconjunto": res.sub,
         "poder_ok": res.poder_ok,
         "bootstrap": res.bootstrap,
@@ -332,7 +373,7 @@ def _slug(nombre: str) -> str:
 
 def guardar(res: Resultado) -> Path:
     """Guarda el JSON en storage/ y un espejo humano en el vault (si existe)."""
-    slug = _slug(res.spec.nombre)
+    slug = f"{res.spec.setup}-{_slug(res.spec.nombre)}"
     out = BASE / "storage" / f"validar_idea_{slug}.json"
     out.write_text(json.dumps(_to_dict(res), indent=2, ensure_ascii=False), encoding="utf-8")
     if VAULT_DIR.exists():
@@ -354,16 +395,23 @@ def main():
     except Exception:
         pass
     ap = argparse.ArgumentParser(
-        description="Valida una idea de trading (filtro ORB) por las compuertas honestas."
+        description="Valida una idea de trading (filtro sobre un setup) por las "
+        "compuertas honestas."
     )
     ap.add_argument("nombre", help='nombre de tu idea, ej: "ruptura solo jueves"')
+    ap.add_argument(
+        "--setup",
+        choices=sorted(SETUPS),
+        default="orb",
+        help="pool de candidatos: orb (ruptura apertura) o vwap (retroceso a VWAP)",
+    )
     ap.add_argument("--lado", choices=["BUY", "SELL"], help="solo largos o solo cortos")
     ap.add_argument("--dias", help="días de semana, ej: jue,vie")
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--alineado", action="store_true", help="solo a favor de la dirección interna")
-    g.add_argument("--contra", action="store_true", help="solo en contra de la dirección interna")
-    ap.add_argument("--rango-min", type=float, help="rango ORB mínimo en puntos")
-    ap.add_argument("--rango-max", type=float, help="rango ORB máximo en puntos")
+    g.add_argument("--alineado", action="store_true", help="solo a favor (rango/pendiente VWAP)")
+    g.add_argument("--contra", action="store_true", help="solo en contra (rango/pendiente VWAP)")
+    ap.add_argument("--rango-min", type=float, help="magnitud mínima en pts (rango/extensión)")
+    ap.add_argument("--rango-max", type=float, help="magnitud máxima en pts (rango/extensión)")
     ap.add_argument("--no-guardar", action="store_true", help="no escribir json/vault")
     args = ap.parse_args()
 
@@ -375,6 +423,7 @@ def main():
         alineado=alineado,
         rango_min=args.rango_min,
         rango_max=args.rango_max,
+        setup=args.setup,
     )
     res = validar(spec)
     print(render(res))
