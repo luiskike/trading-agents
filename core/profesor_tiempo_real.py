@@ -1269,6 +1269,11 @@ def main():
     p.add_argument("--vrango-min", type=float, help="validar: magnitud mínima (pts)")
     p.add_argument("--vrango-max", type=float, help="validar: magnitud máxima (pts)")
     p.add_argument(
+        "--ensenar",
+        action="store_true",
+        help="MODO ENSEÑAR: sesión de estudio (lo que ATLAS aprendió + tu lección viva)",
+    )
+    p.add_argument(
         "--escuela",
         action="store_true",
         help="Escuela (mentor desde cero): muestra tu lección actual",
@@ -1281,10 +1286,12 @@ def main():
     p.add_argument("--escuela-progreso", action="store_true", help="Escuela: mapa de progreso")
     args = p.parse_args()
 
-    if args.escuela or args.escuela_completar or args.escuela_progreso:
+    if args.ensenar or args.escuela or args.escuela_completar or args.escuela_progreso:
         from core import escuela
 
-        if args.escuela_progreso:
+        if args.ensenar:
+            print(escuela.sesion_estudio())
+        elif args.escuela_progreso:
             print(escuela.render_progreso())
         elif args.escuela_completar:
             print(escuela.completar()[1])

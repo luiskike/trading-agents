@@ -86,6 +86,47 @@ def test_progreso_lista_todos_los_modulos(db_tmp):
     assert "M0" in txt and "M4" in txt
 
 
+def _crear_trades(pnls_regimen):
+    """Tabla trades mínima con contexto_mercado JSON (como la real)."""
+    import json
+
+    with db_mod.connect() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS trades (id INTEGER PRIMARY KEY, "
+            "pnl REAL, contexto_mercado TEXT, fecha_cierre TEXT)"
+        )
+        for i, (pnl, reg) in enumerate(pnls_regimen):
+            conn.execute(
+                "INSERT INTO trades (pnl, contexto_mercado, fecha_cierre) VALUES (?, ?, ?)",
+                (pnl, json.dumps({"regimen": reg}), f"2026-07-{i % 28 + 1:02d}"),
+            )
+        conn.commit()
+
+
+def test_conocimiento_vivo_en_leccion_regimen(db_tmp):
+    # sin datos: la lección se renderiza limpia, sin anexo
+    lec = escuela._POR_ID["2.2-regimen"]
+    assert "CONOCIMIENTO VIVO" not in escuela.render_leccion(lec)
+    # con trades reales del motor: el anexo aparece con stats por régimen
+    _crear_trades([(100.0, "RANGO_LATERAL")] * 8 + [(-50.0, "TENDENCIA_ALCISTA_FUERTE")] * 8)
+    txt = escuela.render_leccion(lec)
+    assert "CONOCIMIENTO VIVO" in txt
+    assert "RANGO_LATERAL" in txt and "TENDENCIA_ALCISTA_FUERTE" in txt
+
+
+def test_anexo_riesgo_calcula_racha(db_tmp):
+    _crear_trades([(10.0, "X")] * 5 + [(-20.0, "X")] * 4 + [(15.0, "X")] * 5)
+    anexo = escuela._anexo_riesgo()
+    assert anexo is not None and "4 pérdidas" in anexo
+
+
+def test_novedades_y_sesion_no_revientan_sin_datos(db_tmp):
+    txt = escuela.novedades()
+    assert "MIENTRAS NO ESTABAS" in txt
+    ses = escuela.sesion_estudio()
+    assert "MIENTRAS NO ESTABAS" in ses and "ESCUELA DEL PROFESOR" in ses
+
+
 def test_escuela_completa(db_tmp, monkeypatch):
     _crear_diario(con_filas=3, con_stop_obj=True, con_resultado=True)
     # la verificación de idea usa storage real → forzarla verde en el test

@@ -464,6 +464,225 @@ LECCIONES: list[Leccion] = [
 _POR_ID = {lec.id: lec for lec in LECCIONES}
 
 
+# ── Conocimiento vivo: lo que ATLAS aprende fluye a las lecciones ────────────
+# El "modo aprendizaje" es el motor corriendo (opera en paper, etiqueta señales,
+# descubre patrones, los examina en el harness). Estos anexos leen ese estado en
+# el momento de estudiar, así la MISMA lección se amplía sola con el tiempo.
+
+
+def _trades_cerrados() -> list[dict]:
+    """Trades cerrados del motor con su régimen (del contexto guardado por trade)."""
+    import json as _json
+
+    out = []
+    try:
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT pnl, contexto_mercado, fecha_cierre FROM trades "
+                "WHERE fecha_cierre IS NOT NULL ORDER BY fecha_cierre"
+            ).fetchall()
+        for pnl, ctx_json, _fc in rows:
+            regimen = None
+            try:
+                regimen = (_json.loads(ctx_json) or {}).get("regimen")
+            except Exception:
+                pass
+            out.append({"pnl": float(pnl or 0.0), "regimen": regimen or "DESCONOCIDO"})
+    except Exception:
+        pass
+    return out
+
+
+def _anexo_costo_expectativa() -> str | None:
+    ts = _trades_cerrados()
+    if len(ts) < 10:
+        return None
+    n = len(ts)
+    wins = sum(1 for t in ts if t["pnl"] > 0)
+    exp = sum(t["pnl"] for t in ts) / n
+    return (
+        f"El motor lleva {n} trades cerrados en paper: win rate {wins / n:.0%}, "
+        f"expectativa medida {exp:+.0f}$ por operación. Compárala siempre con el "
+        f"peaje (~$3/RT): esa resta es la lección entera. Estos números se "
+        f"actualizan con cada trade que ATLAS cierra."
+    )
+
+
+def _anexo_riesgo() -> str | None:
+    ts = _trades_cerrados()
+    if len(ts) < 10:
+        return None
+    peor_racha = racha = 0
+    for t in ts:
+        racha = racha + 1 if t["pnl"] <= 0 else 0
+        peor_racha = max(peor_racha, racha)
+    peor = min(t["pnl"] for t in ts)
+    return (
+        f"Rachas REALES del motor en paper: su peor racha fue {peor_racha} pérdidas "
+        f"seguidas y su peor trade {peor:+.0f}$. No es un ejemplo de libro — le pasó "
+        f"a este sistema, con reglas y sin emociones. A ti te pasará con ellas: "
+        f"dimensiona para sobrevivir a esa racha, no a la racha promedio."
+    )
+
+
+def _anexo_regimen() -> str | None:
+    ts = _trades_cerrados()
+    if len(ts) < 10:
+        return None
+    por_reg: dict[str, list[float]] = {}
+    for t in ts:
+        por_reg.setdefault(t["regimen"], []).append(t["pnl"])
+    filas = []
+    for reg, pnls in sorted(por_reg.items(), key=lambda kv: -len(kv[1])):
+        if len(pnls) < 3 or reg == "DESCONOCIDO":
+            continue
+        wr = sum(1 for p in pnls if p > 0) / len(pnls)
+        filas.append(
+            f"  · {reg}: {len(pnls)} trades, WR {wr:.0%}, avg {sum(pnls) / len(pnls):+.0f}$"
+        )
+    if not filas:
+        return None
+    return (
+        "Resultados REALES del motor por régimen (paper, se actualizan solos):\n"
+        + "\n".join(filas)
+        + "\nLa lección en datos: el MISMO sistema gana o pierde según el régimen. "
+        "Antes de tu tesis, pregunta en cuál estás."
+    )
+
+
+def _anexo_proceso() -> str | None:
+    try:
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(1), SUM(CASE WHEN n_fricciones>0 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN resultado IS NOT NULL THEN 1 ELSE 0 END) "
+                "FROM decisiones_profesor WHERE autor='atlas'"
+            ).fetchone()
+    except Exception:
+        return None
+    total, con_fric, revisadas = (int(x or 0) for x in row)
+    if total < 1:
+        return None
+    return (
+        f"El motor también es alumno: lleva {total} decisiones evaluadas por el "
+        f"Profesor ({revisadas} ya revisadas contra el mercado) y le marcó "
+        f"fricciones en {con_fric}. Son las MISMAS fricciones que te marcará a ti "
+        f"— puedes ver su boletín con: --reporte --autor atlas."
+    )
+
+
+def _anexo_vwap() -> str | None:
+    import json as _json
+
+    try:
+        data = _json.loads(
+            (BASE / "storage" / "backtest_vwap_pullback.json").read_text(encoding="utf-8")
+        )
+        m = data["variantes"]["Baseline (todos)"]
+    except Exception:
+        return None
+    return (
+        f"ATLAS ya estudió este setup con 8 años de datos: {m['n']} retrocesos al "
+        f"VWAP, win rate {m['wr']}%, profit factor {m['pf']} neto. Fíjate qué "
+        f"delgado es el borde — por eso tus ideas sobre VWAP no se opinan, se "
+        f"examinan (lección 4.2)."
+    )
+
+
+def _anexo_ideas() -> str | None:
+    import json as _json
+
+    piezas = []
+    try:
+        data = _json.loads((BASE / "storage" / "minar_ideas.json").read_text(encoding="utf-8"))
+        aprobadas = [r for r in data.get("reglas", []) if r.get("votos") == 3]
+        piezas.append(
+            f"El motor ya presenta este examen cada semana: {data.get('k_reglas', 0)} "
+            f"reglas propias examinadas, {len(aprobadas)} pasaron 3/3."
+        )
+        if aprobadas:
+            r = aprobadas[0]
+            piezas.append(f"Su mejor hallazgo validado: {r['tipo']} «{r['descripcion']}».")
+    except Exception:
+        pass
+    try:
+        archivos = _glob.glob(str(BASE / "storage" / "validar_idea_*.json"))
+        veredictos = []
+        for a in archivos[:6]:
+            d = _json.loads(Path(a).read_text(encoding="utf-8"))
+            veredictos.append(f"  · «{d.get('idea', '?')}» → {d.get('veredicto', '?')}")
+        if veredictos:
+            piezas.append("Ideas ya examinadas por el harness:\n" + "\n".join(veredictos))
+    except Exception:
+        pass
+    return "\n".join(piezas) if piezas else None
+
+
+ANEXOS = {
+    "0.2-el-costo": _anexo_costo_expectativa,
+    "0.3-riesgo-de-ruina": _anexo_riesgo,
+    "2.2-regimen": _anexo_regimen,
+    "2.3-vwap-niveles": _anexo_vwap,
+    "3.3-proceso-vs-resultado": _anexo_proceso,
+    "4.2-valida-idea": _anexo_ideas,
+}
+
+
+def novedades(dias: int = 7) -> str:
+    """Modo enseñar, primera parte: qué aprendió ATLAS mientras no estudiabas.
+    Se arma en el momento — cuanto más tiempo aprenda el motor, más trae."""
+    L = ["📰 MIENTRAS NO ESTABAS — lo que ATLAS estuvo aprendiendo", ""]
+
+    # Cuánto ha estudiado (contadores vivos)
+    try:
+        with connect() as conn:
+            senales = conn.execute(
+                "SELECT COUNT(1) FROM senales_contrafactuales WHERE etiquetado=1"
+            ).fetchone()[0]
+            trades_n = conn.execute(
+                "SELECT COUNT(1) FROM trades WHERE fecha_cierre IS NOT NULL"
+            ).fetchone()[0]
+        L.append(
+            f"Horas de estudio del motor: {senales:,} señales etiquetadas y "
+            f"{trades_n} trades cerrados en paper alimentan estas lecciones."
+        )
+    except Exception:
+        pass
+
+    # Lecciones diarias recientes (patrones que el motor anotó)
+    try:
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT fecha, patron_detectado FROM daily_lessons "
+                "WHERE patron_detectado IS NOT NULL AND patron_detectado != '' "
+                f"ORDER BY fecha DESC LIMIT {int(dias)}"
+            ).fetchall()
+        if rows:
+            L += ["", "Apuntes recientes de su diario de estudio:"]
+            L += [f"  · {f}: {p}" for f, p in rows[:5]]
+    except Exception:
+        pass
+
+    # Hallazgos validados por el harness
+    anexo = _anexo_ideas()
+    if anexo:
+        L += ["", anexo]
+
+    L += [
+        "",
+        "Todo esto se inyecta en tus lecciones como «conocimiento vivo»: la misma "
+        "lección dirá más el mes que viene que hoy.",
+    ]
+    return "\n".join(L)
+
+
+def sesion_estudio() -> str:
+    """Modo enseñar completo: novedades + tu lección actual con conocimiento vivo."""
+    lec = leccion_actual()
+    cuerpo = render_leccion(lec) if lec else "🎓 Escuela completa.\n\n" + render_progreso()
+    return novedades() + "\n\n" + ("─" * 60) + "\n\n" + cuerpo
+
+
 # ── Estado (DB) ──────────────────────────────────────────────────────────────
 
 
@@ -543,6 +762,18 @@ def render_leccion(lec: Leccion) -> str:
         "",
         lec.cuerpo,
     ]
+    anexo_fn = ANEXOS.get(lec.id)
+    if anexo_fn is not None:
+        try:
+            anexo = anexo_fn()
+        except Exception:
+            anexo = None
+        if anexo:
+            L += [
+                "",
+                "📎 CONOCIMIENTO VIVO (lo que ATLAS ha aprendido — se actualiza solo):",
+                anexo,
+            ]
     if lec.tarea:
         L += ["", f"📌 TAREA (verificada con tus datos): {lec.tarea}"]
         L += ["   Cuando la hagas, pide completar la lección y la Escuela lo comprueba."]
@@ -601,9 +832,10 @@ def main():
     ap.add_argument(
         "accion",
         nargs="?",
-        default="leccion",
-        choices=["leccion", "completar", "progreso"],
-        help="leccion = ver la actual | completar = intentar completarla | progreso = mapa",
+        default="sesion",
+        choices=["sesion", "leccion", "completar", "progreso"],
+        help="sesion = modo enseñar (novedades + lección) | leccion = solo la actual | "
+        "completar = intentar completarla | progreso = mapa",
     )
     args = ap.parse_args()
 
@@ -612,9 +844,11 @@ def main():
     elif args.accion == "completar":
         _ok, msg = completar()
         print(msg)
-    else:
+    elif args.accion == "leccion":
         lec = leccion_actual()
         print(render_leccion(lec) if lec else "🎓 Escuela completa.\n\n" + render_progreso())
+    else:
+        print(sesion_estudio())
     _espejar_vault()
 
 

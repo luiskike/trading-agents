@@ -219,3 +219,26 @@ trading y que sea mi mentor". Respuesta: `core/escuela.py`.
 - Tests: +6 (`tests/test_escuela.py`, DB temporal). Suite **98/98**. Ruff limpio.
 - El mentor "sigue aprendiendo": las lecciones apuntan a artefactos vivos
   (reporte semanal, currículo, patrones-harness) que se regeneran con datos.
+
+## Actualización 2026-07-02 (noche, 4) — modo enseñar con conocimiento vivo
+
+Pedido del usuario: dos modos — ATLAS aprendiendo (operar) y "modo enseñar" cuyo
+contenido se amplíe solo con lo que ATLAS aprenda.
+
+- **Modo aprendizaje** = el motor corriendo (ya activo 24/7: opera en IB paper,
+  etiqueta ~400 señales/día, descubre patrones 09:00 UTC, los examina en el
+  harness dom 14:30 UTC). No requiere nada del usuario.
+- **Modo enseñar** (`core/escuela.py`): `sesion_estudio()` = "📰 mientras no
+  estabas" (contadores de estudio del motor, apuntes de daily_lessons, hallazgos
+  validados del minero) + la lección actual con **anexos de conocimiento vivo**
+  (`ANEXOS`): expectativa y peor racha REALES del motor (tabla trades), resultados
+  por régimen (contexto_mercado JSON por trade), pool VWAP del harness, fricciones
+  del motor-alumno (decisiones autor=atlas), ideas/reglas ya examinadas. Los anexos
+  se calculan AL ESTUDIAR → la misma lección dice más cuanto más aprendió ATLAS.
+- Acceso: `python -m core.escuela` (default = sesión), Profesor `--ensenar`,
+  botón "🏫 Modo enseñar (mi sesión)" en la app.
+- Verificado con datos reales: sesión muestra 4,287 señales/100 trades, apuntes
+  del diario, la anti-regla validada; anexo de régimen rinde 34 trades RANGO_LATERAL
+  (crece solo cuando el motor opere otros regímenes).
+- Tests: +3 (anexo aparece/desaparece según datos, racha, sesión sin datos).
+  Suite **101/101**. Ruff limpio.

@@ -196,7 +196,7 @@ class ProfesorApp:
         fila_esc.pack(fill="x", padx=6, pady=(0, 3))
         tk.Button(
             fila_esc,
-            text="🏫 Escuela: mi lección",
+            text="🏫 Modo enseñar (mi sesión)",
             command=self.on_escuela,
             bg="#21262d",
             fg=FG,
@@ -494,16 +494,11 @@ class ProfesorApp:
         threading.Thread(target=_trabajo, daemon=True).start()
 
     def on_escuela(self):
-        """Escuela del Profesor: muestra la lección actual del mentor desde cero."""
+        """MODO ENSEÑAR: sesión de estudio — lo que ATLAS aprendió + tu lección viva."""
         try:
             from core import escuela
 
-            lec = escuela.leccion_actual()
-            txt = (
-                escuela.render_leccion(lec)
-                if lec
-                else "🎓 Escuela completa.\n\n" + escuela.render_progreso()
-            )
+            txt = escuela.sesion_estudio()
         except Exception as exc:
             txt = f"⚠️ Escuela no disponible: {exc}"
         self._append_resp(txt)

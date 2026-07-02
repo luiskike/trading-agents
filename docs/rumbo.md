@@ -108,6 +108,14 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       con "marcar como leído". CLI `--escuela/--escuela-completar/--escuela-progreso`,
       botones en la app, espejo `Profesor/escuela.md`, progreso en DB. La graduación
       final enseña la compuerta al dinero real (el mismo estándar del rumbo).
+- [x] (2026-07-02) **Modo enseñar con conocimiento vivo**: las lecciones se amplían
+      SOLAS con lo que el motor aprende — anexos dinámicos que leen el estado actual al
+      estudiar (expectativa y rachas reales del motor, resultados por régimen, pool VWAP,
+      fricciones del motor-alumno, ideas/reglas validadas por el harness) + resumen
+      "mientras no estabas" (contadores de estudio, apuntes del diario del motor,
+      hallazgos del minero). `--ensenar` en el Profesor, `python -m core.escuela sesion`,
+      botón "🏫 Modo enseñar" en la app. El modo aprendizaje es el motor corriendo:
+      cuanto más tiempo opere, más completa es la misma lección.
 - [x] (2026-07-02) **ATLAS como alumno**: los trades autónomos del motor se registran como
       decisiones con `autor='atlas'` (hook en la apertura con el plan original + barrido de
       respaldo) y el profesor los evalúa con las MISMAS fricciones que a un humano; el
