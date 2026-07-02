@@ -301,12 +301,109 @@ def _render_reporte(r: dict, dias: int, html: bool = False) -> str:
     return "\n".join(L)
 
 
+def calcular_fricciones(
+    direccion: str,
+    tesis: str,
+    regimen: str,
+    consenso: str,
+    ops_hoy: int,
+    hora_et: float | None = None,
+    precio: float | None = None,
+    invalidacion: float | None = None,
+) -> list[str]:
+    """Fricciones de PROCESO de una decisión — compartidas entre el alumno humano
+    (evaluar_propuesta) y el alumno ATLAS (registrar_decisiones_atlas), para que
+    el profesor juzgue a ambos con la MISMA vara. No aprueba ni predice."""
+    from core.curriculo import NIVEL_KEYWORDS
+
+    direccion = (direccion or "").upper()
+    tl = (tesis or "").lower()
+    fricciones: list[str] = []
+
+    if direccion == "BUY" and "BAJISTA" in regimen:
+        fricciones.append(
+            f"Vas LARGO en régimen {regimen} (tendencia bajista). Es contra-tendencia: "
+            "el % histórico no te acompaña. ¿Tu tesis lo justifica explícitamente?"
+        )
+    if direccion == "SELL" and "ALCISTA" in regimen:
+        fricciones.append(
+            f"Vas CORTO en régimen {regimen} (tendencia alcista). Es contra-tendencia. "
+            "¿Qué ves que el momentum no?"
+        )
+    if regimen == "RANGO_LATERAL" and any(
+        p in tl for p in ("romp", "ruptura", "breakout", "quiebr")
+    ):
+        fricciones.append(
+            "Tu tesis es de RUPTURA, pero el régimen es RANGO_LATERAL: ahí las rupturas "
+            "fallan a menudo (fakeouts). ¿Tienes confirmación real (volumen, retest) o "
+            "estás comprando el primer pico? Define cómo sabrás si es trampa."
+        )
+    if "SOBREEXTENDIDO" in regimen and any(
+        p in tl for p in ("sigue", "continua", "momentum", "más", "mas")
+    ):
+        fricciones.append(
+            "Buscas continuación con el precio ya SOBREEXTENDIDO: el riesgo/recompensa "
+            "empeora cuanto más lejos de la media. ¿Tu entrada está en pullback o en extensión?"
+        )
+    if isinstance(consenso, str) and consenso not in ("—", ""):
+        if (direccion == "BUY" and "BAJ" in consenso.upper()) or (
+            direccion == "SELL" and "ALC" in consenso.upper()
+        ):
+            fricciones.append(
+                f"El consenso de tendencias ({consenso}) contradice tu dirección {direccion}."
+            )
+    if len((tesis or "").strip()) < 15:
+        fricciones.append(
+            "Tu tesis es muy corta/vaga. Si no la puedes articular con claridad, "
+            "probablemente es impulso, no análisis."
+        )
+    if ops_hoy >= 4:
+        fricciones.append(f"Llevas {ops_hoy} ops hoy — revisa si esto es disciplina o revancha.")
+    # anclaje en niveles: una tesis operable nombra dónde se apoya
+    if tl.strip() and not any(k in tl for k in NIVEL_KEYWORDS):
+        fricciones.append(
+            "Tu tesis no nombra ningún nivel de referencia (VWAP, soporte/resistencia, "
+            "HOD/LOD, apertura...). ¿Dónde exactamente se apoya la entrada — y dónde "
+            "deja de valer?"
+        )
+    # stop del lado equivocado de la entrada: plan roto desde el diseño
+    if precio and invalidacion is not None:
+        if (direccion == "BUY" and float(invalidacion) >= float(precio)) or (
+            direccion == "SELL" and float(invalidacion) <= float(precio)
+        ):
+            fricciones.append(
+                f"Tu stop ({float(invalidacion):,.2f}) está del LADO EQUIVOCADO de la "
+                f"entrada ({float(precio):,.2f}) para un {direccion}: se ejecutaría al "
+                "instante o nunca protege. Revisa el plan antes de operar."
+            )
+    # estructura de sesión: hora ET de la decisión
+    if hora_et is None:
+        ahora_et = datetime.now(_ET)
+        hora_et = ahora_et.hour + ahora_et.minute / 60.0
+    if 12.0 <= hora_et < 14.0:
+        fricciones.append(
+            "Estás entrando en pleno mediodía ET (12-14h), la franja con menos "
+            "participación: los niveles se respetan peor y el rango se encoge. "
+            "¿Por qué ahora y no en la apertura o la tarde?"
+        )
+    elif not (9.5 <= hora_et < 16.0):
+        fricciones.append(
+            "Estás fuera del horario regular (RTH 09:30-16:00 ET): menos liquidez y "
+            "movimientos más erráticos. Práctica deliberada = practicar en el horario "
+            "donde jugarás el partido."
+        )
+    return fricciones
+
+
 class ProfesorTiempoReal:
     def __init__(self):
         self._ensure_schema()
 
     def _ensure_schema(self):
-        """Tabla de decisiones del usuario (estructurada) para cerrar el learning loop."""
+        """Tabla de decisiones del alumno (estructurada) para cerrar el learning loop.
+        `autor` separa al alumno humano ('humano') del alumno ATLAS ('atlas', trades
+        autónomos del motor evaluados por el profesor) — las métricas humanas
+        (reporte, currículo, nudge) SIEMPRE filtran por humano."""
         try:
             with connect() as conn:
                 conn.execute(
@@ -318,6 +415,11 @@ class ProfesorTiempoReal:
                     "toco_invalidacion INTEGER, toco_objetivo INTEGER, resultado TEXT, "
                     "veredicto_proceso TEXT, revisada_ts TEXT)"
                 )
+                for col, tipo in (("autor", "TEXT DEFAULT 'humano'"), ("trade_id", "INTEGER")):
+                    try:
+                        conn.execute(f"ALTER TABLE decisiones_profesor ADD COLUMN {col} {tipo}")
+                    except Exception:
+                        pass  # ya existe
                 conn.commit()
         except Exception:
             pass
@@ -569,74 +671,15 @@ class ProfesorTiempoReal:
         b = "<b>" if html else ""
         _b = "</b>" if html else ""
 
-        fricciones = []
-        if direccion == "BUY" and "BAJISTA" in regimen:
-            fricciones.append(
-                f"Vas LARGO en régimen {regimen} (tendencia bajista). Es contra-tendencia: "
-                "el % histórico no te acompaña. ¿Tu tesis lo justifica explícitamente?"
-            )
-        if direccion == "SELL" and "ALCISTA" in regimen:
-            fricciones.append(
-                f"Vas CORTO en régimen {regimen} (tendencia alcista). Es contra-tendencia. "
-                "¿Qué ves que el momentum no?"
-            )
-        # fricciones tesis-vs-régimen por palabras clave
-        tl = (tesis or "").lower()
-        if regimen == "RANGO_LATERAL" and any(
-            p in tl for p in ("romp", "ruptura", "breakout", "quiebr")
-        ):
-            fricciones.append(
-                "Tu tesis es de RUPTURA, pero el régimen es RANGO_LATERAL: ahí las rupturas "
-                "fallan a menudo (fakeouts). ¿Tienes confirmación real (volumen, retest) o "
-                "estás comprando el primer pico? Define cómo sabrás si es trampa."
-            )
-        if "SOBREEXTENDIDO" in regimen and any(
-            p in tl for p in ("sigue", "continua", "momentum", "más", "mas")
-        ):
-            fricciones.append(
-                "Buscas continuación con el precio ya SOBREEXTENDIDO: el riesgo/recompensa "
-                "empeora cuanto más lejos de la media. ¿Tu entrada está en pullback o en extensión?"
-            )
-        if isinstance(cons, str) and cons not in ("—", ""):
-            if (direccion == "BUY" and "BAJ" in cons.upper()) or (
-                direccion == "SELL" and "ALC" in cons.upper()
-            ):
-                fricciones.append(
-                    f"El consenso de tendencias ({cons}) contradice tu dirección {direccion}."
-                )
-        if len((tesis or "").strip()) < 15:
-            fricciones.append(
-                "Tu tesis es muy corta/vaga. Si no la puedes articular con claridad, "
-                "probablemente es impulso, no análisis."
-            )
-        if e["ops_hoy"] >= 4:
-            fricciones.append(
-                f"Llevas {e['ops_hoy']} ops hoy — revisa si esto es disciplina o revancha."
-            )
-        # anclaje en niveles: una tesis operable nombra dónde se apoya
-        from core.curriculo import NIVEL_KEYWORDS
-
-        if tl.strip() and not any(k in tl for k in NIVEL_KEYWORDS):
-            fricciones.append(
-                "Tu tesis no nombra ningún nivel de referencia (VWAP, soporte/resistencia, "
-                "HOD/LOD, apertura...). ¿Dónde exactamente se apoya la entrada — y dónde "
-                "deja de valer?"
-            )
-        # estructura de sesión: hora ET de la decisión
-        ahora_et = datetime.now(_ET)
-        h_dec = ahora_et.hour + ahora_et.minute / 60.0
-        if 12.0 <= h_dec < 14.0:
-            fricciones.append(
-                "Estás entrando en pleno mediodía ET (12-14h), la franja con menos "
-                "participación: los niveles se respetan peor y el rango se encoge. "
-                "¿Por qué ahora y no en la apertura o la tarde?"
-            )
-        elif not (9.5 <= h_dec < 16.0):
-            fricciones.append(
-                "Estás fuera del horario regular (RTH 09:30-16:00 ET): menos liquidez y "
-                "movimientos más erráticos. Práctica deliberada = practicar en el horario "
-                "donde jugarás el partido."
-            )
+        fricciones = calcular_fricciones(
+            direccion,
+            tesis,
+            regimen,
+            cons if isinstance(cons, str) else "—",
+            e["ops_hoy"],
+            precio=precio,
+            invalidacion=invalidacion,
+        )
 
         fricciones_txt = " | ".join(fricciones) if fricciones else ""
         dec_id = self._persistir_decision(
@@ -693,15 +736,18 @@ class ProfesorTiempoReal:
         consenso,
         fricciones_txt,
         n_fric,
+        autor: str = "humano",
+        trade_id: int | None = None,
+        ts_utc: str | None = None,
     ) -> int:
         dec_id = -1
-        ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+        ts = ts_utc or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
         try:
             with connect() as conn:
                 cur = conn.execute(
                     "INSERT INTO decisiones_profesor (ts_utc, direccion, tesis, precio_entrada, "
-                    "invalidacion, objetivo, regimen, consenso, fricciones, n_fricciones, estado) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,'abierta')",
+                    "invalidacion, objetivo, regimen, consenso, fricciones, n_fricciones, estado, "
+                    "autor, trade_id) VALUES (?,?,?,?,?,?,?,?,?,?,'abierta',?,?)",
                     (
                         ts,
                         direccion,
@@ -713,12 +759,16 @@ class ProfesorTiempoReal:
                         consenso,
                         fricciones_txt,
                         n_fric,
+                        autor,
+                        trade_id,
                     ),
                 )
                 conn.commit()
                 dec_id = cur.lastrowid
         except Exception:
             pass
+        if autor != "humano":
+            return dec_id  # el diario del vault es del alumno humano
         # espejo humano en el vault
         try:
             ruta = Path(r"C:\ATLAS-Knowledge") / "Profesor" / "diario-decisiones.md"
@@ -740,6 +790,93 @@ class ProfesorTiempoReal:
         except Exception:
             pass
         return dec_id
+
+    # ── ATLAS como alumno: el motor decide, el profesor evalúa ───────────────
+    def registrar_decisiones_atlas(self, horas: int = 48) -> list[int]:
+        """Barrido idempotente: registra los trades autónomos recientes del motor
+        como decisiones del 'alumno ATLAS' (autor='atlas'), pasándolos por las
+        MISMAS fricciones que a un humano (misma vara). El learning loop las
+        revisa contra el mercado igual, pero nunca se mezclan con las métricas
+        del alumno humano. Retorna los ids de decisión creados."""
+        corte = (datetime.now(UTC) - timedelta(hours=horas)).strftime("%Y-%m-%dT%H:%M:%S")
+        try:
+            with connect() as conn:
+                rows = conn.execute(
+                    "SELECT id, fecha_apertura, direccion, precio_entrada, stop, take, "
+                    "razon_entrada, contexto_mercado FROM trades "
+                    "WHERE autonoma=1 AND fecha_apertura >= ? AND id NOT IN "
+                    "(SELECT trade_id FROM decisiones_profesor WHERE trade_id IS NOT NULL) "
+                    "ORDER BY id ASC",
+                    (corte,),
+                ).fetchall()
+        except Exception:
+            return []
+        creados = []
+        for tid, ts, direccion, entry, stop, take, razon, ctx_json in rows:
+            try:
+                ctx = json.loads(ctx_json or "{}")
+            except Exception:
+                ctx = {}
+            dec_id = self.registrar_decision_atlas(
+                tid, ts, direccion, entry, stop, take, razon, ctx
+            )
+            if dec_id > 0:
+                creados.append(dec_id)
+        return creados
+
+    def registrar_decision_atlas(
+        self,
+        trade_id: int,
+        ts_utc: str,
+        direccion: str,
+        entry: float,
+        stop: float | None,
+        take: float | None,
+        razon: str,
+        ctx: dict,
+    ) -> int:
+        """Registra UN trade del motor como decisión del alumno ATLAS. Pensado para
+        llamarse en el momento de la apertura (el `stop` de la tabla trades muta
+        después por break-even/trailing; aquí se congela el PLAN original)."""
+        from core.curriculo import _hora_et
+
+        regimen = ctx.get("regimen") or "?"
+        t1, t15 = ctx.get("tendencia_1m"), ctx.get("tendencia_15m")
+        consenso = f"1m {t1} / 15m {t15}" if t1 and t15 else "—"
+        tesis = (razon or "").strip() or "(sin razón registrada)"
+        try:
+            with connect() as conn:
+                ops_dia = conn.execute(
+                    "SELECT COUNT(*) FROM trades WHERE autonoma=1 AND id <= ? "
+                    "AND substr(fecha_apertura,1,10) = substr(?,1,10)",
+                    (trade_id, ts_utc),
+                ).fetchone()[0]
+        except Exception:
+            ops_dia = 1
+        fricciones = calcular_fricciones(
+            direccion or "",
+            tesis,
+            regimen,
+            consenso,
+            ops_dia,
+            hora_et=_hora_et(ts_utc or ""),
+            precio=entry,
+            invalidacion=stop,
+        )
+        return self._persistir_decision(
+            (direccion or "").upper(),
+            tesis,
+            entry,
+            stop,
+            take,
+            regimen,
+            consenso,
+            " | ".join(fricciones),
+            len(fricciones),
+            autor="atlas",
+            trade_id=trade_id,
+            ts_utc=ts_utc,
+        )
 
     # ── learning loop: revisar decisiones contra el mercado real ─────────────
     def _candles_desde(self, ts_et: str, ventana_horas: int):
@@ -857,15 +994,24 @@ class ProfesorTiempoReal:
             f"📚 Lección: {ver}{disc}"
         )
 
-    def revisar_decisiones(self, ventana_horas: int = 6, min_edad_horas: float = 2.0) -> list[str]:
+    def revisar_decisiones(
+        self,
+        ventana_horas: int = 6,
+        min_edad_horas: float = 2.0,
+        autor: str | None = None,
+    ) -> list[str]:
+        """Revisa decisiones abiertas contra el mercado real. `autor` None = todas;
+        'humano' / 'atlas' para revisar solo las de ese alumno."""
         corte = (datetime.now(UTC) - timedelta(hours=min_edad_horas)).strftime("%Y-%m-%dT%H:%M:%S")
+        filtro_autor = " AND autor = ?" if autor else ""
+        params: tuple = (corte, autor) if autor else (corte,)
         try:
             with connect() as conn:
                 rows = conn.execute(
                     "SELECT id, ts_utc, direccion, tesis, precio_entrada, invalidacion, objetivo, "
                     "regimen, consenso, fricciones, n_fricciones FROM decisiones_profesor "
-                    "WHERE estado='abierta' AND ts_utc <= ? ORDER BY id ASC",
-                    (corte,),
+                    f"WHERE estado='abierta' AND ts_utc <= ?{filtro_autor} ORDER BY id ASC",
+                    params,
                 ).fetchall()
         except Exception:
             return []
@@ -911,27 +1057,34 @@ class ProfesorTiempoReal:
         "resultado",
     ]
 
-    def _decisiones_ventana(self, dias: int) -> list[dict]:
+    def _decisiones_ventana(self, dias: int, autor: str = "humano") -> list[dict]:
+        """Decisiones de la ventana. Por defecto SOLO las del alumno humano — las de
+        ATLAS (autor='atlas') nunca contaminan tus métricas salvo que se pidan."""
         corte = (datetime.now(UTC) - timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%S")
         try:
             with connect() as conn:
                 rows = conn.execute(
                     f"SELECT {', '.join(self._REPORTE_COLS)} FROM decisiones_profesor "
-                    "WHERE ts_utc >= ? ORDER BY id ASC",
-                    (corte,),
+                    "WHERE ts_utc >= ? AND autor = ? ORDER BY id ASC",
+                    (corte, autor),
                 ).fetchall()
         except Exception:
             return []
         return [dict(zip(self._REPORTE_COLS, r, strict=True)) for r in rows]
 
-    def reporte_semanal(self, dias: int = 7, html: bool = False) -> str:
+    def reporte_semanal(self, dias: int = 7, html: bool = False, autor: str = "humano") -> str:
         """Reporte de práctica deliberada: agrega TUS decisiones de la ventana, saca tus
-        fricciones recurrentes y un foco de mejora. Espeja una copia humana en el vault."""
-        decisiones = self._decisiones_ventana(dias)
+        fricciones recurrentes y un foco de mejora. Espeja una copia humana en el vault.
+        Con autor='atlas' evalúa al motor (espejo separado, no toca tus archivos)."""
+        decisiones = self._decisiones_ventana(dias, autor=autor)
         resumen = _agregar_decisiones(decisiones)
         texto = _render_reporte(resumen, dias, html=html)
+        if autor != "humano":
+            titulo = "🤖 ALUMNO ATLAS (trades autónomos del motor, evaluados por el profesor)"
+            texto = f"{titulo}\n\n{texto}"
         if not html:
-            self._guardar_reporte_vault(texto)
+            nombre = "reportes-semanales.md" if autor == "humano" else "reportes-atlas.md"
+            self._guardar_reporte_vault(texto, nombre=nombre)
         return texto
 
     def _quizas_push_reporte(self, cada_dias: int = 7):
@@ -955,16 +1108,21 @@ class ProfesorTiempoReal:
         except Exception as exc:
             print(f"[Profesor loop] reporte semanal: {exc}")
 
-    def reporte_curriculo(self, dias: int = 30, html: bool = False) -> str:
+    def reporte_curriculo(self, dias: int = 30, html: bool = False, autor: str = "humano") -> str:
         """Currículo: progreso del alumno POR HABILIDAD (no por PnL) sobre las decisiones
-        de la ventana. Espeja una copia humana en el vault."""
+        de la ventana. Espeja una copia humana en el vault. Con autor='atlas' mide las
+        mismas habilidades sobre los trades autónomos del motor (espejo separado)."""
         from core import curriculo
 
-        decisiones = self._decisiones_ventana(dias)
+        decisiones = self._decisiones_ventana(dias, autor=autor)
         progreso = curriculo.progreso_curriculo(decisiones)
         texto = curriculo.render_curriculo(progreso, dias, html=html)
+        if autor != "humano":
+            titulo = "🤖 ALUMNO ATLAS (trades autónomos del motor, evaluados por el profesor)"
+            texto = f"{titulo}\n\n{texto}"
         if not html:
-            self._guardar_reporte_vault(texto, nombre="curriculo.md")
+            nombre = "curriculo.md" if autor == "humano" else "curriculo-atlas.md"
+            self._guardar_reporte_vault(texto, nombre=nombre)
         return texto
 
     def _guardar_reporte_vault(self, texto: str, nombre: str = "reportes-semanales.md"):
@@ -1082,6 +1240,12 @@ def main():
         help="currículo: progreso por habilidad (no por PnL)",
     )
     p.add_argument(
+        "--autor",
+        choices=["humano", "atlas"],
+        default="humano",
+        help="de quién es el reporte/currículo: tú (humano) o el motor (atlas)",
+    )
+    p.add_argument(
         "--validar",
         metavar="NOMBRE",
         help="Fase C: valida una idea (filtro ORB) por el harness honesto. "
@@ -1121,16 +1285,16 @@ def main():
 
     if args.curriculo:
         dias = args.dias if args.dias != 7 else 30  # currículo mira una ventana más larga
-        print(prof.reporte_curriculo(dias=dias, html=False))
+        print(prof.reporte_curriculo(dias=dias, html=False, autor=args.autor))
         if args.telegram:
-            ok = send_telegram(prof.reporte_curriculo(dias=dias, html=True))
+            ok = send_telegram(prof.reporte_curriculo(dias=dias, html=True, autor=args.autor))
             print("\n[Telegram enviado]" if ok else "\n[Telegram no configurado/falló]")
         return
 
     if args.reporte:
-        print(prof.reporte_semanal(dias=args.dias, html=False))
+        print(prof.reporte_semanal(dias=args.dias, html=False, autor=args.autor))
         if args.telegram:
-            ok = send_telegram(prof.reporte_semanal(dias=args.dias, html=True))
+            ok = send_telegram(prof.reporte_semanal(dias=args.dias, html=True, autor=args.autor))
             print("\n[Telegram enviado]" if ok else "\n[Telegram no configurado/falló]")
         return
 

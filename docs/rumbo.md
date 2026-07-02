@@ -87,6 +87,13 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       referencia?) y la hora ET de la decisión (¿RTH fuera del lunch?). Además el coaching
       en vivo añade las fricciones correspondientes y el reporte semanal las agrega como
       buckets. Currículo: 8 habilidades.
+- [x] (2026-07-02) **ATLAS como alumno**: los trades autónomos del motor se registran como
+      decisiones con `autor='atlas'` (hook en la apertura con el plan original + barrido de
+      respaldo) y el profesor los evalúa con las MISMAS fricciones que a un humano; el
+      learning loop los revisa igual. Métricas humanas (reporte/currículo/nudge) filtran
+      `autor='humano'` — nunca se mezclan. Ver con `--reporte/--curriculo --autor atlas`
+      (espejos separados `reportes-atlas.md`/`curriculo-atlas.md`). Sirve de ejemplo diario
+      trabajado: ver al profesor corregir al motor enseña el marco sin arriesgar nada.
 - **Compuerta:** currículo cubierto + mejora medible en las fricciones de la Fase A.
 
 ### Fase C — Puente al harness *(EN CURSO)*

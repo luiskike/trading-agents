@@ -33,18 +33,29 @@ def _nudge_activo() -> bool:
 
 
 def _stats_practica(ahora: datetime) -> dict:
-    """Lee decisiones_profesor: cuántas hoy, cuántas en 7 días, días sin practicar."""
+    """Lee decisiones_profesor: cuántas hoy, cuántas en 7 días, días sin practicar.
+    SOLO cuenta al alumno humano — las decisiones del motor (autor='atlas') no son
+    práctica tuya y no deben silenciar el recordatorio."""
     hoy = ahora.strftime("%Y-%m-%d")
     hace_7d = ahora.timestamp() - 7 * 86400
     desde_7d = datetime.fromtimestamp(hace_7d, UTC).isoformat()
+    filtro = " AND autor = 'humano'"
     with connect() as conn:
+        try:
+            conn.execute("SELECT autor FROM decisiones_profesor LIMIT 1")
+        except Exception:
+            filtro = ""  # tabla vieja sin columna autor: todas son humanas
         n_hoy = conn.execute(
-            "SELECT COUNT(*) FROM decisiones_profesor WHERE ts_utc LIKE ?", (hoy + "%",)
+            f"SELECT COUNT(*) FROM decisiones_profesor WHERE ts_utc LIKE ?{filtro}",
+            (hoy + "%",),
         ).fetchone()[0]
         n_7d = conn.execute(
-            "SELECT COUNT(*) FROM decisiones_profesor WHERE ts_utc >= ?", (desde_7d,)
+            f"SELECT COUNT(*) FROM decisiones_profesor WHERE ts_utc >= ?{filtro}",
+            (desde_7d,),
         ).fetchone()[0]
-        ultima = conn.execute("SELECT MAX(ts_utc) FROM decisiones_profesor").fetchone()[0]
+        ultima = conn.execute(
+            f"SELECT MAX(ts_utc) FROM decisiones_profesor WHERE 1=1{filtro}"
+        ).fetchone()[0]
     dias_sin = None
     if ultima:
         try:

@@ -1041,6 +1041,18 @@ class BackgroundEngine:
             "TRADE_OPEN", estrategia, msg, {"trade_id": trade_id, "senal": senal, "precio": precio}
         )
 
+        # El profesor evalúa la decisión del motor AQUÍ, con el plan original:
+        # trades.stop muta después (break-even/trailing) y el barrido de respaldo
+        # (_ejecutar_profesor_atlas) lo vería ya movido.
+        try:
+            from core.profesor_tiempo_real import ProfesorTiempoReal
+
+            ProfesorTiempoReal().registrar_decision_atlas(
+                trade_id, ts, senal, precio, stop_loss, take_profit, razon, json.loads(contexto)
+            )
+        except Exception as exc:
+            logger.debug("profesor registrar_decision_atlas: %s", exc)
+
         notify_signal(senal, confianza, estrategia, precio, stop_loss)
         try:
             alertar_trade_abierto(
@@ -2190,6 +2202,14 @@ class BackgroundEngine:
             misfire_grace_time=300,
         )
         self._scheduler.add_job(
+            self._ejecutar_profesor_atlas,
+            trigger="interval",
+            minutes=15,
+            id="profesor_atlas",
+            coalesce=True,
+            misfire_grace_time=600,
+        )
+        self._scheduler.add_job(
             self._generar_resumen_diario,
             trigger="cron",
             hour=20,
@@ -2590,6 +2610,31 @@ class BackgroundEngine:
             analyze_trader_profile()
         except Exception as exc:
             logger.error("Error analizando perfil de trader: %s", exc)
+
+    def _ejecutar_profesor_atlas(self):
+        """El motor decide, el profesor evalúa: registra los trades autónomos
+        recientes como decisiones del 'alumno ATLAS' (autor='atlas', mismas
+        fricciones que a un humano) y cierra el learning loop. Las revisiones
+        del alumno humano solo se consumen aquí si Telegram está configurado
+        (la lección le llega al móvil); si no, se dejan para la app/loop."""
+        try:
+            from core.profesor_tiempo_real import ProfesorTiempoReal
+            from core.telegram_notifier import _credenciales, send_telegram
+
+            prof = ProfesorTiempoReal()
+            nuevos = prof.registrar_decisiones_atlas()
+            if nuevos:
+                logger.info(
+                    "Profesor: %d trades del motor registrados como alumno ATLAS", len(nuevos)
+                )
+            for txt in prof.revisar_decisiones(autor="atlas"):
+                logger.info("Profesor revisó decisión de ATLAS:\n%s", txt)
+            if _credenciales():
+                for txt in prof.revisar_decisiones(autor="humano"):
+                    send_telegram(txt)
+                    logger.info("Profesor revisó decisión humana (lección → Telegram)")
+        except Exception as exc:
+            logger.warning("profesor_atlas: %s", exc)
 
     def _ejecutar_nudge_practica(self):
         """Recordatorio de práctica deliberada antes de la apertura ET: si el
