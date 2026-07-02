@@ -113,4 +113,4 @@ se conserva como plan "si/cuando", marcado dormido.
 ## Higiene para quitar la incoherencia *(hecho 2026-06-27)*
 - [x] README reescrito: "rumbo = entrenar al humano", auto-trading dormido.
 - [x] Este `docs/rumbo.md` como fuente de verdad.
-- [ ] `roadmap_apex.md`: añadir cabecera "DORMIDO — ver rumbo.md".
+- [x] `roadmap_apex.md`: cabecera "⏸️ DORMIDO — ver rumbo.md" (ya presente, verificado 2026-07-02).

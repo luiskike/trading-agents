@@ -74,6 +74,32 @@ def _next_sunday_13utc() -> datetime:
     return target.replace(hour=13, minute=0, second=0, microsecond=0)
 
 
+def _hay_registro_dia(tabla: str, columna: str, fecha: str) -> bool:
+    """True si `tabla` ya tiene una fila cuya `columna` empieza por `fecha`
+    (YYYY-MM-DD). Ante error responde True para no disparar un job de más."""
+    try:
+        with connect() as conn:
+            fila = conn.execute(
+                f"SELECT 1 FROM {tabla} WHERE {columna} LIKE ? LIMIT 1",
+                (fecha + "%",),
+            ).fetchone()
+        return fila is not None
+    except Exception:
+        return True
+
+
+def _catch_up_diario(hour: int, minute: int, ya_corrio: bool) -> dict:
+    """kwargs extra para add_job de un job cron diario: si su hora de hoy ya
+    pasó y aún no corrió, dispararlo ~2 min tras el arranque. misfire_grace_time
+    solo cubre al scheduler vivo pero ocupado; un proceso caído a la hora del
+    cron pierde el día entero (market_sentiment acumuló 5 lecturas en 20 días
+    por huecos de uptime a las 08:50 UTC)."""
+    now = datetime.now(UTC)
+    if ya_corrio or now < now.replace(hour=hour, minute=minute, second=0, microsecond=0):
+        return {}
+    return {"next_run_time": now + timedelta(minutes=2)}
+
+
 def _leer_max_drawdown() -> float:
     try:
         cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
@@ -2207,6 +2233,11 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        # Catch-up: estos dos jobs producen una serie diaria en la DB. Si el
+        # motor no estaba vivo a su hora, el cron pierde el día entero; aquí
+        # se recupera al arranque comprobando si ya existe la fila del día.
+        hoy_utc = datetime.now(UTC).strftime("%Y-%m-%d")
+        ayer_utc = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%d")
         self._scheduler.add_job(
             self._ejecutar_lesson_diaria,
             trigger="cron",
@@ -2217,6 +2248,8 @@ class BackgroundEngine:
             replace_existing=True,
             coalesce=True,
             misfire_grace_time=3600,
+            # la lección de las 08:45 es la del día ANTERIOR (fecha=_ayer_utc())
+            **_catch_up_diario(8, 45, _hay_registro_dia("daily_lessons", "fecha", ayer_utc)),
         )
         self._scheduler.add_job(
             self._ejecutar_sentiment_diario,
@@ -2228,6 +2261,7 @@ class BackgroundEngine:
             replace_existing=True,
             coalesce=True,
             misfire_grace_time=3600,
+            **_catch_up_diario(8, 50, _hay_registro_dia("market_sentiment", "timestamp", hoy_utc)),
         )
         self._scheduler.add_job(
             self._ejecutar_descubridor_patrones,
