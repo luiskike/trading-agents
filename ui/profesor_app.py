@@ -192,6 +192,26 @@ class ProfesorApp:
             relief="flat",
             font=("Segoe UI", 8),
         ).pack(fill="x", padx=6, pady=(0, 3))
+        fila_esc = tk.Frame(ev, bg=ev["bg"])
+        fila_esc.pack(fill="x", padx=6, pady=(0, 3))
+        tk.Button(
+            fila_esc,
+            text="🏫 Escuela: mi lección",
+            command=self.on_escuela,
+            bg="#21262d",
+            fg=FG,
+            relief="flat",
+            font=("Segoe UI", 8),
+        ).pack(side="left", fill="x", expand=True)
+        tk.Button(
+            fila_esc,
+            text="✅ Completar lección",
+            command=self.on_escuela_completar,
+            bg="#21262d",
+            fg=OK,
+            relief="flat",
+            font=("Segoe UI", 8),
+        ).pack(side="left", fill="x", expand=True, padx=(4, 0))
         tk.Button(
             ev,
             text="📷 Subir foto del gráfico (enséñame a leerlo)",
@@ -472,6 +492,31 @@ class ProfesorApp:
             self.root.after(0, lambda: self._append_resp(txt))
 
         threading.Thread(target=_trabajo, daemon=True).start()
+
+    def on_escuela(self):
+        """Escuela del Profesor: muestra la lección actual del mentor desde cero."""
+        try:
+            from core import escuela
+
+            lec = escuela.leccion_actual()
+            txt = (
+                escuela.render_leccion(lec)
+                if lec
+                else "🎓 Escuela completa.\n\n" + escuela.render_progreso()
+            )
+        except Exception as exc:
+            txt = f"⚠️ Escuela no disponible: {exc}"
+        self._append_resp(txt)
+
+    def on_escuela_completar(self):
+        """Intenta completar la lección actual (las de tarea se verifican con datos)."""
+        try:
+            from core import escuela
+
+            _ok, txt = escuela.completar()
+        except Exception as exc:
+            txt = f"⚠️ Escuela no disponible: {exc}"
+        self._append_resp(txt)
 
 
 def main():

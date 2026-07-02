@@ -1,0 +1,98 @@
+"""Pruebas de la Escuela del Profesor (core/escuela.py): progresión gateada,
+tareas verificadas contra el diario del alumno, e idempotencia. DB temporal.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import data.db as db_mod  # noqa: E402
+from core import escuela  # noqa: E402
+
+
+@pytest.fixture()
+def db_tmp(tmp_path, monkeypatch):
+    """DB temporal + espejo del vault desviado (no toca datos reales)."""
+    monkeypatch.setattr(db_mod, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(escuela, "VAULT_ESCUELA", tmp_path / "escuela.md")
+    return tmp_path
+
+
+def _crear_diario(con_filas=0, con_stop_obj=False, con_resultado=False):
+    with db_mod.connect() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS decisiones_profesor ("
+            "id INTEGER PRIMARY KEY, autor TEXT DEFAULT 'humano', "
+            "invalidacion REAL, objetivo REAL, resultado TEXT)"
+        )
+        for _ in range(con_filas):
+            conn.execute(
+                "INSERT INTO decisiones_profesor (autor, invalidacion, objetivo, resultado) "
+                "VALUES ('humano', ?, ?, ?)",
+                (
+                    29350.0 if con_stop_obj else None,
+                    29500.0 if con_stop_obj else None,
+                    "gano" if con_resultado else None,
+                ),
+            )
+        conn.commit()
+
+
+def test_arranca_en_la_primera_leccion(db_tmp):
+    lec = escuela.leccion_actual()
+    assert lec is not None and lec.id == escuela.LECCIONES[0].id
+    assert "ESCUELA" in escuela.render_leccion(lec)
+
+
+def test_teoricas_avanzan_y_son_idempotentes(db_tmp):
+    ok, msg = escuela.completar()
+    assert ok and escuela.LECCIONES[0].id in msg
+    assert escuela.leccion_actual().id == escuela.LECCIONES[1].id
+    # completar la misma otra vez no duplica
+    ok2, msg2 = escuela.completar(escuela.LECCIONES[0].id)
+    assert ok2 is False and "ya estaba" in msg2
+
+
+def test_tarea_bloquea_sin_datos_y_pasa_con_datos(db_tmp):
+    # avanzar todas las teóricas hasta la primera con tarea (3.1)
+    while (lec := escuela.leccion_actual()) is not None and lec.verificacion is None:
+        assert escuela.completar()[0]
+    assert lec is not None and lec.verificacion == "decision_registrada"
+
+    ok, msg = escuela.completar()
+    assert ok is False and "Tarea pendiente" in msg
+
+    _crear_diario(con_filas=1)
+    ok, msg = escuela.completar()
+    assert ok is True
+    assert escuela.leccion_actual().id != lec.id
+
+
+def test_verificaciones_distinguen_decision_completa(db_tmp):
+    _crear_diario(con_filas=2, con_stop_obj=False)
+    ok, _ = escuela.VERIFICACIONES["decision_completa"]()
+    assert ok is False
+    _crear_diario(con_filas=1, con_stop_obj=True)
+    ok, _ = escuela.VERIFICACIONES["decision_completa"]()
+    assert ok is True
+
+
+def test_progreso_lista_todos_los_modulos(db_tmp):
+    txt = escuela.render_progreso()
+    for lec in escuela.LECCIONES:
+        assert lec.id in txt
+    assert "M0" in txt and "M4" in txt
+
+
+def test_escuela_completa(db_tmp, monkeypatch):
+    _crear_diario(con_filas=3, con_stop_obj=True, con_resultado=True)
+    # la verificación de idea usa storage real → forzarla verde en el test
+    monkeypatch.setitem(escuela.VERIFICACIONES, "idea_validada", lambda: (True, "ok (test)"))
+    for _ in escuela.LECCIONES:
+        ok, msg = escuela.completar()
+        assert ok, msg
+    assert escuela.leccion_actual() is None
+    ok, msg = escuela.completar()
+    assert ok is False and "completa" in msg

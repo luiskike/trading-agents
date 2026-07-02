@@ -1268,7 +1268,35 @@ def main():
     )
     p.add_argument("--vrango-min", type=float, help="validar: magnitud mínima (pts)")
     p.add_argument("--vrango-max", type=float, help="validar: magnitud máxima (pts)")
+    p.add_argument(
+        "--escuela",
+        action="store_true",
+        help="Escuela (mentor desde cero): muestra tu lección actual",
+    )
+    p.add_argument(
+        "--escuela-completar",
+        action="store_true",
+        help="Escuela: intenta completar la lección actual (verifica la tarea)",
+    )
+    p.add_argument("--escuela-progreso", action="store_true", help="Escuela: mapa de progreso")
     args = p.parse_args()
+
+    if args.escuela or args.escuela_completar or args.escuela_progreso:
+        from core import escuela
+
+        if args.escuela_progreso:
+            print(escuela.render_progreso())
+        elif args.escuela_completar:
+            print(escuela.completar()[1])
+        else:
+            lec = escuela.leccion_actual()
+            print(
+                escuela.render_leccion(lec)
+                if lec
+                else "🎓 Escuela completa.\n\n" + escuela.render_progreso()
+            )
+        return
+
     prof = ProfesorTiempoReal()
 
     if args.validar:

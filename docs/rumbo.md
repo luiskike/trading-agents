@@ -98,6 +98,16 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       referencia?) y la hora ET de la decisión (¿RTH fuera del lunch?). Además el coaching
       en vivo añade las fricciones correspondientes y el reporte semanal las agrega como
       buckets. Currículo: 8 habilidades.
+- [x] (2026-07-02) **Escuela del Profesor** (`core/escuela.py`): mentoría estructurada
+      DESDE CERO — 16 lecciones en 5 módulos (terreno de juego, mecánica, lectura del
+      mercado, proceso, práctica deliberada) escritas con la evidencia real del proyecto
+      (costos medidos, PF 1.02 del backtest de 8 años, fricciones del learning loop,
+      compuertas del harness). Progresión gateada: las lecciones de práctica se completan
+      con TAREAS VERIFICADAS contra los datos del alumno (primera decisión registrada,
+      decisión con stop+objetivo, decisión revisada, 3 decisiones, idea validada) — no
+      con "marcar como leído". CLI `--escuela/--escuela-completar/--escuela-progreso`,
+      botones en la app, espejo `Profesor/escuela.md`, progreso en DB. La graduación
+      final enseña la compuerta al dinero real (el mismo estándar del rumbo).
 - [x] (2026-07-02) **ATLAS como alumno**: los trades autónomos del motor se registran como
       decisiones con `autor='atlas'` (hook en la apertura con el plan original + barrido de
       respaldo) y el profesor los evalúa con las MISMAS fricciones que a un humano; el

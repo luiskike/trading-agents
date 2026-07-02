@@ -196,3 +196,26 @@ harness, dos alumnos.**
   stop/salida; regla que pase = candidata a backtest de setup, no a operarse ya.
 - Tests: +5 (`tests/test_minar_ideas.py`, patrón plantado pasa / ruido no pasa /
   espejo anti-regla / poder / walk-forward). Suite **92/92**. Ruff limpio.
+
+## Actualización 2026-07-02 (noche, 3) — Escuela del Profesor (mentoría desde cero)
+
+Pedido del usuario: "que me explique todo lo que debo saber para empezar en el
+trading y que sea mi mentor". Respuesta: `core/escuela.py`.
+
+- **16 lecciones en 5 módulos**: M0 terreno de juego (qué es NQ/MNQ, costos y
+  expectativa, riesgo de ruina) → M1 mecánica (órdenes/stop, R:R, tamaño) → M2
+  lectura (sesiones, régimen, VWAP/niveles, multi-marco) → M3 proceso (tesis,
+  decisión completa, proceso≠resultado) → M4 práctica deliberada (rutina, primera
+  idea al harness, compuerta al dinero real). Todo el material usa la evidencia
+  REAL del proyecto como ejemplos (PF 1.02, costo 1.5 pts RT, fricciones, el
+  propio motor como caso de estudio).
+- **Tareas verificadas contra datos** (no "marcar como leído"): 5 lecciones se
+  completan solo si la DB/storage lo confirma — decisión registrada, decisión con
+  stop+objetivo, decisión revisada por el loop, 3 decisiones, idea validada.
+- Progreso en DB (`escuela_progreso`), espejo `Profesor/escuela.md`. CLI:
+  `python -m core.escuela [leccion|completar|progreso]` o el Profesor
+  (`--escuela`, `--escuela-completar`, `--escuela-progreso`). App: botones
+  "🏫 Escuela: mi lección" y "✅ Completar lección" (requiere reabrir la app).
+- Tests: +6 (`tests/test_escuela.py`, DB temporal). Suite **98/98**. Ruff limpio.
+- El mentor "sigue aprendiendo": las lecciones apuntan a artefactos vivos
+  (reporte semanal, currículo, patrones-harness) que se regeneran con datos.
