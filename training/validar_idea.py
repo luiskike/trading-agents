@@ -67,6 +67,12 @@ SETUPS = {
         "magnitud": "extensión previa a VWAP",
         "alineado": "la pendiente del VWAP",
     },
+    "momentum": {
+        "etiqueta": "Momentum intradía (1ª → última media hora)",
+        "corto": "MOM base",
+        "magnitud": "movimiento de la 1ª media hora",
+        "alineado": "la dirección de la sesión",
+    },
 }
 
 
@@ -297,6 +303,10 @@ def cargar_candidatos(setup: str = "orb", verbose: bool = False) -> list[dict]:
             from training.backtest_vwap_pullback import simular_todos_vwap
 
             _CACHE_TRADES[setup] = simular_todos_vwap(verbose=verbose)
+        elif setup == "momentum":
+            from training.backtest_intraday_momentum import simular_todos_momentum
+
+            _CACHE_TRADES[setup] = simular_todos_momentum(verbose=verbose)
         else:
             _CACHE_TRADES[setup] = simular_todos(verbose=verbose)
     return _CACHE_TRADES[setup]

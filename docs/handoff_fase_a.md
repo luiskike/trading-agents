@@ -260,3 +260,18 @@ contenido se amplíe solo con lo que ATLAS aprenda.
   nuevos — no se valida post-hoc sobre los mismos datos.
 - Tests: +2 (filtro vol_rel con None fuera; _vol_primera_hora + simular_dia).
   Suite **103/103**. Ruff limpio.
+
+## Actualización 2026-07-02 (noche, 6) — examen 3: momentum intradía
+
+- **Tercer generador del harness**: `training/backtest_intraday_momentum.py`
+  (Gao et al. JFE 2018: 1ª media hora predice la última). Pre-declarado en el
+  vault ANTES de correr: r1 solo-RTH (sin gap overnight), entrada cierre 15:30
+  en sign(r1), salida 15:55, sin stop, sin umbral. `--setup momentum` disponible
+  en validar_idea y `--vsetup momentum` en el Profesor.
+- Examen del pool con compuerta de permutación DE SIGNOS (¿supera a dirección
+  aleatoria en los mismos días?): **NO — 0/3**. N=2298, PF 0.87 neto, IC95
+  [−3.57, −0.36] pts, p=0.699. El efecto no existe en NQ 2019-2026.
+- Balance de la cola de material: 3 exámenes, 3 NO honestos (VWAP-trend 1/3,
+  Stocks-in-Play 0/3 invertido, intraday momentum 0/3). Cada NO es conocimiento
+  que las lecciones de la Escuela ya pueden citar.
+- Tests: +5 (`tests/test_intraday_momentum.py`). Suite **108/108**. Ruff limpio.

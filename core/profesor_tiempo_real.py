@@ -1253,9 +1253,10 @@ def main():
     )
     p.add_argument(
         "--vsetup",
-        choices=["orb", "vwap"],
+        choices=["orb", "vwap", "momentum"],
         default="orb",
-        help="validar: pool de candidatos (orb = ruptura apertura, vwap = retroceso a VWAP)",
+        help="validar: pool de candidatos (orb = ruptura apertura, vwap = retroceso a "
+        "VWAP, momentum = 1ª→última media hora)",
     )
     p.add_argument("--vlado", choices=["BUY", "SELL"], help="validar: solo largos/cortos")
     p.add_argument("--vdias", help="validar: días de semana, ej: jue,vie")
