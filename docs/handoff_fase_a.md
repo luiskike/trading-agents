@@ -291,3 +291,20 @@ contenido se amplíe solo con lo que ATLAS aprenda.
   pocas velas) — no interpretar.
 - Tests: +3 (`tests/test_analisis_overnight.py`). Suite **111/111**. Ruff limpio.
 - Cola de material: queda #6 (diseño pairs Fase D, fondo) y #4/#7 (fondo).
+
+## Actualización 2026-07-02 (noche, 8) — paso #6: pairs Fase D con selección
+
+- `training/pairs_etf_faseD.py`: corrige el fallo de junio (BTC-ETH sin
+  reversión) con **protocolo de selección pre-declarado**: universo de 8 pares
+  por lógica económica (fijado a ciegas), datos yfinance diario 2012-2026
+  (cache `storage/pairs_etf_daily.csv`), selección SOLO en train 2012-2021
+  (λ<0, HL∈[5,60] y estable por mitades), veredicto SOLO en test 2022-2026 con
+  regla única congelada (W=60, z 2.0/0.5, stop 20d, 0.10% par) y el estándar
+  "confirmado" de junio (block-boot, control aleatorio, PF≥1.10, DSR n_trials=8).
+- Resultado: la selección eligió EXACTAMENTE los clásicos (EWA-EWC, KO-PEP) y
+  rechazó el control QQQ-SPY → el protocolo funciona. En test: **NO confirmado**
+  — KO-PEP se rompió (PF 0.45); EWA-EWC prometedor sin poder (PF 1.27, N=34,
+  IC incluye 0, DSR 0.19). Re-examen pre-declarado ~2027-07; universo y regla
+  CONGELADOS (no barrer). Nota: `camino-d-pairs-etf-2026-07.md` en el vault.
+- Tests: +3 (`tests/test_pairs_etf.py`, par OU sintético pasa selección y gana
+  al fade; random walk rechazado; regla respetada). Suite **114/114**.
