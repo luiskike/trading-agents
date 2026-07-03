@@ -12,7 +12,7 @@
 |---|---|---|
 | **Motor autónomo** | Opera en IB paper ($0 reales), aprende solo | Nunca — corre solo 24/7 |
 | **App del Profesor** | Ventana flotante junto a TradingView: coaching, diario, escuela | Todos los días |
-| **Escuela** | Curso de 16 lecciones desde cero, con tareas verificadas | Al empezar, a tu ritmo |
+| **Escuela** | Curso de 20 lecciones desde cero (hasta cuenta fondeada), con tareas verificadas | Al empezar, a tu ritmo |
 | **Harness ("valida mi idea")** | Examina una intuición contra 8 años de datos | Cuando notes un patrón |
 | **Vault Obsidian** (`C:\ATLAS-Knowledge`) | Todo lo aprendido, en notas legibles | Para leer y repasar |
 
@@ -34,7 +34,7 @@
 
 ## 2 · Tu primera semana: la Escuela (30-40 min/día)
 
-La Escuela te lleva de cero a la práctica deliberada. En la app:
+La Escuela te lleva de cero hasta el camino a la cuenta fondeada (módulo 5). En la app:
 
 1. Botón **"🏫 Modo enseñar (mi sesión)"** → verás:
    - *"📰 Mientras no estabas"*: lo que el motor aprendió desde tu última sesión.
@@ -45,7 +45,8 @@ La Escuela te lleva de cero a la práctica deliberada. En la app:
    Al pulsar "Completar", la Escuela **verifica contra tus datos reales** — no
    puedes saltártela marcando "leído".
 4. Ritmo sugerido: 2-3 lecciones/día. Los módulos M0-M2 son teoría (van rápido);
-   M3-M4 son práctica (van al ritmo de tus tareas).
+   M3-M4 son práctica (al ritmo de tus tareas); M5 es el juego específico de las
+   cuentas fondeadas (trailing drawdown, consistencia, simulacro verificado).
 
 Por consola (equivalente): `venv\Scripts\python -m core.escuela` (sesión),
 `... completar`, `... progreso`.

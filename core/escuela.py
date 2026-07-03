@@ -103,6 +103,40 @@ def _v_tres_decisiones() -> tuple[bool, str]:
     )
 
 
+def _v_disciplina_fondeada() -> tuple[bool, str]:
+    """Simulacro de disciplina para cuenta fondeada, medido en TU diario:
+    ≥10 decisiones revisadas, ≥80% con stop declarado y ningún día con >3
+    decisiones (el sobreoperar es lo primero que mata una evaluación)."""
+    try:
+        with connect() as conn:
+            tot, rev, con_stop = conn.execute(
+                "SELECT COUNT(1), SUM(CASE WHEN resultado IS NOT NULL THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN invalidacion IS NOT NULL THEN 1 ELSE 0 END) "
+                "FROM decisiones_profesor WHERE COALESCE(autor,'humano')='humano'"
+            ).fetchone()
+            fila = conn.execute(
+                "SELECT MAX(c) FROM (SELECT COUNT(1) c FROM decisiones_profesor "
+                "WHERE COALESCE(autor,'humano')='humano' GROUP BY substr(ts_utc,1,10))"
+            ).fetchone()
+    except Exception:
+        return False, "No pude leer tu diario (¿DB accesible?)."
+    tot, rev, con_stop = int(tot or 0), int(rev or 0), int(con_stop or 0)
+    max_dia = int(fila[0] or 0)
+    faltas = []
+    if rev < 10:
+        faltas.append(f"decisiones revisadas {rev}/10")
+    if tot and con_stop / tot < 0.8:
+        faltas.append(f"solo {con_stop}/{tot} con stop declarado (mínimo 80%)")
+    if max_dia > 3:
+        faltas.append(f"hubo un día con {max_dia} decisiones (máximo 3 — anti-sobreoperar)")
+    if not faltas:
+        return True, (
+            f"Verificado: {rev} decisiones revisadas, {con_stop}/{tot} con stop, "
+            f"máx {max_dia}/día. Disciplina de evaluación demostrada en paper."
+        )
+    return False, "Simulacro incompleto — " + "; ".join(faltas) + "."
+
+
 def _v_idea_validada() -> tuple[bool, str]:
     archivos = _glob.glob(str(BASE / "storage" / "validar_idea_*.json"))
     if archivos:
@@ -120,6 +154,7 @@ VERIFICACIONES = {
     "decision_revisada": _v_decision_revisada,
     "tres_decisiones": _v_tres_decisiones,
     "idea_validada": _v_idea_validada,
+    "disciplina_fondeada": _v_disciplina_fondeada,
 }
 
 
@@ -442,8 +477,9 @@ LECCIONES: list[Leccion] = [
         modulo="M4 · Práctica deliberada",
         titulo="La compuerta al dinero real (graduación)",
         cuerpo=(
-            "Última lección teórica, y la más importante: QUÉ tiene que ser verdad "
-            "antes de arriesgar un dólar real — tuyo o de una cuenta fondeada.\n\n"
+            "La lección más importante del proceso: QUÉ tiene que ser verdad "
+            "antes de arriesgar un dólar real — tuyo o de una cuenta fondeada. "
+            "(El módulo 5 te enseña el juego específico de las fondeadas.)\n\n"
             "1. Un edge VALIDADO: una forma de operar cuyo sí salió del harness, no "
             "de la sensación de una buena semana. 2. Un proceso demostrado: semanas "
             "de decisiones registradas con fricciones a la baja y R:R estable — tu "
@@ -458,6 +494,109 @@ LECCIONES: list[Leccion] = [
             "El día que tú (o él) lo pasen, esta escuela te gradúa. Hasta entonces: "
             "práctica deliberada, en paper, con tu mentor mirando."
         ),
+    ),
+    # ── Módulo 5 — Camino a la cuenta fondeada ──
+    Leccion(
+        id="5.1-negocio-prop",
+        modulo="M5 · Camino a la cuenta fondeada",
+        titulo="Cómo funciona el negocio de las prop firms (y por qué te conviene saberlo)",
+        cuerpo=(
+            "Una cuenta fondeada no es un regalo: es un negocio. Pagas una cuota "
+            "mensual por una EVALUACIÓN (demostrar rentabilidad simulada sin violar "
+            "reglas); si la pasas, operas capital de la firma y repartes ganancias "
+            "(payout). El detalle incómodo: gran parte del ingreso de las firmas son "
+            "las cuotas de los que FALLAN — así que las reglas están diseñadas para "
+            "que el impaciente falle. No es una estafa; es un examen con trampas "
+            "conocidas, y se pasa conociéndolas.\n\n"
+            "Números de referencia (Apex 2026, cuenta 50k): meta de evaluación "
+            "+$3,000, trailing drawdown $2,500, hasta 10 contratos. La meta es lo de "
+            "MENOS: con MNQ son ~1,500 pts acumulados. Lo que elimina a la mayoría "
+            "son el drawdown (lección 5.2) y las reglas de conducta (5.3).\n\n"
+            "Mentalidad correcta, desde tu diario hasta el payout: la evaluación no "
+            "premia al que más gana — premia al que NO se descalifica. Por eso todo "
+            "tu entrenamiento aquí es de proceso: la fondeada es un examen de "
+            "disciplina disfrazado de examen de trading."
+        ),
+    ),
+    Leccion(
+        id="5.2-trailing-drawdown",
+        modulo="M5 · Camino a la cuenta fondeada",
+        titulo="El trailing drawdown: la regla que mata",
+        cuerpo=(
+            "El drawdown de una fondeada NO es como el de tu cuenta: es TRAILING — "
+            "un piso que te persigue hacia arriba y nunca baja.\n\n"
+            "Ejemplo real (Apex 50k, DD $2,500, versión INTRADÍA sobre PnL "
+            "flotante): entras, el trade llega a +$1,500 flotante y no tomas "
+            "ganancia; tu piso acaba de subir $1,500 — persigue tu PICO, incluso no "
+            "realizado. El precio retrocede a tu entrada y sales sin ganar ni "
+            "perder... pero tu equity quedó a $1,500 del piso nuevo. Dos trades "
+            "regulares después estás liquidado SIN haber 'perdido' casi nada. Esa "
+            "es la trampa número uno.\n\n"
+            "Hay dos familias de firmas:\n"
+            "· Trailing INTRADÍA (Apex, Topstep): castiga dejar correr ganadores — "
+            "  choca de frente con la gestión de dejar respirar un trade.\n"
+            "· Trailing EOD (fin de día: MyFundedFutures, Tradeify, Take Profit "
+            "  Trader): el piso solo se mueve con cierres diarios — perdona el swing "
+            "  intradía.\n\n"
+            "Decisión ya tomada en este proyecto (docs/roadmap_apex.md, 2026-06-16): "
+            "preferir firma con drawdown EOD antes que mutilar el estilo para "
+            "encajar en Apex. Regla práctica que te llevas hoy: con trailing, tomar "
+            "parciales no es opcional — cada pico flotante que no cobras se "
+            "convierte en piso que te persigue."
+        ),
+    ),
+    Leccion(
+        id="5.3-reglas-de-conducta",
+        modulo="M5 · Camino a la cuenta fondeada",
+        titulo="Las reglas de conducta: consistencia, overnight y pérdida diaria",
+        cuerpo=(
+            "Tres reglas más que redefinen tu plan (verifica SIEMPRE las de tu "
+            "firma exacta antes de pagar):\n\n"
+            "1) CONSISTENCIA: ningún día puede ser >~50% del profit total (varía "
+            "por firma; en algunas bloquea el payout). Traducción: un home run no "
+            "te sirve — te PENALIZA. Este proyecto lo vivió: la operación #76 del "
+            "motor ganó +$2,210 en un fin de semana por un hueco de monitoreo; en "
+            "una fondeada, ese windfall habría bloqueado el cobro. La consistencia "
+            "premia exactamente lo que practica tu diario: muchos días pequeños y "
+            "repetibles.\n\n"
+            "2) OVERNIGHT: Apex/Topstep exigen todo plano antes de ~4:59 PM ET, "
+            "con órdenes canceladas. Algunas firmas EOD lo permiten según plan. "
+            "Nota honesta de nuestros datos: la deriva del NQ vive de noche "
+            "(verificación NY Fed 2026-07-02) — y en fondeada intradía RENUNCIAS a "
+            "ella; tu edge debe ser 100% de proceso intradía.\n\n"
+            "3) PÉRDIDA DIARIA (DLL): un mal día no puede llevarse la semana. El "
+            "motor de ATLAS la tiene cableada ($1,000 + circuit breaker); tú la "
+            "escribirás en tu plan y la respetarás ANTES de que la firma lo haga "
+            "por ti.\n\n"
+            "Suma de las tres: tamaño pequeño y CONSTANTE, parciales, cero "
+            "revancha, plano a la hora. Aburrido a propósito — así se cobra."
+        ),
+    ),
+    Leccion(
+        id="5.4-simulacro",
+        modulo="M5 · Camino a la cuenta fondeada",
+        titulo="Tu simulacro de evaluación (en paper, sin pagar cuota)",
+        cuerpo=(
+            "Antes de pagar una evaluación real, demuéstrate el proceso donde no "
+            "cuesta dinero: tu diario. Esta lección se completa sola cuando tu "
+            "diario muestre disciplina de evaluación:\n\n"
+            "· 10+ decisiones REVISADAS por el learning loop (volumen suficiente "
+            "  para que no sea suerte),\n"
+            "· 80%+ con stop declarado (sin stop no hay fondeada que sobrevivas),\n"
+            "· ningún día con más de 3 decisiones (el sobreoperar es la primera "
+            "  causa de descalificación).\n\n"
+            "Cuando la Escuela te la dé por completada, el siguiente paso REAL es: "
+            "1) elegir firma con drawdown EOD (comparar MyFundedFutures / Tradeify "
+            "/ Take Profit Trader: DD, consistencia, overnight, comisiones, días "
+            "mínimos — el plan detallado vive en docs/roadmap_apex.md); 2) escribir "
+            "tus frenos (riesgo por trade, DLL propia, hora de plano) y firmarlos "
+            "contigo; 3) pagar UNA evaluación y tratarla como lo que es: el mismo "
+            "examen que ya pasaste en paper, con las mismas reglas que ya practicas. "
+            "Sin edge validado por el harness + este simulacro completo, pagar una "
+            "evaluación es donar la cuota — y tu mentor te lo va a recordar."
+        ),
+        tarea="10+ decisiones revisadas, 80%+ con stop, máx. 3 por día.",
+        verificacion="disciplina_fondeada",
     ),
 ]
 

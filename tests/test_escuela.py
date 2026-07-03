@@ -20,18 +20,20 @@ def db_tmp(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _crear_diario(con_filas=0, con_stop_obj=False, con_resultado=False):
+def _crear_diario(con_filas=0, con_stop_obj=False, con_resultado=False, por_dia=1):
+    """Diario mínimo; reparte las filas en fechas distintas (por_dia por fecha)."""
     with db_mod.connect() as conn:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS decisiones_profesor ("
-            "id INTEGER PRIMARY KEY, autor TEXT DEFAULT 'humano', "
+            "id INTEGER PRIMARY KEY, ts_utc TEXT, autor TEXT DEFAULT 'humano', "
             "invalidacion REAL, objetivo REAL, resultado TEXT)"
         )
-        for _ in range(con_filas):
+        for i in range(con_filas):
             conn.execute(
-                "INSERT INTO decisiones_profesor (autor, invalidacion, objetivo, resultado) "
-                "VALUES ('humano', ?, ?, ?)",
+                "INSERT INTO decisiones_profesor (ts_utc, autor, invalidacion, objetivo, "
+                "resultado) VALUES (?, 'humano', ?, ?, ?)",
                 (
+                    f"2026-07-{i // por_dia % 28 + 1:02d}T14:00:00+00:00",
                     29350.0 if con_stop_obj else None,
                     29500.0 if con_stop_obj else None,
                     "gano" if con_resultado else None,
@@ -127,8 +129,22 @@ def test_novedades_y_sesion_no_revientan_sin_datos(db_tmp):
     assert "MIENTRAS NO ESTABAS" in ses and "ESCUELA DEL PROFESOR" in ses
 
 
+def test_disciplina_fondeada_exige_las_tres_condiciones(db_tmp):
+    # 12 revisadas con stop, 1 por día → pasa
+    _crear_diario(con_filas=12, con_stop_obj=True, con_resultado=True, por_dia=1)
+    ok, msg = escuela.VERIFICACIONES["disciplina_fondeada"]()
+    assert ok is True, msg
+
+
+def test_disciplina_fondeada_bloquea_sobreoperar(db_tmp):
+    # 12 revisadas con stop pero 6 el mismo día → sobreoperar detectado
+    _crear_diario(con_filas=12, con_stop_obj=True, con_resultado=True, por_dia=6)
+    ok, msg = escuela.VERIFICACIONES["disciplina_fondeada"]()
+    assert ok is False and "día con 6" in msg
+
+
 def test_escuela_completa(db_tmp, monkeypatch):
-    _crear_diario(con_filas=3, con_stop_obj=True, con_resultado=True)
+    _crear_diario(con_filas=12, con_stop_obj=True, con_resultado=True, por_dia=1)
     # la verificación de idea usa storage real → forzarla verde en el test
     monkeypatch.setitem(escuela.VERIFICACIONES, "idea_validada", lambda: (True, "ok (test)"))
     for _ in escuela.LECCIONES:

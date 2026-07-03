@@ -99,8 +99,10 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       en vivo añade las fricciones correspondientes y el reporte semanal las agrega como
       buckets. Currículo: 8 habilidades.
 - [x] (2026-07-02) **Escuela del Profesor** (`core/escuela.py`): mentoría estructurada
-      DESDE CERO — 16 lecciones en 5 módulos (terreno de juego, mecánica, lectura del
-      mercado, proceso, práctica deliberada) escritas con la evidencia real del proyecto
+      DESDE CERO — 20 lecciones en 6 módulos (terreno de juego, mecánica, lectura del
+      mercado, proceso, práctica deliberada, y **camino a la cuenta fondeada**: negocio
+      prop, trailing drawdown, consistencia/overnight/DLL, simulacro de evaluación con
+      verificación en el diario) escritas con la evidencia real del proyecto
       (costos medidos, PF 1.02 del backtest de 8 años, fricciones del learning loop,
       compuertas del harness). Progresión gateada: las lecciones de práctica se completan
       con TAREAS VERIFICADAS contra los datos del alumno (primera decisión registrada,
