@@ -62,7 +62,7 @@ class ProfesorApp:
         self.vision = ProfesorVision()
         self.root = root
         root.title("🎓 Profesor ATLAS")
-        root.geometry("460x720")
+        root.geometry("460x860")
         root.configure(bg=BG)
         root.attributes("-topmost", True)
 
@@ -281,7 +281,7 @@ class ProfesorApp:
         self.resp = scrolledtext.ScrolledText(
             root, height=8, wrap="word", bg="#0b0f14", fg=FG, font=("Consolas", 9), relief="flat"
         )
-        self.resp.pack(fill="both", expand=False, padx=10, pady=(0, 8))
+        self.resp.pack(fill="both", expand=True, padx=10, pady=(0, 8))
         self.resp.configure(state="disabled")
 
         self.refrescar()
