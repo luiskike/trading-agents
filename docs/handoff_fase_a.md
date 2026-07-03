@@ -275,3 +275,19 @@ contenido se amplíe solo con lo que ATLAS aprenda.
   Stocks-in-Play 0/3 invertido, intraday momentum 0/3). Cada NO es conocimiento
   que las lecciones de la Escuela ya pueden citar.
 - Tests: +5 (`tests/test_intraday_momentum.py`). Suite **108/108**. Ruff limpio.
+
+## Actualización 2026-07-02 (noche, 7) — verificación #5: overnight drift
+
+- `training/analisis_overnight.py`: descomposición pre-declarada de los 8 años
+  en overnight (close 15:59 → open 09:30, huecos >4d excluidos) vs intradía,
+  bootstrap IC95 por componente + descriptivo por hora ET.
+- **Veredicto: PARCIAL.** Overnight +20,000 pts (+4.68 pb/día, IC95 [1.17, 8.22])
+  — la deriva nocturna es real, ~60% de los puntos, y la joroba 02:00-03:00 del
+  NY Fed se ve clara. Pero la versión fuerte no aplica: el intradía 2019-2026
+  también fue positivo (+13,612 pts, IC95 [0.29, 9.02]; años toro). El punto
+  operativo para ATLAS no cambia: esa deriva no la extrae ninguna estrategia
+  intradía nuestra neta de costos, y operar overnight está fuera de alcance.
+- Artefacto por hora: 17:00 ET sale −5.6 pb (liquidación/pausa CME 17-18h,
+  pocas velas) — no interpretar.
+- Tests: +3 (`tests/test_analisis_overnight.py`). Suite **111/111**. Ruff limpio.
+- Cola de material: queda #6 (diseño pairs Fase D, fondo) y #4/#7 (fondo).
