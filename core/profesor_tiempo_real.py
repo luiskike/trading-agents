@@ -1269,6 +1269,11 @@ def main():
     p.add_argument("--vrango-min", type=float, help="validar: magnitud mínima (pts)")
     p.add_argument("--vrango-max", type=float, help="validar: magnitud máxima (pts)")
     p.add_argument(
+        "--vvol-rel-min",
+        type=float,
+        help="validar: participación mínima (vol 1a hora vs 20 sesiones; setup orb)",
+    )
+    p.add_argument(
         "--ensenar",
         action="store_true",
         help="MODO ENSEÑAR: sesión de estudio (lo que ATLAS aprendió + tu lección viva)",
@@ -1317,6 +1322,7 @@ def main():
             alineado=alineado,
             rango_min=args.vrango_min,
             rango_max=args.vrango_max,
+            vol_rel_min=args.vvol_rel_min,
             setup=args.vsetup,
         )
         print(f"Simulando 8 años de candidatos {args.vsetup.upper()} (puede tardar)...")

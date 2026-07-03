@@ -87,6 +87,7 @@ class IdeaSpec:
     alineado: bool | None = None
     rango_min: float | None = None
     rango_max: float | None = None
+    vol_rel_min: float | None = None  # participación: vol 1a hora vs 20 sesiones previas
     setup: str = "orb"
 
     def descripcion(self) -> str:
@@ -104,6 +105,8 @@ class IdeaSpec:
             partes.append(f"{cfg['magnitud']} ≥ {self.rango_min:g} pts")
         if self.rango_max is not None:
             partes.append(f"{cfg['magnitud']} ≤ {self.rango_max:g} pts")
+        if self.vol_rel_min is not None:
+            partes.append(f"vol. relativo 1a hora ≥ {self.vol_rel_min:g}×")
         return "; ".join(partes) if partes else f"sin filtros (= {cfg['corto']})"
 
 
@@ -114,6 +117,7 @@ def parsear_idea(
     alineado: bool | None = None,
     rango_min: float | None = None,
     rango_max: float | None = None,
+    vol_rel_min: float | None = None,
     setup: str = "orb",
 ) -> IdeaSpec:
     """Construye un IdeaSpec desde argumentos de CLI (dias = 'jue,vie')."""
@@ -135,6 +139,7 @@ def parsear_idea(
         alineado=alineado,
         rango_min=rango_min,
         rango_max=rango_max,
+        vol_rel_min=vol_rel_min,
         setup=setup,
     )
 
@@ -157,6 +162,9 @@ def aplicar_filtro(trades: list[dict], spec: IdeaSpec) -> list[dict]:
         out = [t for t in out if _magnitud(t) >= spec.rango_min]
     if spec.rango_max is not None:
         out = [t for t in out if _magnitud(t) <= spec.rango_max]
+    if spec.vol_rel_min is not None:
+        # días sin dato de participación (arranque de la ventana) quedan fuera
+        out = [t for t in out if t.get("vol_rel") is not None and t["vol_rel"] >= spec.vol_rel_min]
     return out
 
 
@@ -351,6 +359,7 @@ def _to_dict(res: Resultado) -> dict:
             "alineado": s.alineado,
             "rango_min": s.rango_min,
             "rango_max": s.rango_max,
+            "vol_rel_min": s.vol_rel_min,
             "descripcion": s.descripcion(),
         },
         "n": res.n,
@@ -412,6 +421,11 @@ def main():
     g.add_argument("--contra", action="store_true", help="solo en contra (rango/pendiente VWAP)")
     ap.add_argument("--rango-min", type=float, help="magnitud mínima en pts (rango/extensión)")
     ap.add_argument("--rango-max", type=float, help="magnitud máxima en pts (rango/extensión)")
+    ap.add_argument(
+        "--vol-rel-min",
+        type=float,
+        help="participación mínima: vol. 1a hora vs media 20 sesiones (solo setup orb)",
+    )
     ap.add_argument("--no-guardar", action="store_true", help="no escribir json/vault")
     args = ap.parse_args()
 
@@ -423,6 +437,7 @@ def main():
         alineado=alineado,
         rango_min=args.rango_min,
         rango_max=args.rango_max,
+        vol_rel_min=args.vol_rel_min,
         setup=args.setup,
     )
     res = validar(spec)

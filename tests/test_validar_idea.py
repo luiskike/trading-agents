@@ -82,6 +82,40 @@ def test_parsear_idea_setup_vwap_e_invalido():
         parsear_idea("x", setup="fibonacci")
 
 
+def test_aplicar_filtro_vol_rel():
+    # días sin dato de participación (vol_rel None) quedan fuera del filtro
+    trades = [
+        {**_trade("2020-01-02", 3), "vol_rel": 2.1},
+        {**_trade("2020-01-03", 4), "vol_rel": 0.8},
+        {**_trade("2020-01-06", 0), "vol_rel": None},
+    ]
+    sub = aplicar_filtro(trades, IdeaSpec("x", vol_rel_min=1.5))
+    assert len(sub) == 1 and sub[0]["vol_rel"] == 2.1
+    assert "vol. relativo" in IdeaSpec("x", vol_rel_min=1.5).descripcion()
+
+
+def test_vol_primera_hora_y_simular_dia_con_vol_rel():
+    import pandas as pd
+
+    from training.backtest_orb_filtros import _vol_primera_hora, simular_dia
+
+    idx = pd.date_range("2025-03-10 09:30", periods=390, freq="1min", tz="America/New_York")
+    n = len(idx)
+    # rango ORB (09:30-11:00 incl.) plano en 100 con un low artificial en 40
+    # (rango 60 pts >= 50) y ruptura alcista DESPUÉS de las 11:00
+    closes = [100.0] * 91 + [200.0] * (n - 91)
+    df = pd.DataFrame(
+        {"open": closes, "high": closes, "low": closes, "close": closes, "volume": 10.0},
+        index=idx,
+    )
+    df.iloc[0, df.columns.get_loc("low")] = 40.0
+    assert _vol_primera_hora(df) == pytest.approx(60 * 10.0)
+    t = simular_dia(df, vol_rel=1.73)
+    assert t is not None and t["vol_rel"] == 1.73
+    t2 = simular_dia(df)  # sin dato → None, sin romper
+    assert t2 is not None and t2["vol_rel"] is None
+
+
 def test_aplicar_filtro_magnitud_generica():
     # candidatos estilo vwap: llevan `magnitud` en vez de `orb_range`
     trades = [

@@ -242,3 +242,21 @@ contenido se amplíe solo con lo que ATLAS aprenda.
   (crece solo cuando el motor opere otros regímenes).
 - Tests: +3 (anexo aparece/desaparece según datos, racha, sesión sin datos).
   Suite **101/101**. Ruff limpio.
+
+## Actualización 2026-07-02 (noche, 5) — material de estudio + 2 exámenes
+
+- Cola curada de material en el vault: `RAW/articulos/material-de-estudio-2026-07.md`
+  (Zarattini VWAP y Stocks-in-Play, intraday momentum, overnight drift NY Fed,
+  surveys de pairs 2025, HMM). Protocolo: afirmación pre-declarada → harness.
+- **Examen 1 (VWAP-trend, SSRN 4631351):** "a favor de la pendiente del VWAP" →
+  NO (1/3): PF 1.12 = base exacto, p=0.47. El hallazgo de QQQ no se traslada a NQ.
+- **Examen 2 (Stocks in Play, SSRN 4729284):** nuevo `vol_rel` en el generador ORB
+  (vol 09:30-10:30 ÷ media 20 sesiones previas, rodante entre años) + filtro
+  `vol_rel_min` en IdeaSpec (`--vol-rel-min`, Profesor `--vvol-rel-min`).
+  Pre-declarado umbral único 1.5×. Resultado: **NO (0/3) e INVERTIDO** — en NQ
+  los días de participación alta el ORB pierde (PF 0.54, IC95 todo negativo);
+  es efecto de acciones con noticia propia, no de índices. Hipótesis espejo
+  ("evitar ORB con vol_rel≥1.5") queda PRE-declarada para re-examen con datos
+  nuevos — no se valida post-hoc sobre los mismos datos.
+- Tests: +2 (filtro vol_rel con None fuera; _vol_primera_hora + simular_dia).
+  Suite **103/103**. Ruff limpio.

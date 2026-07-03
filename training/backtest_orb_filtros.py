@@ -38,10 +38,27 @@ def _cargar_1m_et(csv_path: str) -> pd.DataFrame:
     d["timestamp"] = pd.to_datetime(d["timestamp"], utc=True)
     d = d.set_index("timestamp").sort_index()
     d.index = d.index.tz_convert("America/New_York")
-    return d[["open", "high", "low", "close"]].astype(float)
+    cols = ["open", "high", "low", "close"]
+    if "volume" in d.columns:
+        cols.append("volume")
+    return d[cols].astype(float)
 
 
-def simular_dia(dia: pd.DataFrame) -> dict | None:
+# Ventana pre-declarada del "volumen relativo del día" (paper Stocks in Play,
+# SSRN 4729284): participación de la primera hora RTH vs las 20 sesiones previas.
+VOL_REL_START, VOL_REL_END = time(9, 30), time(10, 29)
+VOL_REL_VENTANA = 20  # sesiones previas para la media
+
+
+def _vol_primera_hora(dia: pd.DataFrame) -> float | None:
+    """Volumen 09:30-10:29 ET del día (None si no hay columna volume o es 0)."""
+    if "volume" not in dia.columns:
+        return None
+    v = float(dia.between_time(VOL_REL_START, VOL_REL_END)["volume"].sum())
+    return v if v > 0 else None
+
+
+def simular_dia(dia: pd.DataFrame, vol_rel: float | None = None) -> dict | None:
     or_bars = dia.between_time(OR_START, OR_END)
     if len(or_bars) < 30:
         return None
@@ -89,6 +106,7 @@ def simular_dia(dia: pd.DataFrame) -> dict | None:
         "dir_up": dir_up,
         "aligned": aligned,
         "orb_range": round(orb_range, 1),
+        "vol_rel": round(vol_rel, 2) if vol_rel is not None else None,
         "pnl_pts": round(pnl_pts, 2),
         "pnl_usd": round(pnl_pts * VALOR_PUNTO, 2),
         "ganadora": pnl_pts > 0,
@@ -121,19 +139,30 @@ def metricas(trades: list[dict]) -> dict:
 
 def simular_todos(verbose: bool = True) -> list[dict]:
     """Simula el ORB sobre todos los años Databento y devuelve la lista de trades.
-    Reutilizable por scripts de validación (Monte Carlo, walk-forward, etc.)."""
+    Reutilizable por scripts de validación (Monte Carlo, walk-forward, etc.).
+    Calcula además `vol_rel` (volumen 1a hora vs media de las 20 sesiones previas)
+    con una ventana rodante que persiste entre años (los CSV van ordenados)."""
+    from collections import deque
+
     csvs = sorted(glob.glob(str(BASE / "storage" / "nq_databento_*.csv")))
     if verbose:
         print(f"Cargando {len(csvs)} años de datos 1m...")
     trades = []
+    vols_previos: deque = deque(maxlen=VOL_REL_VENTANA)
     for csv in csvs:
         df = _cargar_1m_et(csv)
         for fecha, dia in df.groupby(df.index.date):
             if pd.Timestamp(fecha).weekday() >= 5:
                 continue
-            t = simular_dia(dia)
+            v1h = _vol_primera_hora(dia)
+            vol_rel = None
+            if v1h is not None and len(vols_previos) == VOL_REL_VENTANA:
+                vol_rel = v1h / (sum(vols_previos) / len(vols_previos))
+            t = simular_dia(dia, vol_rel=vol_rel)
             if t:
                 trades.append(t)
+            if v1h is not None:
+                vols_previos.append(v1h)
         if verbose:
             print(f"  {Path(csv).name}: acumulados {len(trades)} trades ORB")
     return trades
