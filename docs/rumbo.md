@@ -146,6 +146,15 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       1,803 candidatos 2019-2026, PF base 1.12. Mismas 3 compuertas + poder. Ejemplo
       honesto verificado: "solo largos" da 2/3 (PROMETEDOR) pero la permutación (p=0.056)
       sospecha deriva alcista, coherente con la investigación 2026-06-17.
+- [x] (2026-07-02) **Botón "🔬 Valida mi idea" en la app** (`ui/profesor_app.py`):
+      formulario completo (setup orb/vwap/momentum, lado, días, alineación, magnitud,
+      vol. relativo, cruces VWAP) → examina en hilo y muestra el veredicto. Ya no hace
+      falta CLI para pasar una intuición por el harness.
+- [x] (2026-07-02) **Cola de material de estudio examinada 7/7** (ver
+      `RAW/articulos/material-de-estudio-2026-07.md` en el vault): 6 NO honestos +
+      1 PARCIAL (overnight drift verificado en datos propios). Dejó 3 setups
+      permanentes, 3 dimensiones de filtro, protocolo de selección de pares y HMM
+      causal como infraestructura.
 - [ ] Usarlo con una intuición REAL tuya (no de prueba) y registrar el sí/no en el vault.
 - **Compuerta:** al menos una intuición tuya pasada por el harness (sí o no limpio).
 
@@ -165,8 +174,13 @@ registras la decisión (tesis/invalidación/objetivo/R:R) → el learning loop j
       señales que pierden ~41 pts netos a 30 min). Límite honesto declarado: outcome =
       ret_30m, no un trade completo — lo que pase necesita backtest como setup antes de
       operarse.
-- [ ] Market-neutral / pairs / datos alternativos: siguiente apuesta de investigación
-      (ver memoria 2026-06-17); solo promover si cruza TODAS las compuertas.
+- [x] (2026-07-02) **Pairs ETF con protocolo de selección** (`training/pairs_etf_faseD.py`,
+      pre-declarado completo): la selección en train funcionó (eligió EWA-EWC y KO-PEP,
+      rechazó el control QQQ-SPY) pero el test 2022-2026 dio **NO confirmado** (KO-PEP
+      se rompió; EWA-EWC prometedor sin poder, PF 1.27 con N=34). Re-examen pre-declarado
+      ~2027-07; universo y regla CONGELADOS. Ver `camino-d-pairs-etf-2026-07.md`.
+- [ ] Datos alternativos / pairs intradía (NQ-ES requiere comprar datos ES): en pausa;
+      solo promover si cruza TODAS las compuertas.
 
 ### GATEADO — Cuenta fondeada (antes "dormido")
 Ya no está congelado como objetivo: **se persigue activamente en cuanto un edge

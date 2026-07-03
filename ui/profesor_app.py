@@ -28,6 +28,34 @@ WARN = "#ffb454"
 OK = "#3fb950"
 
 
+def _idea_kwargs(v: dict) -> dict:
+    """Convierte los valores del formulario 'Valida mi idea' en kwargs de
+    parsear_idea (función pura, testeable). Campos vacíos → None (no filtra)."""
+
+    def _f(s):
+        s = str(s or "").strip().replace(",", ".")
+        return float(s) if s else None
+
+    def _i(s):
+        s = str(s or "").strip()
+        return int(s) if s else None
+
+    lado = str(v.get("lado") or "")
+    alin = str(v.get("alineado") or "")
+    return {
+        "lado": lado if lado in ("BUY", "SELL") else None,
+        "dias": str(v.get("dias") or "").strip() or None,
+        "alineado": True
+        if alin.startswith("a favor")
+        else (False if alin.startswith("en contra") else None),
+        "rango_min": _f(v.get("rango_min")),
+        "rango_max": _f(v.get("rango_max")),
+        "vol_rel_min": _f(v.get("vol_rel_min")),
+        "cruces_max": _i(v.get("cruces_max")),
+        "setup": str(v.get("setup") or "orb"),
+    }
+
+
 class ProfesorApp:
     def __init__(self, root: tk.Tk):
         self.prof = ProfesorTiempoReal()
@@ -212,6 +240,15 @@ class ProfesorApp:
             relief="flat",
             font=("Segoe UI", 8),
         ).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        tk.Button(
+            ev,
+            text="🔬 Valida mi idea (harness honesto, 8 años)",
+            command=self.on_validar,
+            bg="#21262d",
+            fg=ACC,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+        ).pack(fill="x", padx=6, pady=(0, 3))
         tk.Button(
             ev,
             text="📷 Subir foto del gráfico (enséñame a leerlo)",
@@ -492,6 +529,120 @@ class ProfesorApp:
             self.root.after(0, lambda: self._append_resp(txt))
 
         threading.Thread(target=_trabajo, daemon=True).start()
+
+    def on_validar(self):
+        """Formulario 'Valida mi idea' (Fase C): expresa una intuición como filtro
+        sobre un setup y el harness la examina con las 3 compuertas honestas."""
+        win = tk.Toplevel(self.root)
+        win.title("🔬 Valida mi idea")
+        win.configure(bg=BG)
+        win.attributes("-topmost", True)
+
+        campos = {}
+
+        def _fila(r, etiqueta, widget):
+            tk.Label(win, text=etiqueta, fg=FG, bg=BG, font=("Segoe UI", 9)).grid(
+                row=r, column=0, sticky="w", padx=8, pady=3
+            )
+            widget.grid(row=r, column=1, sticky="ew", padx=8, pady=3)
+
+        win.columnconfigure(1, weight=1)
+        campos["nombre"] = tk.Entry(win, bg="#161b22", fg=FG, insertbackground=FG, relief="flat")
+        _fila(0, "Nombre de tu idea*", campos["nombre"])
+        campos["setup"] = tk.StringVar(value="orb")
+        _fila(
+            1,
+            "Setup (pool de candidatos)",
+            ttk.Combobox(
+                win,
+                textvariable=campos["setup"],
+                values=["orb", "vwap", "momentum"],
+                state="readonly",
+            ),
+        )
+        campos["lado"] = tk.StringVar(value="ambos")
+        _fila(
+            2,
+            "Lado",
+            ttk.Combobox(
+                win, textvariable=campos["lado"], values=["ambos", "BUY", "SELL"], state="readonly"
+            ),
+        )
+        campos["dias"] = tk.Entry(win, bg="#161b22", fg=FG, insertbackground=FG, relief="flat")
+        _fila(3, "Días (ej: jue,vie — vacío = todos)", campos["dias"])
+        campos["alineado"] = tk.StringVar(value="indiferente")
+        _fila(
+            4,
+            "Dirección interna / pendiente",
+            ttk.Combobox(
+                win,
+                textvariable=campos["alineado"],
+                values=["indiferente", "a favor", "en contra"],
+                state="readonly",
+            ),
+        )
+        for r, (clave, etiq) in enumerate(
+            [
+                ("rango_min", "Magnitud mínima (pts)"),
+                ("rango_max", "Magnitud máxima (pts)"),
+                ("vol_rel_min", "Vol. relativo 1ª hora ≥ (solo orb)"),
+                ("cruces_max", "Cruces VWAP ≤ (solo vwap)"),
+            ],
+            start=5,
+        ):
+            campos[clave] = tk.Entry(win, bg="#161b22", fg=FG, insertbackground=FG, relief="flat")
+            _fila(r, etiq, campos[clave])
+
+        tk.Label(
+            win,
+            text="⚠️ Pre-declara UNA idea y acepta el veredicto. Probar muchas y\n"
+            "quedarte la que pasa infla los p-valores (data snooping).\n"
+            "La 1ª vez por setup tarda ~1-2 min (simula 8 años).",
+            fg=WARN,
+            bg=BG,
+            font=("Segoe UI", 8),
+            justify="left",
+        ).grid(row=9, column=0, columnspan=2, sticky="w", padx=8, pady=(6, 2))
+
+        def _examinar():
+            nombre = campos["nombre"].get().strip()
+            if not nombre:
+                messagebox.showwarning("Falta nombre", "Ponle nombre a tu idea.", parent=win)
+                return
+            valores = {
+                k: (v.get() if hasattr(v, "get") else v) for k, v in campos.items() if k != "nombre"
+            }
+            try:
+                kwargs = _idea_kwargs(valores)
+            except ValueError as exc:
+                messagebox.showerror("Formulario", f"Valor no válido: {exc}", parent=win)
+                return
+            win.destroy()
+            self._append_resp(f"🔬 Examinando «{nombre}» contra 8 años (puede tardar)…")
+
+            def _trabajo():
+                try:
+                    from training.validar_idea import guardar, parsear_idea, render, validar
+
+                    spec = parsear_idea(nombre, **kwargs)
+                    res = validar(spec)
+                    txt = render(res)
+                    guardar(res)
+                except Exception as exc:
+                    txt = f"⚠️ No se pudo validar la idea: {exc}"
+                self.root.after(0, lambda: self._append_resp(txt))
+
+            threading.Thread(target=_trabajo, daemon=True).start()
+
+        tk.Button(
+            win,
+            text="Examinar con el harness",
+            command=_examinar,
+            bg=ACC,
+            fg="#06101f",
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+        ).grid(row=10, column=0, columnspan=2, sticky="ew", padx=8, pady=(4, 8))
 
     def on_escuela(self):
         """MODO ENSEÑAR: sesión de estudio — lo que ATLAS aprendió + tu lección viva."""
