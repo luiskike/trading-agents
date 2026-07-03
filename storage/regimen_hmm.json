@@ -1,0 +1,77 @@
+{
+  "hmm": {
+    "sigma_baja_pct": 0.948,
+    "sigma_alta_pct": 2.167,
+    "mu_pct": [
+      0.1857,
+      -0.0854
+    ],
+    "A": [
+      [
+        0.9863,
+        0.0137
+      ],
+      [
+        0.0225,
+        0.9775
+      ]
+    ],
+    "train_fin": "2023-12-31"
+  },
+  "dias": {
+    "baja_vol": 1250,
+    "alta_vol": 630
+  },
+  "orb_base": {
+    "n": 1594,
+    "wr": 51.9,
+    "pnl": 6601.0,
+    "avg": 4.1,
+    "pf": 1.05,
+    "exp": 4.1
+  },
+  "orb_baja_vol": {
+    "n": 1072,
+    "wr": 51.1,
+    "pnl": 5305.0,
+    "avg": 4.9,
+    "pf": 1.07,
+    "exp": 4.9
+  },
+  "compuertas": {
+    "bootstrap": {
+      "media": 4.95,
+      "ic95": [
+        -6.69,
+        16.73
+      ],
+      "excluye_0": false
+    },
+    "permutacion": {
+      "p": 0.4226,
+      "significativo": false
+    },
+    "walk_forward": {
+      "train": {
+        "n": 578,
+        "wr": 53.6,
+        "pnl": 4318.0,
+        "avg": 7.5,
+        "pf": 1.13,
+        "exp": 7.5
+      },
+      "test": {
+        "n": 494,
+        "wr": 48.2,
+        "pnl": 987.0,
+        "avg": 2.0,
+        "pf": 1.02,
+        "exp": 2.0
+      },
+      "ambos_pf_mayor_1": true
+    }
+  },
+  "votos": 1,
+  "veredicto": "NO — probable azar (≤1/3)",
+  "definicion": "HMM 2 estados gaussiano (numpy, Baum-Welch, seed 42) sobre log-ret diarios RTH; fit <=2023; estado causal argmax P(s_t|r_1..t-1); afirmacion: ORB en dias baja_vol > pool ORB; neto de costos"
+}

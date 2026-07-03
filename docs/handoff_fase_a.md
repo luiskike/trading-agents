@@ -320,3 +320,22 @@ contenido se amplíe solo con lo que ATLAS aprenda.
 - Cola de material COMPLETA salvo #7 (HMM vs régimen heurístico, fondo):
   6 afirmaciones examinadas hoy, 5 NO + 1 PARCIAL — cero autoengaños comprados.
 - Tests: +2 (cruces=0 en día limpio; serrucho contado y filtrado). Suite **116/116**.
+
+## Actualización 2026-07-02 (noche, 10) — paso #7: HMM como filtro de riesgo. COLA CERRADA
+
+- `training/regimen_hmm.py`: HMM gaussiano de 2 estados en numpy puro (Baum-Welch
+  con escalado, seed fija, sin deps nuevas), ajustado SOLO en train ≤2023 sobre
+  retornos log diarios RTH; **asignación causal** (estado del día t = predicción
+  con retornos hasta t−1; verificado por test: cambiar r_t no cambia la clase de t).
+- El detector FUNCIONA (σ 0.95%/d vs 2.17%/d, persistencias 0.986/0.977), pero el
+  examen pre-declarado (ORB solo en baja_vol > pool) da **NO — 1/3**: PF 1.07 ≈
+  base 1.05, IC incluye 0, p=0.423. Un buen detector de volatilidad no convierte
+  un setup sin edge en uno con edge.
+- El módulo queda como infraestructura: candidato a RegimeAgent v2 y a la
+  comparación "HMM vs heurístico" cuando haya más trades en vivo (hoy ~100).
+- **Cola de material 2026-07 CERRADA (7/7):** 6 NO + 1 PARCIAL. Activos
+  permanentes que dejó: 3 setups de harness (orb/vwap/momentum), 3 dimensiones
+  de filtro (vol_rel, cruces_vwap, magnitud momentum), protocolo de selección
+  de pares validado, analizador overnight, HMM causal. EWA-EWC en vigilancia
+  (re-examen 2027-07).
+- Tests: +3 (`tests/test_regimen_hmm.py`). Suite **119/119**. Ruff limpio.
