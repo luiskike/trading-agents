@@ -99,6 +99,24 @@ def simular_dia_vwap(dia: pd.DataFrame) -> dict | None:
     entry = float(c[i_in])
     stop = entry - STOP_PTS if lado == "BUY" else entry + STOP_PTS
 
+    # Régimen del día hasta la entrada (Lee 2025, SSRN 6438039): cambios de signo
+    # de (cierre-VWAP) desde las 10:00 ET hasta la vela ANTERIOR a la entrada.
+    # Pocos cruces = día de un solo lado (tendencial); muchos = reversivo.
+    cruces = 0
+    signo_prev = 0
+    for i in range(len(rth)):
+        if horas[i] < EXT_DESDE:
+            continue
+        if i >= i_in:
+            break
+        d = c[i] - vwap[i]
+        s = 1 if d > 0 else (-1 if d < 0 else 0)
+        if s == 0:
+            continue  # cero hereda el signo previo
+        if signo_prev != 0 and s != signo_prev:
+            cruces += 1
+        signo_prev = s
+
     # 3) Salida: stop intradía o cierre de sesión.
     salida = None
     for i in range(i_in + 1, len(rth)):
@@ -122,6 +140,7 @@ def simular_dia_vwap(dia: pd.DataFrame) -> dict | None:
         "dir_up": dir_up,
         "aligned": bool(aligned),
         "magnitud": round(float(ext_max), 1),
+        "cruces_vwap": int(cruces),
         "pnl_pts": round(float(pnl_pts), 2),
         "pnl_usd": round(float(pnl_pts) * VALOR_PUNTO, 2),
         "ganadora": pnl_pts > 0,

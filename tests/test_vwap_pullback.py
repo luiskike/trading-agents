@@ -99,3 +99,32 @@ def test_sin_volumen_no_hay_vwap():
 def test_dia_corto_descartado():
     t = simular_dia_vwap(_dia([100.0] * 100))
     assert t is None
+
+
+def test_cruces_vwap_dia_limpio_es_cero():
+    # día de un solo lado: tras la extensión el cierre nunca vuelve bajo el VWAP
+    t = simular_dia_vwap(_dia_pullback_buy(final=200.0))
+    assert t is not None
+    assert t["cruces_vwap"] == 0
+
+
+def test_cruces_vwap_cuenta_el_serrucho():
+    # extensión a las 10:00 y luego serrucho cruzando el VWAP ANTES de la ventana
+    # de entrada (10:01-10:19); la entrada llega a las 11:30 → los cruces cuentan
+    closes = [100.0] * 30  # 09:30-09:59 plano (VWAP ~100)
+    closes += [160.0]  # 10:00 extensión BUY (+60 sobre VWAP)
+    for i in range(19):  # 10:01-10:19 alterna 40/160 → cruza el VWAP cada vela
+        closes += [40.0 if i % 2 == 0 else 160.0]
+    closes += [160.0] * 70  # 10:20-11:29 sostenido arriba
+    closes += [120.0]  # 11:30 vela de retroceso (low toca el VWAP)
+    closes += [200.0] * (390 - len(closes))
+    t = simular_dia_vwap(_dia(closes, lows={120: 90.0}))
+    assert t is not None and t["side"] == "BUY"
+    assert t["cruces_vwap"] >= 10  # el serrucho quedó contado
+
+    # y el filtro de régimen tendencial lo excluye
+    from training.validar_idea import IdeaSpec, aplicar_filtro
+
+    assert aplicar_filtro([t], IdeaSpec("x", cruces_max=2, setup="vwap")) == []
+    limpio = simular_dia_vwap(_dia_pullback_buy(final=200.0))
+    assert len(aplicar_filtro([limpio], IdeaSpec("x", cruces_max=2, setup="vwap"))) == 1

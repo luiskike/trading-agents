@@ -308,3 +308,15 @@ contenido se amplíe solo con lo que ATLAS aprenda.
   CONGELADOS (no barrer). Nota: `camino-d-pairs-etf-2026-07.md` en el vault.
 - Tests: +3 (`tests/test_pairs_etf.py`, par OU sintético pasa selección y gana
   al fade; random walk rechazado; regla respetada). Suite **114/114**.
+
+## Actualización 2026-07-02 (noche, 9) — paso #4: régimen VWAP (Lee 2025)
+
+- Feature `cruces_vwap` en el generador VWAP (cambios de signo de cierre−VWAP
+  desde 10:00 ET hasta la vela anterior a la entrada, sin lookahead) + filtro
+  `cruces_max` en IdeaSpec (`--cruces-max`, Profesor `--vcruces-max`).
+- Examen pre-declarado (umbral único ≤2 = "día tendencial"): **NO — 0/3**.
+  N=1169/1803, PF 1.11 ≈ base, IC incluye 0, p=0.525, walk-forward se degrada
+  en test (1.23→0.96). Contar cruces del VWAP no separa días para el setup.
+- Cola de material COMPLETA salvo #7 (HMM vs régimen heurístico, fondo):
+  6 afirmaciones examinadas hoy, 5 NO + 1 PARCIAL — cero autoengaños comprados.
+- Tests: +2 (cruces=0 en día limpio; serrucho contado y filtrado). Suite **116/116**.
