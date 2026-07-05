@@ -64,11 +64,14 @@ Tests: `tests/test_ib_feed.py` (5 casos, lógica pura) — staleness y rotación
      **recupera** (ver `reintento ... con clientId N`) en vez de quedarse en TimeoutError.
    - Confirmar que `precio_actual_nq` usa IB (subir log a DEBUG un rato, o añadir un log INFO
      temporal en `data/yfinance_loader.py:48`).
-2. **Revisar el polling auto-sanable (mejora siguiente, NO hecha):** `_price_poll` hace
-   `while self._ib.isConnected()`; si la task muere por una excepción del ticker mientras la
-   conexión sigue viva, no se reinicia y el precio se congela. La guarda de staleness ya
-   evita servir ese precio viejo, pero convendría un supervisor que **re-suscriba** el
-   `reqMktData` si el polling termina con la conexión aún arriba.
+2. **Polling auto-sanable — HECHO (2026-06-26).** `_price_poll` se reescribió como
+   supervisor: bucle externo `while isConnected()` que (re)suscribe `reqMktData`; si la
+   lectura del ticker cae con una excepción y la conexión sigue viva, **re-suscribe y
+   continúa** en vez de morir en silencio. Solo termina cuando la conexión IB se cae de
+   verdad (entonces el FREEZE de BackgroundEngine reconecta). El validador de precio se
+   extrajo a `_precio_valido()` (puro, testeable). Tests: `tests/test_ib_feed.py` añade
+   3 casos (validador + termina-si-cae + re-suscribe-con-conexión-viva). 8/8 verdes, ruff
+   limpio. **Igual que la rotación de clientId, falta verlo en vivo.**
 3. **`os.getpid() % 999 + 1` puede colisionar** con otro proceso (p.ej. una segunda ATLAS o
    el dashboard) usando el mismo clientId base. La rotación lo mitiga en reconexión, pero el
    primer arranque sigue con id fijo. Valorar un id base configurable por proceso.

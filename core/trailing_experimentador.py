@@ -1,5 +1,6 @@
 """Experimento de trailing stop: prueba niveles automáticamente y aprende el óptimo."""
 
+import json
 import logging
 from datetime import UTC
 from pathlib import Path
@@ -8,6 +9,10 @@ import yaml
 
 logger = logging.getLogger("ATLAS")
 _CFG_PATH = Path(__file__).parent.parent / "config.yaml"
+# Los resultados acumulados por nivel son estado de runtime, NO configuración:
+# viven en storage/ para que registrar cada trade no reescriba config.yaml
+# (yaml.dump destruía todos los comentarios del archivo en cada cierre).
+_RES_PATH = Path(__file__).parent.parent / "storage" / "trailing_resultados.json"
 
 # Mínimo de ops por nivel para que una comparación tenga potencia estadística.
 # Con std de PnL ~$300/trade, el error estándar de la media a n<30 (±$55) se traga
@@ -27,6 +32,27 @@ def _guardar_cfg(cfg: dict) -> None:
     )
 
 
+def leer_resultados() -> dict:
+    """Resultados acumulados por nivel. Migra una sola vez desde
+    config.yaml → trailing_stop.resultados si el JSON aún no existe."""
+    try:
+        if _RES_PATH.exists():
+            return json.loads(_RES_PATH.read_text(encoding="utf-8"))
+        res = _leer_cfg().get("trailing_stop", {}).get("resultados", {}) or {}
+        if res:
+            _guardar_resultados(res)
+            logger.info("Experimentador: resultados migrados de config.yaml a %s", _RES_PATH.name)
+        return res
+    except Exception as exc:
+        logger.error("leer_resultados: %s", exc)
+        return {}
+
+
+def _guardar_resultados(res: dict) -> None:
+    _RES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _RES_PATH.write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 class TrailingExperimentador:
     # ── get_nivel_actual ──────────────────────────────────────────────────────
 
@@ -44,14 +70,12 @@ class TrailingExperimentador:
         self, trade_id: int, nivel: int, pnl: float, max_ganancia: float
     ) -> None:
         """
-        Acumula resultado de una op en config.yaml trailing_stop.resultados.
+        Acumula resultado de una op en storage/trailing_resultados.json.
 
         max_ganancia: puntos máximos a favor alcanzados durante la op.
         """
         try:
-            cfg = _leer_cfg()
-            ts = cfg.setdefault("trailing_stop", {})
-            res = ts.setdefault("resultados", {})
+            res = leer_resultados()
             key = f"nivel_{nivel}"
             bucket = res.setdefault(
                 key,
@@ -82,9 +106,7 @@ class TrailingExperimentador:
             bucket["ganancia_capturada_pct"] = round(max(pct, -100.0), 1)
 
             res[key] = bucket
-            ts["resultados"] = res
-            cfg["trailing_stop"] = ts
-            _guardar_cfg(cfg)
+            _guardar_resultados(res)
 
             logger.info(
                 "Experimentador: nivel %d pts — op #%d | pnl $%+.2f | "
@@ -110,7 +132,7 @@ class TrailingExperimentador:
             nivel = int(ts.get("nivel_actual", 100))
             niveles = [int(n) for n in ts.get("niveles_prueba", [100])]
             ops_req = int(ts.get("ops_por_nivel", 3))
-            res = ts.get("resultados", {})
+            res = leer_resultados()
 
             ops_actuales = res.get(f"nivel_{nivel}", {}).get("ops", 0)
             if ops_actuales < ops_req:
@@ -144,7 +166,7 @@ class TrailingExperimentador:
             ts = _leer_cfg().get("trailing_stop", {})
             niveles = [int(n) for n in ts.get("niveles_prueba", [])]
             ops_req = int(ts.get("ops_por_nivel", 3))
-            res = ts.get("resultados", {})
+            res = leer_resultados()
 
             for n in niveles:
                 if res.get(f"nivel_{n}", {}).get("ops", 0) < ops_req:
@@ -260,7 +282,7 @@ y cambiar `modo: fijo` para dejar de experimentar.
             ts = _leer_cfg().get("trailing_stop", {})
             niveles = [int(n) for n in ts.get("niveles_prueba", [])]
             ops_req = int(ts.get("ops_por_nivel", 3))
-            res = ts.get("resultados", {})
+            res = leer_resultados()
             return all(res.get(f"nivel_{n}", {}).get("ops", 0) >= ops_req for n in niveles)
         except Exception:
             return False

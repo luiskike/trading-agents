@@ -1,0 +1,120 @@
+{
+  "universo": [
+    "GLD-SLV",
+    "EWA-EWC",
+    "XLE-USO",
+    "GDX-GLD",
+    "QQQ-SPY",
+    "XLF-KBE",
+    "KO-PEP",
+    "XOM-CVX"
+  ],
+  "regla": {
+    "W": 60,
+    "z_in": 2.0,
+    "z_out": 0.5,
+    "h_max": 20,
+    "costo_par": 0.001
+  },
+  "split": {
+    "train_fin": "2021-12-31",
+    "test_desde": "2022-01-01"
+  },
+  "seleccion_train": {
+    "GLD-SLV": {
+      "lambda": -0.00109,
+      "half_life": 638.5,
+      "hl_mitad1": 36.1,
+      "hl_mitad2": 268.7,
+      "pasa": false
+    },
+    "EWA-EWC": {
+      "lambda": -0.01849,
+      "half_life": 37.1,
+      "hl_mitad1": 36.3,
+      "hl_mitad2": 29.5,
+      "pasa": true
+    },
+    "XLE-USO": {
+      "lambda": -0.00648,
+      "half_life": 106.7,
+      "hl_mitad1": 156.0,
+      "hl_mitad2": 87.3,
+      "pasa": false
+    },
+    "GDX-GLD": {
+      "lambda": -0.0101,
+      "half_life": 68.3,
+      "hl_mitad1": 64.0,
+      "hl_mitad2": 46.5,
+      "pasa": false
+    },
+    "QQQ-SPY": {
+      "lambda": -0.00542,
+      "half_life": 127.4,
+      "hl_mitad1": 172.1,
+      "hl_mitad2": 100.9,
+      "pasa": false
+    },
+    "XLF-KBE": {
+      "lambda": -0.0044,
+      "half_life": 157.3,
+      "hl_mitad1": 76.7,
+      "hl_mitad2": 144.9,
+      "pasa": false
+    },
+    "KO-PEP": {
+      "lambda": -0.01456,
+      "half_life": 47.3,
+      "hl_mitad1": 50.4,
+      "hl_mitad2": 44.8,
+      "pasa": true
+    },
+    "XOM-CVX": {
+      "lambda": -0.00226,
+      "half_life": 306.8,
+      "hl_mitad1": 51.0,
+      "hl_mitad2": 204.3,
+      "pasa": false
+    }
+  },
+  "resultados_test": [
+    {
+      "par": "EWA-EWC",
+      "n_train": 80,
+      "n_test": 34,
+      "wr": 64.7,
+      "avg_pct": 0.213,
+      "pf": 1.265,
+      "sharpe_anual": 0.258,
+      "dias_medio": 12.4,
+      "boot_ci95_lo_pct": -0.2387,
+      "boot_p_media_le0": 0.1856,
+      "ctrl_media_pct": -0.1686,
+      "p_vs_aleatorio": 0.1748,
+      "sr_portrade": 0.0937,
+      "sr_star": 0.254,
+      "dsr": 0.1883,
+      "veredicto": "NO confirmado"
+    },
+    {
+      "par": "KO-PEP",
+      "n_train": 76,
+      "n_test": 34,
+      "wr": 47.1,
+      "avg_pct": -1.209,
+      "pf": 0.447,
+      "sharpe_anual": -0.877,
+      "dias_medio": 14.4,
+      "boot_ci95_lo_pct": -2.2639,
+      "boot_p_media_le0": 0.9912,
+      "ctrl_media_pct": -0.7782,
+      "p_vs_aleatorio": 0.7622,
+      "sr_portrade": -0.3189,
+      "sr_star": 0.254,
+      "dsr": 0.0002,
+      "veredicto": "NO confirmado"
+    }
+  ],
+  "veredicto": "NO confirmado — 2 par(es) seleccionados en train, ninguno pasa el estándar en test. Conclusión honesta."
+}

@@ -1,6 +1,14 @@
 # Roadmap: adecuación a cuenta fondeada (Apex u otra)
 
-> Documento vivo. Última actualización: 2026-06-16.
+> **🚧 GATEADO (2026-07-02, antes "dormido").** Con la fusión de rumbo
+> ([`docs/rumbo.md`](rumbo.md), que **manda sobre este documento**) el motor volvió
+> a operar en **IB paper** como "alumno máquina" y la cuenta fondeada vuelve a ser
+> objetivo perseguible — pero **gateado**: este plan se ejecuta en cuanto un edge
+> (del humano o del motor) pase las 3 compuertas del harness. La investigación
+> 2026-06-17 probó que no hay edge direccional base en OHLCV, así que hasta ese
+> momento no se paga ninguna evaluación ni se arriesga dinero real.
+>
+> Documento vivo (congelado). Última actualización de contenido: 2026-06-16.
 > Decisión estratégica + plan por fases para pasar de **recopilación de datos**
 > a operar una cuenta fondeada sin violar reglas.
 

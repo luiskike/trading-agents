@@ -18,6 +18,8 @@ storage/evaluacion_filtros.json
 storage/meta_auc_historia.json
 storage/retrain_lstm_8y.log
 storage/orb_validacion_run.log
+storage/trailing_resultados.json
+storage/validar_idea_*.json
 storage/backups/
 
 # Datos crudos Databento (~200MB, regenerables con tools/descargar_datos_databento.py)

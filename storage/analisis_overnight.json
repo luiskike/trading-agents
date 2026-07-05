@@ -1,0 +1,57 @@
+{
+  "sesiones": 2388,
+  "intradia": {
+    "media_pb_dia": 4.59,
+    "ic95_pb": [
+      0.29,
+      9.02
+    ],
+    "positivo": true,
+    "negativo": false,
+    "n": 2388,
+    "pts_totales": 13612.0
+  },
+  "overnight": {
+    "media_pb_dia": 4.68,
+    "ic95_pb": [
+      1.17,
+      8.22
+    ],
+    "positivo": true,
+    "negativo": false,
+    "n": 2380,
+    "pts_totales": 20000.5
+  },
+  "por_hora_pb": {
+    "0": 0.267,
+    "1": 0.519,
+    "2": 0.815,
+    "3": 0.964,
+    "4": 0.061,
+    "5": 0.186,
+    "6": 0.099,
+    "7": -0.291,
+    "8": 0.825,
+    "9": 1.229,
+    "10": -0.162,
+    "11": 2.301,
+    "12": 0.268,
+    "13": 1.221,
+    "14": 0.954,
+    "15": -0.187,
+    "16": 0.498,
+    "17": -5.598,
+    "18": -0.309,
+    "19": 0.36,
+    "20": 1.132,
+    "21": 0.379,
+    "22": -0.294,
+    "23": 0.025
+  },
+  "ventana_02_03": [
+    0.815,
+    0.964
+  ],
+  "veredicto": "PARCIAL — la deriva overnight es real y robusta (consistente con NY Fed, incluida la joroba 02:00-03:00), pero la versión fuerte del paper no aplica: en esta muestra el intradía TAMBIÉN es positivo (años toro). El punto para ATLAS se mantiene: esa deriva no la captura ninguna estrategia intradía nuestra neta de costos (validación 2026-06-17).",
+  "definicion": "intradia=log(close15:59/open09:30); overnight=log(open/close prev), huecos>4d excluidos; pb=1e4*log-ret; por-hora = media de medias anuales de la suma de log-rets 1m por hora ET"
+}

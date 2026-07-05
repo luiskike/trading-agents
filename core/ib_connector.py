@@ -35,6 +35,19 @@ _TIMEOUT = 15  # s máx. para una llamada IB marshalada al loop
 _PRECIO_MAX_EDAD_S = 30.0
 
 
+def _precio_valido(x) -> float | None:
+    """Devuelve x como float si es un precio usable (no None, no NaN, > 0); si no, None."""
+    if x is None:
+        return None
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(v) or v <= 0:
+        return None
+    return v
+
+
 class IBConnector:
     """Conector a IB Gateway / TWS para paper o live trading (thread-safe)."""
 
@@ -160,28 +173,35 @@ class IBConnector:
         if not self._cuenta and cuentas:
             self._cuenta = cuentas[0]
         contrato = await self._front_month_async(symbol)
-        ticker = self._ib.reqMktData(contrato, "", False, False)
         logger.info("IBConnector: suscripcion persistente MktData iniciada (%s)", symbol)
-        self._loop.create_task(self._price_poll(ticker))
+        self._loop.create_task(self._price_poll(contrato))
 
-    async def _price_poll(self, ticker) -> None:
-        """Task dentro del loop: lee el ticker cada 2s y actualiza precio_cache."""
+    async def _price_poll(self, contrato) -> None:
+        """Task dentro del loop: suscribe reqMktData y lee el ticker cada 2s,
+        actualizando precio_cache.
 
-        def _v(x):
-            return x if x is not None and not math.isnan(x) and x > 0 else None
-
-        try:
-            while self._ib.isConnected():
-                await asyncio.sleep(2)
-                precio = _v(ticker.last) or _v(ticker.close) or _v(ticker.bid)
-                if precio:
-                    es_primer = self._precio_cache is None
-                    self._precio_cache = float(precio)
-                    self._precio_ts = time.monotonic()
-                    if es_primer:
-                        logger.info("IB precio inicial: %.2f", self._precio_cache)
-        except Exception as exc:
-            logger.warning("IBConnector._price_poll: %s — polling terminado", exc)
+        Auto-sanable: si la lectura del ticker cae con una excepción mientras la
+        conexión IB sigue viva, re-suscribe y continúa en vez de morir en silencio
+        (lo que congelaba el precio hasta el siguiente reinicio). Solo termina cuando
+        la conexión IB se cae de verdad; entonces el detector de FREEZE de
+        BackgroundEngine se encarga de reconectar."""
+        _v = _precio_valido
+        while self._ib.isConnected():
+            try:
+                ticker = self._ib.reqMktData(contrato, "", False, False)
+                while self._ib.isConnected():
+                    await asyncio.sleep(2)
+                    precio = _v(ticker.last) or _v(ticker.close) or _v(ticker.bid)
+                    if precio:
+                        es_primer = self._precio_cache is None
+                        self._precio_cache = float(precio)
+                        self._precio_ts = time.monotonic()
+                        if es_primer:
+                            logger.info("IB precio inicial: %.2f", self._precio_cache)
+            except Exception as exc:
+                logger.warning("IBConnector._price_poll: %s — re-suscribiendo (conexión viva)", exc)
+                await asyncio.sleep(2)  # evita bucle caliente si reqMktData falla repetido
+        logger.info("IBConnector._price_poll: conexión IB caída — polling detenido")
 
     def desconectar(self):
         try:

@@ -159,17 +159,14 @@ def _condicion_legible(feat: str, op: str, thr: float) -> str:
     return f"{feat} {op} {thr:.2f}"
 
 
-def descubrir(min_muestras: int = MIN_MUESTRAS) -> dict:
-    """Entrena el árbol y escribe las reglas candidatas al vault.
-    Devuelve dict con estado ('insuficiente'/'sin_reglas'/'ok') y métricas."""
+def entrenar_y_extraer(df):
+    """Ajusta el árbol sobre el 80% temporal y extrae las reglas candidatas
+    (lógica pura, reutilizable). Devuelve (reglas, X, y, corte): X es el
+    DataFrame dummificado completo y corte el índice train/holdout, para que
+    otros módulos (p.ej. training.minar_ideas) validen SOLO sobre el 20%
+    fuera-de-muestra que el árbol nunca vio."""
     import pandas as pd
     from sklearn.tree import DecisionTreeClassifier
-
-    df = _cargar_dataset()
-    n = 0 if df is None else len(df)
-    if df is None or n < min_muestras:
-        logger.info("Descubridor: datos insuficientes (%d/%d señales etiquetadas)", n, min_muestras)
-        return {"estado": "insuficiente", "muestras": n, "necesarias": min_muestras}
 
     X = pd.get_dummies(df.drop(columns=["ret_30m", "win"]), columns=_CATEGORICAS, prefix_sep="=")
     y = df["win"]
@@ -188,6 +185,19 @@ def descubrir(min_muestras: int = MIN_MUESTRAS) -> dict:
     arbol.fit(X_tr, y_tr)
 
     reglas = _extraer_reglas(arbol, list(X.columns), X_hold, y_hold.values)
+    return reglas, X, y, corte
+
+
+def descubrir(min_muestras: int = MIN_MUESTRAS) -> dict:
+    """Entrena el árbol y escribe las reglas candidatas al vault.
+    Devuelve dict con estado ('insuficiente'/'sin_reglas'/'ok') y métricas."""
+    df = _cargar_dataset()
+    n = 0 if df is None else len(df)
+    if df is None or n < min_muestras:
+        logger.info("Descubridor: datos insuficientes (%d/%d señales etiquetadas)", n, min_muestras)
+        return {"estado": "insuficiente", "muestras": n, "necesarias": min_muestras}
+
+    reglas, _X, y, _corte = entrenar_y_extraer(df)
     base_rate = float(y.mean())
 
     resultado = {

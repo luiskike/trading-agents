@@ -11,10 +11,19 @@ apex_shadow:
   lock_buffer: 100
   trailing_drawdown: 2000
 broker:
+  # tipo: qué broker usa ATLAS. La factory core.broker_base.crear_broker despacha por
+  # este valor. Cualquier broker que implemente el Protocol BrokerConnector es
+  # intercambiable sin tocar el motor.
+  #   simulado            -> sin broker: precio por yfinance, fills simulados
+  #   ib_paper / ib_real  -> Interactive Brokers (paper / real) via core.ib_connector
+  # Para anadir otro broker: implementa BrokerConnector y registra su rama en la factory.
   contrato: MNQ
   cuenta: DU1234567
   host: 127.0.0.1
   puerto: 4002
+  # ib_paper: fusión 2026-07-02 (ver docs/rumbo.md) — el motor es el "alumno máquina":
+  # opera contra IB Gateway paper (DU1234567, $0 reales), el Profesor evalúa sus
+  # decisiones y sus hallazgos pasan por el harness. Dinero real sigue gateado.
   tipo: ib_paper
 datos:
   intervalo_actualizacion_seg: 60
@@ -53,6 +62,10 @@ modos:
 obsidian:
   activo: true
   vault_path: C:\\ATLAS-Knowledge
+profesor:
+  # Empujón diario por Telegram (09:25 ET, lun-vie) si aún no registraste
+  # decisiones con el Profesor — el hábito es la compuerta de las Fases A-C.
+  nudge_practica: true
 proyecto:
   apto_para_fondeo: false
   fase: recopilacion_de_datos
@@ -83,40 +96,6 @@ trailing_stop:
   - 50
   - 75
   ops_por_nivel: 3
-  resultados:
-    nivel_100:
-      ganancia_capturada_pct: -34.2
-      max_ganancia_total_pts: 980.75
-      ops: 38
-      pnl_promedio: -17.66
-      pnl_total: -671.0
-    nivel_125:
-      ganancia_capturada_pct: 45.0
-      max_ganancia_total_pts: 176.75
-      ops: 3
-      pnl_promedio: 117.83
-      pnl_total: 353.5
-    nivel_150:
-      ganancia_capturada_pct: -5.4
-      max_ganancia_total_pts: 588.25
-      ops: 12
-      pnl_promedio: 34.42
-      pnl_total: 413.0
-    nivel_25:
-      ganancia_capturada_pct: -41.9
-      max_ganancia_total_pts: 40.0
-      ops: 3
-      pnl_promedio: -11.17
-      pnl_total: -33.5
-    nivel_35:
-      ganancia_capturada_pct: -188.1
-      max_ganancia_total_pts: 71.5
-      ops: 3
-      pnl_promedio: -89.67
-      pnl_total: -269.0
-    nivel_50:
-      ganancia_capturada_pct: -648.6
-      max_ganancia_total_pts: 37.0
-      ops: 2
-      pnl_promedio: -240.0
-      pnl_total: -480.0
+  # resultados acumulados por nivel: viven en storage/trailing_resultados.json
+  # (estado de runtime — registrarlos aquí hacía que cada trade cerrado
+  # reescribiera config.yaml con yaml.dump y borrara todos los comentarios)

@@ -74,6 +74,32 @@ def _next_sunday_13utc() -> datetime:
     return target.replace(hour=13, minute=0, second=0, microsecond=0)
 
 
+def _hay_registro_dia(tabla: str, columna: str, fecha: str) -> bool:
+    """True si `tabla` ya tiene una fila cuya `columna` empieza por `fecha`
+    (YYYY-MM-DD). Ante error responde True para no disparar un job de más."""
+    try:
+        with connect() as conn:
+            fila = conn.execute(
+                f"SELECT 1 FROM {tabla} WHERE {columna} LIKE ? LIMIT 1",
+                (fecha + "%",),
+            ).fetchone()
+        return fila is not None
+    except Exception:
+        return True
+
+
+def _catch_up_diario(hour: int, minute: int, ya_corrio: bool) -> dict:
+    """kwargs extra para add_job de un job cron diario: si su hora de hoy ya
+    pasó y aún no corrió, dispararlo ~2 min tras el arranque. misfire_grace_time
+    solo cubre al scheduler vivo pero ocupado; un proceso caído a la hora del
+    cron pierde el día entero (market_sentiment acumuló 5 lecturas en 20 días
+    por huecos de uptime a las 08:50 UTC)."""
+    now = datetime.now(UTC)
+    if ya_corrio or now < now.replace(hour=hour, minute=minute, second=0, microsecond=0):
+        return {}
+    return {"next_run_time": now + timedelta(minutes=2)}
+
+
 def _leer_max_drawdown() -> float:
     try:
         cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
@@ -258,32 +284,33 @@ class BackgroundEngine:
         # coloca órdenes de apertura sin problemas — las ejecuta.
         self._ib_cierres_pendientes: deque = deque()
         self._ib = None  # IBConnector activo (None si broker=simulado o IB no disponible)
+        self._broker_tipo = "simulado"  # tipo configurado; lo fija _inicializar_ib
         self._inicializar_ib()
         logger.info("BackgroundEngine iniciado.")
 
     # ── Conexión IB Gateway (opcional) ───────────────────────────────────────
 
     def _inicializar_ib(self):
-        """Conecta a IB Gateway si broker.tipo es ib_paper o ib_real."""
+        """Conecta al broker configurado (broker.tipo) vía la factory broker-agnóstica.
+        Si el tipo es "simulado"/desconocido o la conexión falla, ATLAS corre con
+        precio por yfinance y fills simulados."""
         try:
             cfg = yaml.safe_load(_CFG_PATH.read_text(encoding="utf-8"))
             broker_cfg = cfg.get("broker", {})
-            tipo = broker_cfg.get("tipo", "simulado")
-            if tipo not in ("ib_paper", "ib_real"):
-                return
-            from core.ib_connector import IBConnector
+            self._broker_tipo = broker_cfg.get("tipo", "simulado")
+            from core.broker_base import crear_broker
 
-            ib = IBConnector(
-                host=broker_cfg.get("host", "127.0.0.1"),
-                puerto=int(broker_cfg.get("puerto", 4002)),
-                cuenta=broker_cfg.get("cuenta", ""),
-            )
-            if ib.conectar():
-                self._ib = ib
-                set_ib_connector(ib)
-                logger.info("IB Gateway conectado — precio via IB")
+            broker = crear_broker(broker_cfg)
+            if broker is None:
+                return  # modo simulado: sin conector de broker
+            if broker.conectar():
+                self._ib = broker
+                set_ib_connector(broker)
+                logger.info(
+                    "Broker '%s' conectado — precio y órdenes via broker", broker_cfg.get("tipo")
+                )
             else:
-                logger.warning("IB Gateway no disponible — usando yfinance")
+                logger.warning("Broker no disponible — usando yfinance")
         except Exception as exc:
             logger.warning("_inicializar_ib: %s — usando yfinance", exc)
 
@@ -1013,6 +1040,18 @@ class BackgroundEngine:
         log_actividad(
             "TRADE_OPEN", estrategia, msg, {"trade_id": trade_id, "senal": senal, "precio": precio}
         )
+
+        # El profesor evalúa la decisión del motor AQUÍ, con el plan original:
+        # trades.stop muta después (break-even/trailing) y el barrido de respaldo
+        # (_ejecutar_profesor_atlas) lo vería ya movido.
+        try:
+            from core.profesor_tiempo_real import ProfesorTiempoReal
+
+            ProfesorTiempoReal().registrar_decision_atlas(
+                trade_id, ts, senal, precio, stop_loss, take_profit, razon, json.loads(contexto)
+            )
+        except Exception as exc:
+            logger.debug("profesor registrar_decision_atlas: %s", exc)
 
         notify_signal(senal, confianza, estrategia, precio, stop_loss)
         try:
@@ -2100,8 +2139,12 @@ class BackgroundEngine:
     def start(self):
         # Banner de fuente de precio
         if self._ib and self._ib.conectado:
-            logger.info("IB Gateway conectado — precio via IB")
+            logger.info("Broker conectado — precio via broker")
+        elif self._broker_tipo == "simulado":
+            logger.info("Modo simulado — precio via yfinance, fills simulados")
         else:
+            # Un broker estaba configurado pero no conectó: aviso real (el launcher
+            # lo pinta como "offline" y la fuente cae a yfinance).
             logger.warning("IB Gateway no disponible — usando yfinance")
 
         # Descarga inicial de velas 1h antes de arrancar el scheduler
@@ -2159,6 +2202,14 @@ class BackgroundEngine:
             misfire_grace_time=300,
         )
         self._scheduler.add_job(
+            self._ejecutar_profesor_atlas,
+            trigger="interval",
+            minutes=15,
+            id="profesor_atlas",
+            coalesce=True,
+            misfire_grace_time=600,
+        )
+        self._scheduler.add_job(
             self._generar_resumen_diario,
             trigger="cron",
             hour=20,
@@ -2202,6 +2253,11 @@ class BackgroundEngine:
             coalesce=True,
             misfire_grace_time=3600,
         )
+        # Catch-up: estos dos jobs producen una serie diaria en la DB. Si el
+        # motor no estaba vivo a su hora, el cron pierde el día entero; aquí
+        # se recupera al arranque comprobando si ya existe la fila del día.
+        hoy_utc = datetime.now(UTC).strftime("%Y-%m-%d")
+        ayer_utc = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%d")
         self._scheduler.add_job(
             self._ejecutar_lesson_diaria,
             trigger="cron",
@@ -2212,6 +2268,8 @@ class BackgroundEngine:
             replace_existing=True,
             coalesce=True,
             misfire_grace_time=3600,
+            # la lección de las 08:45 es la del día ANTERIOR (fecha=_ayer_utc())
+            **_catch_up_diario(8, 45, _hay_registro_dia("daily_lessons", "fecha", ayer_utc)),
         )
         self._scheduler.add_job(
             self._ejecutar_sentiment_diario,
@@ -2223,6 +2281,7 @@ class BackgroundEngine:
             replace_existing=True,
             coalesce=True,
             misfire_grace_time=3600,
+            **_catch_up_diario(8, 50, _hay_registro_dia("market_sentiment", "timestamp", hoy_utc)),
         )
         self._scheduler.add_job(
             self._ejecutar_descubridor_patrones,
@@ -2234,6 +2293,18 @@ class BackgroundEngine:
             replace_existing=True,
             coalesce=True,
             misfire_grace_time=3600,
+        )
+        self._scheduler.add_job(
+            self._ejecutar_nudge_practica,
+            trigger="cron",
+            day_of_week="mon-fri",
+            hour=13,
+            minute=25,  # 09:25 ET — 5 min antes de la apertura RTH
+            timezone="UTC",
+            id="nudge_practica",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=1800,
         )
         self._scheduler.add_job(
             self._ejecutar_estudio_mercado,
@@ -2288,6 +2359,17 @@ class BackgroundEngine:
             hour=14,
             minute=0,  # después de evaluar_filtros (Etapa 3 sombra)
             id="meta_auc_tracker_semanal",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
+        self._scheduler.add_job(
+            self._ejecutar_minar_ideas,
+            trigger="cron",
+            day_of_week="sun",
+            hour=14,
+            minute=30,  # después del meta tracker — carril máquina del rumbo fusionado
+            id="minar_ideas_semanal",
             replace_existing=True,
             coalesce=True,
             misfire_grace_time=3600,
@@ -2374,6 +2456,24 @@ class BackgroundEngine:
             descubrir()
         except Exception as exc:
             logger.warning("descubridor_patrones: %s", exc)
+
+    def _ejecutar_minar_ideas(self):
+        """Carril máquina del rumbo fusionado: pasa las reglas del descubridor
+        por las 3 compuertas del harness sobre el 20% fuera-de-muestra (con
+        Bonferroni) y espeja el examen en Patrones/patrones-harness.md."""
+        try:
+            from training.minar_ideas import guardar, validar_reglas
+
+            res = validar_reglas()
+            guardar(res)
+            aprobadas = sum(1 for r in res.reglas if r.votos == 3)
+            logger.info(
+                "minar_ideas: %d reglas examinadas, %d pasan el harness (3/3)",
+                res.k_reglas,
+                aprobadas,
+            )
+        except Exception as exc:
+            logger.warning("minar_ideas: %s", exc)
 
     def _ejecutar_registro_cambios(self):
         """Registra los commits nuevos del repo en Wiki/cambios-del-sistema.md
@@ -2539,6 +2639,42 @@ class BackgroundEngine:
             analyze_trader_profile()
         except Exception as exc:
             logger.error("Error analizando perfil de trader: %s", exc)
+
+    def _ejecutar_profesor_atlas(self):
+        """El motor decide, el profesor evalúa: registra los trades autónomos
+        recientes como decisiones del 'alumno ATLAS' (autor='atlas', mismas
+        fricciones que a un humano) y cierra el learning loop. Las revisiones
+        del alumno humano solo se consumen aquí si Telegram está configurado
+        (la lección le llega al móvil); si no, se dejan para la app/loop."""
+        try:
+            from core.profesor_tiempo_real import ProfesorTiempoReal
+            from core.telegram_notifier import _credenciales, send_telegram
+
+            prof = ProfesorTiempoReal()
+            nuevos = prof.registrar_decisiones_atlas()
+            if nuevos:
+                logger.info(
+                    "Profesor: %d trades del motor registrados como alumno ATLAS", len(nuevos)
+                )
+            for txt in prof.revisar_decisiones(autor="atlas"):
+                logger.info("Profesor revisó decisión de ATLAS:\n%s", txt)
+            if _credenciales():
+                for txt in prof.revisar_decisiones(autor="humano"):
+                    send_telegram(txt)
+                    logger.info("Profesor revisó decisión humana (lección → Telegram)")
+        except Exception as exc:
+            logger.warning("profesor_atlas: %s", exc)
+
+    def _ejecutar_nudge_practica(self):
+        """Recordatorio de práctica deliberada antes de la apertura ET: si el
+        usuario no ha registrado decisiones con el Profesor, Telegram se lo
+        recuerda con su racha real (las compuertas A-C de rumbo.md son de USO)."""
+        try:
+            from core.nudge_practica import enviar_nudge
+
+            enviar_nudge()
+        except Exception as exc:
+            logger.warning("nudge_practica: %s", exc)
 
     def _ejecutar_sentiment_diario(self):
         """Recolecta sentiment de mercado (titulares yfinance, gratis) y lo
