@@ -34,9 +34,10 @@
 
 ## 2 · Tu primera semana: la Escuela (30-40 min/día)
 
-La Escuela te lleva de cero hasta el camino a la cuenta fondeada (módulo 5). En la app:
+La Escuela te lleva de cero hasta el camino a la cuenta fondeada (módulo 5). En la
+app, pestaña **🎓 Escuela**:
 
-1. Botón **"🏫 Modo enseñar (mi sesión)"** → verás:
+1. Botón **"🏫 Modo enseñar — mi sesión de estudio"** → verás:
    - *"📰 Mientras no estabas"*: lo que el motor aprendió desde tu última sesión.
    - Tu **lección actual** con "conocimiento vivo" (datos reales del sistema
      incrustados en la lección).
@@ -84,7 +85,7 @@ Por consola (equivalente): `venv\Scripts\python -m core.escuela` (sesión),
 
 ## 4 · Rutina semanal (domingo, 15 min)
 
-Llega solo por Telegram (o botones en la app):
+Llega solo por Telegram (o botones en la app, pestaña **🎓 Escuela**):
 
 1. **📈 Reporte semanal** — tus patrones de proceso: cuadrantes, % contra-tendencia,
    R:R promedio, fricciones recurrentes y el **foco de la semana** (1-3 mejoras
@@ -106,7 +107,7 @@ mejor los jueves"*.
 
 1. **ANTES de mirar más datos**, escribe la idea (pre-declararla es lo que
    mantiene el p-valor honesto).
-2. En la app: botón **"🔬 Valida mi idea"** → formulario:
+2. En la app: pestaña **🧪 Evaluar** → botón **"🔬 Valida mi idea"** → formulario:
    - **Setup**: `orb` (ruptura de apertura), `vwap` (retroceso a VWAP) o
      `momentum` (1ª→última media hora).
    - Filtros: lado, días, a favor/en contra, magnitud, vol. relativo (orb),

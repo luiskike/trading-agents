@@ -2,17 +2,23 @@
 
 Pensada para vivir al lado de TradingView: una ventana compacta que se actualiza sola
 con el coaching en vivo, te deja evaluar tu propuesta (tesis+stop → fricciones) y revisar
-tus decisiones (learning loop). Telegram queda como AGREGADO opcional (checkbox).
+tus decisiones (learning loop). Telegram queda como AGREGADO opcional (switch).
 
-Stdlib pura (tkinter) — sin dependencias nuevas. Reutiliza ProfesorTiempoReal.
+UI: customtkinter con estética de producto (superficies por capas con borde 1px, chips
+de estado, un solo acento azul, tipografía jerárquica, sin emojis decorativos).
+La lógica reutiliza ProfesorTiempoReal sin cambios; 4 pestañas:
+  En vivo (coaching) · Evaluar (propuesta + valida mi idea) · Escuela · Visión
 Lanzar: python -m ui.profesor_app   (o start_profesor_app.bat)
 """
 
 import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox
+
+import customtkinter as ctk
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from core.profesor_tiempo_real import ProfesorTiempoReal  # noqa: E402
@@ -21,11 +27,23 @@ from core.telegram_notifier import send_telegram  # noqa: E402
 
 REFRESCO_MS = 15_000  # auto-refresh cada 15s
 CAPTURAS_DIR = Path(r"C:\ATLAS-Knowledge\Profesor\capturas")  # capturas del modo manual
-BG = "#0e1117"
-FG = "#e6e6e6"
-ACC = "#4da3ff"
-WARN = "#ffb454"
-OK = "#3fb950"
+
+# ── Paleta: dark slate por capas + un solo acento ──
+BG = "#0a0d13"  # fondo de ventana
+SURF = "#10141b"  # superficie (cards grandes)
+CARD = "#151a23"  # elementos (botones, inputs)
+HOVER = "#1d2430"
+BORD = "#252c3a"  # borde 1px de todas las capas
+FG = "#e2e6ee"
+MUT = "#8a93a5"  # texto secundario
+ACC = "#3b82f6"  # acento único (azul)
+ACC_HOV = "#2f6fd6"
+OK = "#34d07c"
+OK_BG = "#0f2a1c"
+WARN = "#e3b341"
+WARN_BG = "#2e2410"
+CHIP_FG = "#a9b6cc"
+CHIP_BG = "#1b2230"
 
 
 def _idea_kwargs(v: dict) -> dict:
@@ -57,231 +75,396 @@ def _idea_kwargs(v: dict) -> dict:
 
 
 class ProfesorApp:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: ctk.CTk):
         self.prof = ProfesorTiempoReal()
         self.vision = ProfesorVision()
         self.root = root
-        root.title("🎓 Profesor ATLAS")
-        root.geometry("460x860")
-        root.configure(bg=BG)
+        self._jobs = 0  # trabajos en segundo plano activos (barra de actividad)
+
+        root.title("Profesor ATLAS")
+        root.geometry("500x920")
+        root.minsize(460, 700)
+        root.configure(fg_color=BG)
         root.attributes("-topmost", True)
 
-        # ── barra superior: métricas + controles ──
-        top = tk.Frame(root, bg=BG)
-        top.pack(fill="x", padx=10, pady=(8, 4))
-        self.lbl_precio = tk.Label(top, text="NQ —", fg=ACC, bg=BG, font=("Segoe UI", 16, "bold"))
-        self.lbl_precio.pack(side="left")
-        self.lbl_meta = tk.Label(top, text="", fg=FG, bg=BG, font=("Segoe UI", 9))
-        self.lbl_meta.pack(side="right")
+        # tipografía (jerarquía: marca 10 · precio 26 · secciones 10 · cuerpo 12)
+        self.f_marca = ctk.CTkFont("Segoe UI", 10, "bold")
+        self.f_precio = ctk.CTkFont("Segoe UI", 26, "bold")
+        self.f_sec = ctk.CTkFont("Segoe UI", 10, "bold")
+        self.f_chip = ctk.CTkFont("Segoe UI", 10, "bold")
+        self.f_peq = ctk.CTkFont("Segoe UI", 11)
+        self.f_btn = ctk.CTkFont("Segoe UI", 12)
+        self.f_bold = ctk.CTkFont("Segoe UI", 12, "bold")
+        self.f_mono = ctk.CTkFont("Consolas", 12)
 
-        self.lbl_estado = tk.Label(root, text="", fg=WARN, bg=BG, font=("Segoe UI", 8))
-        self.lbl_estado.pack(fill="x", padx=10)
+        root.grid_columnconfigure(0, weight=1)
+        root.grid_rowconfigure(1, weight=3)  # pestañas
+        root.grid_rowconfigure(3, weight=2)  # respuestas
 
-        ctrl = tk.Frame(root, bg=BG)
-        ctrl.pack(fill="x", padx=10, pady=2)
+        # ── cabecera: marca + estado + precio + contexto + controles ──
+        head = ctk.CTkFrame(
+            root, fg_color=SURF, corner_radius=14, border_width=1, border_color=BORD
+        )
+        head.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 6))
+        head.grid_columnconfigure(0, weight=1)
+
+        fila_marca = ctk.CTkFrame(head, fg_color="transparent")
+        fila_marca.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 0))
+        fila_marca.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            fila_marca,
+            text="A T L A S   ·   P R O F E S O R",
+            text_color=MUT,
+            font=self.f_marca,
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w")
+        self.pill_estado = ctk.CTkLabel(
+            fila_marca,
+            text="  —  ",
+            text_color=MUT,
+            fg_color=CHIP_BG,
+            corner_radius=99,
+            font=self.f_chip,
+            height=20,
+        )
+        self.pill_estado.grid(row=0, column=1, sticky="e")
+
+        self.lbl_precio = ctk.CTkLabel(
+            head, text="NQ  —", text_color=FG, font=self.f_precio, anchor="w"
+        )
+        self.lbl_precio.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 0))
+
+        fila_ctx = ctk.CTkFrame(head, fg_color="transparent")
+        fila_ctx.grid(row=2, column=0, sticky="ew", padx=14, pady=(2, 4))
+        self.chip_regimen = ctk.CTkLabel(
+            fila_ctx,
+            text="  sin datos  ",
+            text_color=CHIP_FG,
+            fg_color=CHIP_BG,
+            corner_radius=99,
+            font=self.f_chip,
+            height=20,
+        )
+        self.chip_regimen.pack(side="left")
+        self.lbl_meta = ctk.CTkLabel(fila_ctx, text="", text_color=MUT, font=self.f_peq)
+        self.lbl_meta.pack(side="left", padx=(10, 0))
+
+        self.lbl_estado = ctk.CTkLabel(
+            head, text="", text_color=WARN, font=self.f_peq, anchor="w", justify="left"
+        )
+        self.lbl_estado.grid(row=3, column=0, sticky="ew", padx=14)
+
+        ctrl = ctk.CTkFrame(head, fg_color="transparent")
+        ctrl.grid(row=4, column=0, sticky="ew", padx=10, pady=(2, 10))
         self.topmost = tk.BooleanVar(value=True)
-        tk.Checkbutton(
+        ctk.CTkSwitch(
             ctrl,
             text="Siempre encima",
             variable=self.topmost,
             command=self._toggle_top,
-            fg=FG,
-            bg=BG,
-            selectcolor=BG,
-            activebackground=BG,
-            activeforeground=ACC,
-            font=("Segoe UI", 8),
-        ).pack(side="left")
+            font=self.f_peq,
+            text_color=MUT,
+            progress_color=ACC,
+            switch_height=16,
+            switch_width=34,
+        ).pack(side="left", padx=(4, 12))
         self.tg_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(
+        ctk.CTkSwitch(
             ctrl,
-            text="+ Telegram",
+            text="Telegram",
             variable=self.tg_var,
-            fg=FG,
-            bg=BG,
-            selectcolor=BG,
-            activebackground=BG,
-            activeforeground=ACC,
-            font=("Segoe UI", 8),
-        ).pack(side="left", padx=(8, 0))
-        tk.Button(
+            font=self.f_peq,
+            text_color=MUT,
+            progress_color=ACC,
+            switch_height=16,
+            switch_width=34,
+        ).pack(side="left")
+        ctk.CTkButton(
             ctrl,
-            text="↻ Ahora",
+            text="Actualizar",
             command=self.refrescar,
-            bg="#21262d",
-            fg=FG,
-            relief="flat",
-            font=("Segoe UI", 8),
-        ).pack(side="right")
+            width=84,
+            height=28,
+            font=self.f_peq,
+            fg_color="transparent",
+            hover_color=HOVER,
+            border_width=1,
+            border_color=BORD,
+            text_color=MUT,
+        ).pack(side="right", padx=4)
 
-        # ── coaching en vivo ──
-        tk.Label(
+        # ── pestañas ──
+        self.tabs = ctk.CTkTabview(
             root,
-            text="📊 Coaching del momento",
-            fg=ACC,
-            bg=BG,
-            font=("Segoe UI", 10, "bold"),
-            anchor="w",
-        ).pack(fill="x", padx=10, pady=(6, 0))
-        self.txt = scrolledtext.ScrolledText(
-            root,
-            height=16,
-            wrap="word",
-            bg="#161b22",
-            fg=FG,
-            font=("Consolas", 9),
-            relief="flat",
-            insertbackground=FG,
+            fg_color=SURF,
+            border_width=1,
+            border_color=BORD,
+            segmented_button_fg_color=BG,
+            segmented_button_selected_color=CARD,
+            segmented_button_selected_hover_color=CARD,
+            segmented_button_unselected_color=BG,
+            segmented_button_unselected_hover_color=HOVER,
+            text_color=FG,
+            corner_radius=14,
         )
-        self.txt.pack(fill="both", expand=True, padx=10, pady=4)
+        self.tabs.grid(row=1, column=0, sticky="nsew", padx=12, pady=6)
+        tab_vivo = self.tabs.add("En vivo")
+        tab_eval = self.tabs.add("Evaluar")
+        tab_esc = self.tabs.add("Escuela")
+        tab_vis = self.tabs.add("Visión")
+
+        def _section(parent, texto):
+            return ctk.CTkLabel(
+                parent, text=texto.upper(), text_color=MUT, font=self.f_sec, anchor="w"
+            )
+
+        # En vivo — coaching del momento
+        tab_vivo.grid_columnconfigure(0, weight=1)
+        tab_vivo.grid_rowconfigure(1, weight=1)
+        _section(tab_vivo, "Coaching del momento — se refresca cada 15 s").grid(
+            row=0, column=0, sticky="ew", padx=6, pady=(2, 4)
+        )
+        self.txt = ctk.CTkTextbox(
+            tab_vivo,
+            fg_color=BG,
+            text_color=FG,
+            font=self.f_mono,
+            wrap="word",
+            corner_radius=10,
+            border_width=1,
+            border_color=BORD,
+        )
+        self.txt.grid(row=1, column=0, sticky="nsew", padx=2, pady=(0, 2))
         self.txt.configure(state="disabled")
 
-        # ── evaluar propuesta ──
-        ev = tk.LabelFrame(
-            root, text=" 🧪 Evalúa tu propuesta ", fg=ACC, bg=BG, font=("Segoe UI", 9, "bold")
+        # Evaluar — propuesta + valida mi idea
+        tab_eval.grid_columnconfigure(0, weight=1)
+        _section(tab_eval, "Tu propuesta de trade").grid(
+            row=0, column=0, sticky="ew", padx=6, pady=(2, 4)
         )
-        ev.pack(fill="x", padx=10, pady=4)
-        fila1 = tk.Frame(ev, bg=BG)
-        fila1.pack(fill="x", padx=6, pady=3)
+        fila1 = ctk.CTkFrame(tab_eval, fg_color="transparent")
+        fila1.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         self.dir_var = tk.StringVar(value="BUY")
-        ttk.Combobox(
-            fila1, textvariable=self.dir_var, values=["BUY", "SELL"], width=6, state="readonly"
-        ).pack(side="left")
-        tk.Label(fila1, text="Stop", fg=FG, bg=BG, font=("Segoe UI", 8)).pack(
-            side="left", padx=(8, 2)
-        )
-        self.stop_var = tk.StringVar()
-        tk.Entry(
+        ctk.CTkOptionMenu(
             fila1,
-            textvariable=self.stop_var,
-            width=9,
-            bg="#161b22",
-            fg=FG,
-            insertbackground=FG,
-            relief="flat",
+            variable=self.dir_var,
+            values=["BUY", "SELL"],
+            width=86,
+            height=34,
+            font=self.f_btn,
+            fg_color=CARD,
+            button_color=CARD,
+            button_hover_color=HOVER,
+            dropdown_fg_color=CARD,
+            dropdown_hover_color=HOVER,
         ).pack(side="left")
-        tk.Label(fila1, text="Obj", fg=FG, bg=BG, font=("Segoe UI", 8)).pack(
-            side="left", padx=(8, 2)
-        )
-        self.obj_var = tk.StringVar()
-        tk.Entry(
+        self.ent_stop = ctk.CTkEntry(
             fila1,
-            textvariable=self.obj_var,
-            width=9,
-            bg="#161b22",
-            fg=FG,
-            insertbackground=FG,
-            relief="flat",
-        ).pack(side="left")
-        fila2 = tk.Frame(ev, bg=BG)
-        fila2.pack(fill="x", padx=6, pady=3)
-        self.tesis_var = tk.StringVar()
-        tk.Entry(
+            width=110,
+            height=34,
+            placeholder_text="Stop",
+            fg_color=BG,
+            border_color=BORD,
+            placeholder_text_color=MUT,
+        )
+        self.ent_stop.pack(side="left", padx=(8, 0))
+        self.ent_obj = ctk.CTkEntry(
+            fila1,
+            width=110,
+            height=34,
+            placeholder_text="Objetivo",
+            fg_color=BG,
+            border_color=BORD,
+            placeholder_text_color=MUT,
+        )
+        self.ent_obj.pack(side="left", padx=(8, 0))
+        fila2 = ctk.CTkFrame(tab_eval, fg_color="transparent")
+        fila2.grid(row=2, column=0, sticky="ew")
+        fila2.grid_columnconfigure(0, weight=1)
+        self.ent_tesis = ctk.CTkEntry(
             fila2,
-            textvariable=self.tesis_var,
-            bg="#161b22",
-            fg=FG,
-            insertbackground=FG,
-            relief="flat",
-        ).pack(side="left", fill="x", expand=True)
-        tk.Button(
+            height=34,
+            placeholder_text="Tu tesis en UNA frase — si no la puedes articular, no operes",
+            fg_color=BG,
+            border_color=BORD,
+            placeholder_text_color=MUT,
+        )
+        self.ent_tesis.grid(row=0, column=0, sticky="ew")
+        self.ent_tesis.bind("<Return>", lambda _e: self.on_eval())
+        ctk.CTkButton(
             fila2,
             text="Evaluar",
             command=self.on_eval,
-            bg=ACC,
-            fg="#06101f",
-            relief="flat",
-            font=("Segoe UI", 9, "bold"),
-        ).pack(side="left", padx=(6, 0))
-        tk.Button(
-            ev,
-            text="🔁 Revisar mis decisiones (learning loop)",
-            command=self.on_revisar,
-            bg="#21262d",
-            fg=FG,
-            relief="flat",
-            font=("Segoe UI", 8),
-        ).pack(fill="x", padx=6, pady=(0, 3))
-        tk.Button(
-            ev,
-            text="📈 Reporte semanal (mis patrones de proceso)",
-            command=self.on_reporte,
-            bg="#21262d",
-            fg=FG,
-            relief="flat",
-            font=("Segoe UI", 8),
-        ).pack(fill="x", padx=6, pady=(0, 3))
-        tk.Button(
-            ev,
-            text="🎓 Currículo (progreso por habilidad)",
-            command=self.on_curriculo,
-            bg="#21262d",
-            fg=FG,
-            relief="flat",
-            font=("Segoe UI", 8),
-        ).pack(fill="x", padx=6, pady=(0, 3))
-        fila_esc = tk.Frame(ev, bg=ev["bg"])
-        fila_esc.pack(fill="x", padx=6, pady=(0, 3))
-        tk.Button(
-            fila_esc,
-            text="🏫 Modo enseñar (mi sesión)",
-            command=self.on_escuela,
-            bg="#21262d",
-            fg=FG,
-            relief="flat",
-            font=("Segoe UI", 8),
-        ).pack(side="left", fill="x", expand=True)
-        tk.Button(
-            fila_esc,
-            text="✅ Completar lección",
-            command=self.on_escuela_completar,
-            bg="#21262d",
-            fg=OK,
-            relief="flat",
-            font=("Segoe UI", 8),
-        ).pack(side="left", fill="x", expand=True, padx=(4, 0))
-        tk.Button(
-            ev,
-            text="🔬 Valida mi idea (harness honesto, 8 años)",
-            command=self.on_validar,
-            bg="#21262d",
-            fg=ACC,
-            relief="flat",
-            font=("Segoe UI", 8, "bold"),
-        ).pack(fill="x", padx=6, pady=(0, 3))
-        tk.Button(
-            ev,
-            text="📷 Subir foto del gráfico (enséñame a leerlo)",
-            command=self.on_foto,
-            bg="#21262d",
-            fg=FG,
-            relief="flat",
-            font=("Segoe UI", 8),
-        ).pack(fill="x", padx=6, pady=(0, 3))
-        tk.Button(
-            ev,
-            text="🖥️ Analiza mi pantalla ahora (lee lo que veo)",
-            command=self.on_pantalla,
-            bg="#1f6feb",
-            fg="#ffffff",
-            relief="flat",
-            font=("Segoe UI", 8, "bold"),
-        ).pack(fill="x", padx=6, pady=(0, 3))
-        tk.Button(
-            ev,
-            text="🎟️ Modo manual: usa tu cuenta Claude (sin coste API)",
-            command=self.on_manual,
-            bg="#21262d",
-            fg=OK,
-            relief="flat",
-            font=("Segoe UI", 8, "bold"),
-        ).pack(fill="x", padx=6, pady=(0, 5))
+            width=92,
+            height=34,
+            font=self.f_bold,
+            fg_color=ACC,
+            hover_color=ACC_HOV,
+        ).grid(row=0, column=1, padx=(8, 0))
+        ctk.CTkLabel(
+            tab_eval,
+            text="El profesor contrasta tu tesis con régimen, rango y tus fricciones.",
+            text_color=MUT,
+            font=self.f_peq,
+            anchor="w",
+        ).grid(row=3, column=0, sticky="ew", padx=6, pady=(4, 0))
 
-        # ── área de respuesta ──
-        self.resp = scrolledtext.ScrolledText(
-            root, height=8, wrap="word", bg="#0b0f14", fg=FG, font=("Consolas", 9), relief="flat"
+        ctk.CTkFrame(tab_eval, fg_color=BORD, height=1).grid(
+            row=4, column=0, sticky="ew", pady=12, padx=2
         )
-        self.resp.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+        _section(tab_eval, "Laboratorio — ¿crees haber encontrado un edge?").grid(
+            row=5, column=0, sticky="ew", padx=6, pady=(0, 4)
+        )
+        ctk.CTkButton(
+            tab_eval,
+            text="Valida mi idea   ·   harness honesto, 8 años",
+            command=self.on_validar,
+            height=42,
+            anchor="w",
+            font=self.f_bold,
+            fg_color=CARD,
+            hover_color=HOVER,
+            border_width=1,
+            border_color=BORD,
+            text_color=FG,
+        ).grid(row=6, column=0, sticky="ew", pady=(0, 4))
+        ctk.CTkLabel(
+            tab_eval,
+            text="3 compuertas: train/test, p-valor y DSR. Pre-declara UNA idea y acepta\n"
+            "el veredicto — probar muchas y quedarte la que pasa infla los p-valores.",
+            text_color=MUT,
+            font=self.f_peq,
+            anchor="w",
+            justify="left",
+        ).grid(row=7, column=0, sticky="ew", padx=6)
+
+        # Escuela — mentoría y práctica deliberada
+        tab_esc.grid_columnconfigure(0, weight=1)
+        _section(tab_esc, "Mentoría y práctica deliberada").grid(
+            row=0, column=0, sticky="ew", padx=6, pady=(2, 4)
+        )
+
+        def _item(parent, r, titulo, sub, cmd, primario=False):
+            ctk.CTkButton(
+                parent,
+                text=titulo,
+                command=cmd,
+                height=40,
+                anchor="w",
+                font=self.f_bold if primario else self.f_btn,
+                fg_color=ACC if primario else CARD,
+                hover_color=ACC_HOV if primario else HOVER,
+                border_width=0 if primario else 1,
+                border_color=BORD,
+                text_color="#ffffff" if primario else FG,
+            ).grid(row=r, column=0, sticky="ew", pady=(6, 0))
+            ctk.CTkLabel(parent, text=sub, text_color=MUT, font=self.f_peq, anchor="w").grid(
+                row=r + 1, column=0, sticky="ew", padx=8
+            )
+
+        _item(
+            tab_esc,
+            1,
+            "Modo enseñar — mi sesión de estudio",
+            "Tu lección viva + lo que ATLAS aprendió desde tu última sesión.",
+            self.on_escuela,
+            primario=True,
+        )
+        _item(
+            tab_esc,
+            3,
+            "Completar lección",
+            "Las tareas se verifican contra la base de datos — no vale marcar leído.",
+            self.on_escuela_completar,
+        )
+        _item(
+            tab_esc,
+            5,
+            "Currículo — progreso por habilidad",
+            "Mide habilidad, no PnL (últimos 30 días).",
+            self.on_curriculo,
+        )
+        _item(
+            tab_esc,
+            7,
+            "Reporte semanal — patrones de proceso",
+            "Cuadrantes, fricciones recurrentes y foco de la semana.",
+            self.on_reporte,
+        )
+        _item(
+            tab_esc,
+            9,
+            "Revisar mis decisiones — learning loop",
+            "Contrasta cada decisión con lo que hizo el mercado después.",
+            self.on_revisar,
+        )
+
+        # Visión — el profesor lee tu gráfico
+        tab_vis.grid_columnconfigure(0, weight=1)
+        _section(tab_vis, "El profesor lee tu gráfico").grid(
+            row=0, column=0, sticky="ew", padx=6, pady=(2, 4)
+        )
+        _item(
+            tab_vis,
+            1,
+            "Analizar mi pantalla ahora",
+            "Captura lo que ves y te enseña a leerlo (usa API key).",
+            self.on_pantalla,
+            primario=True,
+        )
+        _item(
+            tab_vis,
+            3,
+            "Subir foto del gráfico",
+            "Elige una captura guardada; sin API key pasa a modo manual.",
+            self.on_foto,
+        )
+        _item(
+            tab_vis,
+            5,
+            "Modo manual — tu cuenta Claude, sin coste de API",
+            "Copia el prompt + captura y pégalos en claude.ai (gratis).",
+            self.on_manual,
+        )
+
+        # ── área de respuestas ──
+        barra = ctk.CTkFrame(root, fg_color="transparent")
+        barra.grid(row=2, column=0, sticky="ew", padx=14, pady=(4, 0))
+        barra.grid_columnconfigure(0, weight=1)
+        _section(barra, "Respuestas del profesor").grid(row=0, column=0, sticky="w")
+        self.progreso = ctk.CTkProgressBar(
+            barra, mode="indeterminate", width=80, height=4, progress_color=ACC, fg_color=CARD
+        )
+        self.progreso.grid(row=0, column=1, padx=8)
+        self.progreso.grid_remove()
+        for col, (texto, cmd) in enumerate(
+            [("Copiar", self._copiar_resp), ("Limpiar", self._limpiar_resp)], start=2
+        ):
+            ctk.CTkButton(
+                barra,
+                text=texto,
+                command=cmd,
+                width=60,
+                height=24,
+                font=self.f_peq,
+                fg_color="transparent",
+                hover_color=HOVER,
+                border_width=1,
+                border_color=BORD,
+                text_color=MUT,
+            ).grid(row=0, column=col, padx=(4, 0))
+
+        self.resp = ctk.CTkTextbox(
+            root,
+            fg_color=SURF,
+            text_color=FG,
+            font=self.f_mono,
+            wrap="word",
+            corner_radius=14,
+            border_width=1,
+            border_color=BORD,
+        )
+        self.resp.grid(row=3, column=0, sticky="nsew", padx=12, pady=(4, 12))
         self.resp.configure(state="disabled")
 
         self.refrescar()
@@ -297,9 +480,49 @@ class ProfesorApp:
         widget.configure(state="disabled")
 
     def _append_resp(self, contenido):
+        stamp = time.strftime("%H:%M:%S")
         self.resp.configure(state="normal")
-        self.resp.insert("1.0", contenido + "\n\n")
+        self.resp.insert("1.0", f"─── {stamp} " + "─" * 30 + f"\n{contenido}\n\n")
         self.resp.configure(state="disabled")
+
+    def _copiar_resp(self):
+        texto = self.resp.get("1.0", "end").strip()
+        if texto:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(texto)
+
+    def _limpiar_resp(self):
+        self._set_text(self.resp, "")
+
+    def _busy(self, delta: int):
+        """Barra de actividad: visible mientras haya trabajos en segundo plano."""
+        self._jobs = max(0, self._jobs + delta)
+        if self._jobs:
+            self.progreso.grid()
+            self.progreso.start()
+        else:
+            self.progreso.stop()
+            self.progreso.grid_remove()
+
+    def _run_bg(self, aviso: str, trabajo):
+        """Anuncia `aviso`, ejecuta `trabajo` (callable → str) en un hilo para no
+        congelar la UI y anexa el resultado en el hilo principal."""
+        self._append_resp(aviso)
+        self._busy(+1)
+
+        def _hilo():
+            try:
+                txt = trabajo()
+            except Exception as exc:
+                txt = f"⚠ {exc}"
+
+            def _fin():
+                self._busy(-1)
+                self._append_resp(txt)
+
+            self.root.after(0, _fin)
+
+        threading.Thread(target=_hilo, daemon=True).start()
 
     def _contexto_vision(self) -> str:
         """Contexto que se le pasa a la visión: el estado vivo que calculan los agentes de
@@ -309,7 +532,7 @@ class ProfesorApp:
             partes.append(self.prof.contexto_para_vision())
         except Exception:
             pass
-        tesis = self.tesis_var.get().strip()
+        tesis = self.ent_tesis.get().strip()
         if tesis:
             partes.append(f"Lo que el alumno está pensando (su tesis): {tesis}")
         return "\n\n".join(partes)
@@ -328,18 +551,23 @@ class ProfesorApp:
             e = self.prof.estado()
             reg = e["agentes"].get("RegimeAgent", {}).get("data", {}).get("regimen", "?")
             lo, hi = e["rango"]
-            self.lbl_precio.config(text=f"NQ {e['precio']:,.2f}")
-            self.lbl_meta.config(text=f"{reg}\nrango {lo:,.0f}–{hi:,.0f} | ops hoy {e['ops_hoy']}")
+            self.lbl_precio.configure(text=f"NQ  {e['precio']:,.2f}")
+            self.chip_regimen.configure(text=f"  {str(reg).replace('_', ' ').lower()}  ")
+            self.lbl_meta.configure(text=f"rango {lo:,.0f}–{hi:,.0f}   ·   ops hoy {e['ops_hoy']}")
             if e["stale_min"] > 5:
-                self.lbl_estado.config(
-                    text=f"⏸ Datos con {e['stale_min']:.0f} min de antigüedad — "
-                    "enciende ATLAS+IB para tiempo real",
-                    fg=WARN,
+                self.pill_estado.configure(
+                    text=f"  ● DATOS {e['stale_min']:.0f} MIN  ", text_color=WARN, fg_color=WARN_BG
+                )
+                self.lbl_estado.configure(
+                    text="Mercado en pausa o feed apagado — enciende ATLAS+IB para tiempo real.",
+                    text_color=MUT,
                 )
             else:
-                self.lbl_estado.config(text="🟢 Datos en vivo", fg=OK)
+                self.pill_estado.configure(text="  ● EN VIVO  ", text_color=OK, fg_color=OK_BG)
+                self.lbl_estado.configure(text="")
             self._set_text(self.txt, self.prof.coaching_actual(html=False))
         except Exception as exc:
+            self.pill_estado.configure(text="  ● SIN DATOS  ", text_color=WARN, fg_color=WARN_BG)
             self._set_text(
                 self.txt,
                 f"Error leyendo estado: {exc}\n\n"
@@ -348,7 +576,7 @@ class ProfesorApp:
         self.root.after(REFRESCO_MS, self.refrescar)
 
     def on_eval(self):
-        tesis = self.tesis_var.get().strip()
+        tesis = self.ent_tesis.get().strip()
         if not tesis:
             messagebox.showwarning(
                 "Falta tesis",
@@ -358,8 +586,8 @@ class ProfesorApp:
         txt = self.prof.evaluar_propuesta(
             self.dir_var.get(),
             tesis,
-            invalidacion=self._num(self.stop_var.get()),
-            objetivo=self._num(self.obj_var.get()),
+            invalidacion=self._num(self.ent_stop.get()),
+            objetivo=self._num(self.ent_obj.get()),
         )
         self._append_resp(txt)
         if self.tg_var.get():
@@ -377,18 +605,15 @@ class ProfesorApp:
             self._entregar_manual(Path(ruta))
             return
         ctx = self._contexto_vision()  # estado vivo de ATLAS + tesis del alumno
-        self._append_resp(f"📷 Analizando {Path(ruta).name}… (puede tardar unos segundos)")
+        enviar_tg = self.tg_var.get()
 
         def _trabajo():
             txt = self.vision.analizar_grafico(ruta, ctx)
-            self.root.after(0, lambda: self._mostrar_foto(txt))
+            if enviar_tg:
+                send_telegram(txt)
+            return txt
 
-        threading.Thread(target=_trabajo, daemon=True).start()
-
-    def _mostrar_foto(self, txt):
-        self._append_resp(txt)
-        if self.tg_var.get():
-            send_telegram(txt)
+        self._run_bg(f"Analizando {Path(ruta).name}… (puede tardar unos segundos)", _trabajo)
 
     def on_pantalla(self):
         """Captura la pantalla completa y se la pasa al profesor para que enseñe a leerla.
@@ -397,12 +622,11 @@ class ProfesorApp:
             messagebox.showinfo(
                 "Falta API key",
                 "El análisis automático usa ANTHROPIC_API_KEY en .env (visión de Claude, "
-                "cuesta por uso). Si no la tienes, usa el botón 🎟️ «Modo manual»: hace lo "
-                "mismo gratis con tu cuenta de Claude.",
+                "cuesta por uso). Si no la tienes, usa «Modo manual»: hace lo mismo gratis "
+                "con tu cuenta de Claude.",
             )
             return
         ctx = self._contexto_vision()  # estado vivo de ATLAS + tesis del alumno
-        self._append_resp("🖥️ Capturando tu pantalla y analizando… (puede tardar unos segundos)")
         self.root.withdraw()  # ocúltate para no aparecer en la captura
         # da ~150ms a que el sistema borre la ventana antes de capturar
         self.root.after(150, lambda: self._capturar_y_analizar(ctx))
@@ -412,21 +636,24 @@ class ProfesorApp:
             img_bytes = self.vision.capturar_pantalla()
         except Exception as exc:
             self.root.deiconify()
-            self._append_resp(f"⚠️ No se pudo capturar la pantalla: {exc}")
+            self._append_resp(f"⚠ No se pudo capturar la pantalla: {exc}")
             return
         self.root.deiconify()  # vuelve a mostrar la ventana ya capturada
+        enviar_tg = self.tg_var.get()
 
         def _trabajo():
             txt = self.vision.analizar_imagen_bytes(img_bytes, ctx)
-            self.root.after(0, lambda: self._mostrar_foto(txt))
+            if enviar_tg:
+                send_telegram(txt)
+            return txt
 
-        threading.Thread(target=_trabajo, daemon=True).start()
+        self._run_bg("Analizando tu pantalla… (puede tardar unos segundos)", _trabajo)
 
     def on_manual(self):
         """Modo GRATIS: captura la pantalla, genera el prompt (reglas + contexto vivo) y lo
         deja en el portapapeles para que lo pegues en claude.ai con tu suscripción y adjuntes
         la captura. No usa la API de pago ni necesita ANTHROPIC_API_KEY."""
-        self._append_resp("🎟️ Preparando modo manual (tu cuenta Claude)…")
+        self._append_resp("Preparando modo manual (tu cuenta Claude)…")
         self.root.withdraw()  # ocúltate para no salir en la captura
         self.root.after(150, self._preparar_manual)
 
@@ -436,7 +663,7 @@ class ProfesorApp:
         except Exception as exc:
             self.root.deiconify()
             self._append_resp(
-                f"⚠️ No se pudo capturar la pantalla: {exc}\n"
+                f"⚠ No se pudo capturar la pantalla: {exc}\n"
                 "(El modo manual necesita Pillow: pip install pillow.)"
             )
             return
@@ -444,14 +671,14 @@ class ProfesorApp:
         try:
             ruta = self.vision.guardar_png(img_bytes, CAPTURAS_DIR)
         except Exception as exc:
-            self._append_resp(f"⚠️ No se pudo guardar la captura: {exc}")
+            self._append_resp(f"⚠ No se pudo guardar la captura: {exc}")
             return
         self._entregar_manual(ruta)
 
     def _entregar_manual(self, ruta: Path):
         """Genera el prompt (reglas + contexto vivo + tesis), lo copia al portapapeles, abre
         claude.ai y la carpeta de la imagen, y muestra las instrucciones. Compartido por la
-        captura de pantalla (🎟️) y por subir una foto sin API key. No usa la API de pago."""
+        captura de pantalla y por subir una foto sin API key. No usa la API de pago."""
         import os
         import webbrowser
 
@@ -460,9 +687,9 @@ class ProfesorApp:
             self.root.clipboard_clear()
             self.root.clipboard_append(prompt)
             self.root.update()  # fuerza a que el portapapeles persista al cerrar
-            copiado = "✅ Prompt copiado al portapapeles (Ctrl+V para pegarlo)."
+            copiado = "Prompt copiado al portapapeles (Ctrl+V para pegarlo)."
         except Exception:
-            copiado = "⚠️ No pude copiar al portapapeles — copia el prompt del texto de abajo."
+            copiado = "No pude copiar al portapapeles — copia el prompt del texto de abajo."
         try:
             os.startfile(ruta.parent)  # abre la carpeta para arrastrar la imagen  # noqa: S606
         except Exception:
@@ -473,12 +700,12 @@ class ProfesorApp:
             pass
 
         self._append_resp(
-            "🎟️ MODO MANUAL — usa tu cuenta Claude (sin coste de API):\n"
+            "MODO MANUAL — usa tu cuenta Claude (sin coste de API):\n"
             f"{copiado}\n"
-            f"📸 Imagen:\n   {ruta}\n\n"
+            f"Imagen:\n   {ruta}\n\n"
             "Pasos:\n"
             "1. En la pestaña de claude.ai que abrí, PEGA (Ctrl+V) el prompt en el chat.\n"
-            "2. Adjunta la imagen: arrástrala desde la carpeta que abrí (o usa el clip 📎).\n"
+            "2. Adjunta la imagen: arrástrala desde la carpeta que abrí (o usa el clip).\n"
             "3. Envía. Claude te enseñará a leer el gráfico con tu suscripción.\n\n"
             "── Prompt (por si el portapapeles se sobrescribe) ──\n"
             f"{prompt}"
@@ -488,7 +715,7 @@ class ProfesorApp:
         revs = self.prof.revisar_decisiones()
         if not revs:
             self._append_resp(
-                "🔁 Nada listo para revisar todavía (las decisiones necesitan mercado posterior)."
+                "Nada listo para revisar todavía (las decisiones necesitan mercado posterior)."
             )
             return
         for r in revs:
@@ -498,111 +725,116 @@ class ProfesorApp:
 
     def on_reporte(self):
         """Reporte de práctica deliberada: agrega tus decisiones y te muestra tus patrones de
-        proceso (cuadrantes, fricciones recurrentes, foco de la semana). En hilo para no
-        congelar la UI; el envío a Telegram también va en el hilo (es de red)."""
-        self._append_resp("📈 Generando reporte de práctica deliberada…")
+        proceso (cuadrantes, fricciones recurrentes, foco de la semana)."""
         enviar_tg = self.tg_var.get()
 
         def _trabajo():
-            try:
-                txt = self.prof.reporte_semanal(dias=7, html=False)
-                if enviar_tg:
-                    send_telegram(self.prof.reporte_semanal(dias=7, html=True))
-            except Exception as exc:
-                txt = f"⚠️ No se pudo generar el reporte: {exc}"
-            self.root.after(0, lambda: self._append_resp(txt))
+            txt = self.prof.reporte_semanal(dias=7, html=False)
+            if enviar_tg:
+                send_telegram(self.prof.reporte_semanal(dias=7, html=True))
+            return txt
 
-        threading.Thread(target=_trabajo, daemon=True).start()
+        self._run_bg("Generando reporte de práctica deliberada…", _trabajo)
 
     def on_curriculo(self):
-        """Currículo: progreso por habilidad (no por PnL). En hilo, igual que el reporte."""
-        self._append_resp("🎓 Generando currículo (progreso por habilidad)…")
+        """Currículo: progreso por habilidad (no por PnL)."""
         enviar_tg = self.tg_var.get()
 
         def _trabajo():
-            try:
-                txt = self.prof.reporte_curriculo(dias=30, html=False)
-                if enviar_tg:
-                    send_telegram(self.prof.reporte_curriculo(dias=30, html=True))
-            except Exception as exc:
-                txt = f"⚠️ No se pudo generar el currículo: {exc}"
-            self.root.after(0, lambda: self._append_resp(txt))
+            txt = self.prof.reporte_curriculo(dias=30, html=False)
+            if enviar_tg:
+                send_telegram(self.prof.reporte_curriculo(dias=30, html=True))
+            return txt
 
-        threading.Thread(target=_trabajo, daemon=True).start()
+        self._run_bg("Generando currículo (progreso por habilidad)…", _trabajo)
 
     def on_validar(self):
         """Formulario 'Valida mi idea' (Fase C): expresa una intuición como filtro
         sobre un setup y el harness la examina con las 3 compuertas honestas."""
-        win = tk.Toplevel(self.root)
-        win.title("🔬 Valida mi idea")
-        win.configure(bg=BG)
+        win = ctk.CTkToplevel(self.root)
+        win.title("Valida mi idea")
+        win.configure(fg_color=BG)
         win.attributes("-topmost", True)
+        # CTkToplevel a veces pierde el topmost al renderizar — reafírmalo
+        win.after(200, lambda: win.attributes("-topmost", True))
+        win.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(
+            win,
+            text="VALIDA MI IDEA — HARNESS HONESTO",
+            text_color=MUT,
+            font=self.f_sec,
+            anchor="w",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=14, pady=(12, 6))
 
         campos = {}
+        fila = [1]
 
-        def _fila(r, etiqueta, widget):
-            tk.Label(win, text=etiqueta, fg=FG, bg=BG, font=("Segoe UI", 9)).grid(
-                row=r, column=0, sticky="w", padx=8, pady=3
+        def _fila(etiqueta, widget):
+            r = fila[0]
+            ctk.CTkLabel(win, text=etiqueta, text_color=FG, font=self.f_peq, anchor="w").grid(
+                row=r, column=0, sticky="w", padx=(14, 8), pady=4
             )
-            widget.grid(row=r, column=1, sticky="ew", padx=8, pady=3)
+            widget.grid(row=r, column=1, sticky="ew", padx=(0, 14), pady=4)
+            fila[0] += 1
 
-        win.columnconfigure(1, weight=1)
-        campos["nombre"] = tk.Entry(win, bg="#161b22", fg=FG, insertbackground=FG, relief="flat")
-        _fila(0, "Nombre de tu idea*", campos["nombre"])
-        campos["setup"] = tk.StringVar(value="orb")
-        _fila(
-            1,
-            "Setup (pool de candidatos)",
-            ttk.Combobox(
+        def _entry(placeholder=""):
+            return ctk.CTkEntry(
                 win,
-                textvariable=campos["setup"],
-                values=["orb", "vwap", "momentum"],
-                state="readonly",
-            ),
-        )
+                height=32,
+                placeholder_text=placeholder,
+                fg_color=SURF,
+                border_color=BORD,
+                placeholder_text_color=MUT,
+            )
+
+        def _menu(var, valores):
+            return ctk.CTkOptionMenu(
+                win,
+                variable=var,
+                values=valores,
+                height=32,
+                font=self.f_peq,
+                fg_color=CARD,
+                button_color=CARD,
+                button_hover_color=HOVER,
+                dropdown_fg_color=CARD,
+                dropdown_hover_color=HOVER,
+            )
+
+        campos["nombre"] = _entry("p. ej. ORB solo jueves con volumen")
+        _fila("Nombre de tu idea *", campos["nombre"])
+        campos["setup"] = tk.StringVar(value="orb")
+        _fila("Setup (pool de candidatos)", _menu(campos["setup"], ["orb", "vwap", "momentum"]))
         campos["lado"] = tk.StringVar(value="ambos")
-        _fila(
-            2,
-            "Lado",
-            ttk.Combobox(
-                win, textvariable=campos["lado"], values=["ambos", "BUY", "SELL"], state="readonly"
-            ),
-        )
-        campos["dias"] = tk.Entry(win, bg="#161b22", fg=FG, insertbackground=FG, relief="flat")
-        _fila(3, "Días (ej: jue,vie — vacío = todos)", campos["dias"])
+        _fila("Lado", _menu(campos["lado"], ["ambos", "BUY", "SELL"]))
+        campos["dias"] = _entry("jue,vie — vacío = todos")
+        _fila("Días", campos["dias"])
         campos["alineado"] = tk.StringVar(value="indiferente")
         _fila(
-            4,
             "Dirección interna / pendiente",
-            ttk.Combobox(
-                win,
-                textvariable=campos["alineado"],
-                values=["indiferente", "a favor", "en contra"],
-                state="readonly",
-            ),
+            _menu(campos["alineado"], ["indiferente", "a favor", "en contra"]),
         )
-        for r, (clave, etiq) in enumerate(
-            [
-                ("rango_min", "Magnitud mínima (pts)"),
-                ("rango_max", "Magnitud máxima (pts)"),
-                ("vol_rel_min", "Vol. relativo 1ª hora ≥ (solo orb)"),
-                ("cruces_max", "Cruces VWAP ≤ (solo vwap)"),
-            ],
-            start=5,
-        ):
-            campos[clave] = tk.Entry(win, bg="#161b22", fg=FG, insertbackground=FG, relief="flat")
-            _fila(r, etiq, campos[clave])
+        for clave, etiq, pista in [
+            ("rango_min", "Magnitud mínima (pts)", "vacío = sin filtro"),
+            ("rango_max", "Magnitud máxima (pts)", "vacío = sin filtro"),
+            ("vol_rel_min", "Vol. relativo 1ª hora ≥", "solo orb"),
+            ("cruces_max", "Cruces VWAP ≤", "solo vwap"),
+        ]:
+            campos[clave] = _entry(pista)
+            _fila(etiq, campos[clave])
 
-        tk.Label(
+        ctk.CTkLabel(
             win,
-            text="⚠️ Pre-declara UNA idea y acepta el veredicto. Probar muchas y\n"
-            "quedarte la que pasa infla los p-valores (data snooping).\n"
-            "La 1ª vez por setup tarda ~1-2 min (simula 8 años).",
-            fg=WARN,
-            bg=BG,
-            font=("Segoe UI", 8),
+            text="Pre-declara UNA idea y acepta el veredicto. Probar muchas y quedarte\n"
+            "la que pasa infla los p-valores (data snooping). La primera vez por\n"
+            "setup tarda ~1-2 min (simula 8 años).",
+            text_color=WARN,
+            font=self.f_peq,
             justify="left",
-        ).grid(row=9, column=0, columnspan=2, sticky="w", padx=8, pady=(6, 2))
+            anchor="w",
+        ).grid(row=fila[0], column=0, columnspan=2, sticky="w", padx=14, pady=(10, 2))
+        fila[0] += 1
 
         def _examinar():
             nombre = campos["nombre"].get().strip()
@@ -618,55 +850,53 @@ class ProfesorApp:
                 messagebox.showerror("Formulario", f"Valor no válido: {exc}", parent=win)
                 return
             win.destroy()
-            self._append_resp(f"🔬 Examinando «{nombre}» contra 8 años (puede tardar)…")
 
             def _trabajo():
-                try:
-                    from training.validar_idea import guardar, parsear_idea, render, validar
+                from training.validar_idea import guardar, parsear_idea, render, validar
 
-                    spec = parsear_idea(nombre, **kwargs)
-                    res = validar(spec)
-                    txt = render(res)
-                    guardar(res)
-                except Exception as exc:
-                    txt = f"⚠️ No se pudo validar la idea: {exc}"
-                self.root.after(0, lambda: self._append_resp(txt))
+                spec = parsear_idea(nombre, **kwargs)
+                res = validar(spec)
+                txt = render(res)
+                guardar(res)
+                return txt
 
-            threading.Thread(target=_trabajo, daemon=True).start()
+            self._run_bg(f"Examinando «{nombre}» contra 8 años (puede tardar)…", _trabajo)
 
-        tk.Button(
+        ctk.CTkButton(
             win,
             text="Examinar con el harness",
             command=_examinar,
-            bg=ACC,
-            fg="#06101f",
-            relief="flat",
-            font=("Segoe UI", 9, "bold"),
-        ).grid(row=10, column=0, columnspan=2, sticky="ew", padx=8, pady=(4, 8))
+            height=38,
+            font=self.f_bold,
+            fg_color=ACC,
+            hover_color=ACC_HOV,
+        ).grid(row=fila[0], column=0, columnspan=2, sticky="ew", padx=14, pady=(8, 14))
 
     def on_escuela(self):
         """MODO ENSEÑAR: sesión de estudio — lo que ATLAS aprendió + tu lección viva."""
-        try:
+
+        def _trabajo():
             from core import escuela
 
-            txt = escuela.sesion_estudio()
-        except Exception as exc:
-            txt = f"⚠️ Escuela no disponible: {exc}"
-        self._append_resp(txt)
+            return escuela.sesion_estudio()
+
+        self._run_bg("Preparando tu sesión de estudio…", _trabajo)
 
     def on_escuela_completar(self):
         """Intenta completar la lección actual (las de tarea se verifican con datos)."""
-        try:
+
+        def _trabajo():
             from core import escuela
 
             _ok, txt = escuela.completar()
-        except Exception as exc:
-            txt = f"⚠️ Escuela no disponible: {exc}"
-        self._append_resp(txt)
+            return txt
+
+        self._run_bg("Verificando tu lección…", _trabajo)
 
 
 def main():
-    root = tk.Tk()
+    ctk.set_appearance_mode("dark")
+    root = ctk.CTk()
     ProfesorApp(root)
     root.mainloop()
 
