@@ -44,6 +44,11 @@ _DEFAULT_VISION_MODEL = "meta/llama-3.2-90b-vision-instruct"
 # NVIDIA acepta imágenes inline hasta ~180KB en base64; por encima hay que reducir.
 _MAX_IMG_B64_BYTES = 180_000
 
+# Marcador interno: el backend de pago se quedó SIN créditos o alcanzó el límite de
+# uso → la app lo detecta para caer automáticamente al modo manual (claude.ai gratis).
+# Va como prefijo del texto devuelto; usa \x00 para no colisionar con contenido real.
+SIN_CREDITOS = "\x00__SIN_CREDITOS__\x00"
+
 _MEDIA = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -134,6 +139,19 @@ class ProfesorVision:
     def backend(self) -> str:
         """'openai' (NVIDIA/compatible), 'anthropic' o '' si no hay ninguno."""
         return self._cfg["proveedor"]
+
+    @staticmethod
+    def es_sin_creditos(texto: str) -> bool:
+        """True si el análisis falló por falta de créditos/límite del proveedor de pago
+        → la app debe caer a modo manual."""
+        return isinstance(texto, str) and texto.startswith(SIN_CREDITOS)
+
+    @staticmethod
+    def sin_marcador(texto: str) -> str:
+        """Quita el marcador interno SIN_CREDITOS para mostrar el mensaje limpio."""
+        if isinstance(texto, str) and texto.startswith(SIN_CREDITOS):
+            return texto[len(SIN_CREDITOS) :]
+        return texto
 
     def analizar_grafico(self, ruta_imagen: str, contexto_extra: str = "") -> str:
         """Mira la imagen de un ARCHIVO de gráfico y devuelve la lección. NO predice."""
@@ -294,6 +312,13 @@ class ProfesorVision:
                 f"⚠️ Modelo no encontrado: {self._cfg['model']}. Ajusta VISION_MODEL en .env "
                 "a un modelo con visión válido del proveedor."
             )
+        # Sin créditos / límite de uso alcanzado → la app cae a modo manual.
+        cuerpo = (r.text or "").lower()
+        if r.status_code in (402, 429) or (
+            r.status_code == 403
+            and any(w in cuerpo for w in ("credit", "quota", "exceeded", "insufficient", "limit"))
+        ):
+            return SIN_CREDITOS + "NVIDIA sin créditos o límite de uso alcanzado."
         if r.status_code >= 400:
             detalle = r.text[:300]
             return f"⚠️ Error del proveedor de visión ({r.status_code}): {detalle}"
@@ -355,9 +380,17 @@ def main():
         return
     pv = ProfesorVision()
     if sys.argv[1] in ("--pantalla", "-p"):
-        print(pv.analizar_pantalla(" ".join(sys.argv[2:])))
+        res = pv.analizar_pantalla(" ".join(sys.argv[2:]))
     else:
-        print(pv.analizar_grafico(sys.argv[1], " ".join(sys.argv[2:])))
+        res = pv.analizar_grafico(sys.argv[1], " ".join(sys.argv[2:]))
+    if ProfesorVision.es_sin_creditos(res):
+        print(ProfesorVision.sin_marcador(res))
+        print(
+            "→ Sin créditos en el backend automático. Usa la app (botón «Modo manual») "
+            "para analizarlo gratis con tu suscripción de Claude."
+        )
+    else:
+        print(res)
 
 
 if __name__ == "__main__":

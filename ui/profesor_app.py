@@ -504,9 +504,12 @@ class ProfesorApp:
             self.progreso.stop()
             self.progreso.grid_remove()
 
-    def _run_bg(self, aviso: str, trabajo):
+    def _run_bg(self, aviso: str, trabajo, manual_fallback=None):
         """Anuncia `aviso`, ejecuta `trabajo` (callable → str) en un hilo para no
-        congelar la UI y anexa el resultado en el hilo principal."""
+        congelar la UI y anexa el resultado en el hilo principal.
+
+        Si `manual_fallback` se pasa y el resultado indica que el backend automático
+        se quedó sin créditos/límite (visión), cae automáticamente al modo manual."""
         self._append_resp(aviso)
         self._busy(+1)
 
@@ -518,7 +521,14 @@ class ProfesorApp:
 
             def _fin():
                 self._busy(-1)
-                self._append_resp(txt)
+                if manual_fallback is not None and self.vision.es_sin_creditos(txt):
+                    self._append_resp(
+                        f"⚠ {self.vision.sin_marcador(txt)} "
+                        "→ cambiando a modo manual (tu cuenta Claude, gratis)."
+                    )
+                    manual_fallback()
+                else:
+                    self._append_resp(self.vision.sin_marcador(txt))
 
             self.root.after(0, _fin)
 
@@ -609,11 +619,15 @@ class ProfesorApp:
 
         def _trabajo():
             txt = self.vision.analizar_grafico(ruta, ctx)
-            if enviar_tg:
+            if enviar_tg and not self.vision.es_sin_creditos(txt):
                 send_telegram(txt)
             return txt
 
-        self._run_bg(f"Analizando {Path(ruta).name}… (puede tardar unos segundos)", _trabajo)
+        self._run_bg(
+            f"Analizando {Path(ruta).name}… (puede tardar unos segundos)",
+            _trabajo,
+            manual_fallback=lambda: self._entregar_manual(Path(ruta)),
+        )
 
     def on_pantalla(self):
         """Captura la pantalla completa y se la pasa al profesor para que enseñe a leerla.
@@ -645,11 +659,24 @@ class ProfesorApp:
 
         def _trabajo():
             txt = self.vision.analizar_imagen_bytes(img_bytes, ctx)
-            if enviar_tg:
+            if enviar_tg and not self.vision.es_sin_creditos(txt):
                 send_telegram(txt)
             return txt
 
-        self._run_bg("Analizando tu pantalla… (puede tardar unos segundos)", _trabajo)
+        def _manual():
+            # sin créditos → guardamos la captura ya tomada y entregamos modo manual
+            try:
+                ruta = self.vision.guardar_png(img_bytes, CAPTURAS_DIR)
+            except Exception as exc:
+                self._append_resp(f"⚠ No se pudo guardar la captura para modo manual: {exc}")
+                return
+            self._entregar_manual(ruta)
+
+        self._run_bg(
+            "Analizando tu pantalla… (puede tardar unos segundos)",
+            _trabajo,
+            manual_fallback=_manual,
+        )
 
     def on_manual(self):
         """Modo GRATIS: captura la pantalla, genera el prompt (reglas + contexto vivo) y lo
