@@ -5,10 +5,19 @@ Usa visión de Claude (modelo claude-opus-4-8) para mirar la imagen de TU gráfi
 profesor: enseña CONTEXTO y RAZONAMIENTO, **NUNCA predice ni da señales** de compra/venta
 — probamos que eso no tiene edge; aquí te entrena el ojo, no te da el pez.
 
-Requiere:
-  - `pip install anthropic` (SDK oficial)
-  - ANTHROPIC_API_KEY en el entorno o en .env  (la API de Claude SÍ cuesta dinero por uso;
-    por eso es OPT-IN y no se llama sola).
+Dos formas de análisis AUTOMÁTICO (se elige sola por las keys presentes en .env):
+  A) Proveedor compatible con OpenAI (p. ej. NVIDIA build.nvidia.com — modelos con
+     visión GRATIS). Config en .env:
+       - NVIDIA_API_KEY=...   (o VISION_API_KEY=...)   ← activa este backend
+       - VISION_BASE_URL=...  (opcional; por defecto el endpoint de NVIDIA)
+       - VISION_MODEL=...     (opcional; por defecto un VLM de NVIDIA)
+     No requiere el SDK de openai — se llama por HTTP con `requests`.
+  B) Visión de Claude (la más capaz, pero la API de Anthropic CUESTA por uso):
+       - `pip install anthropic`
+       - ANTHROPIC_API_KEY=... en .env
+
+Si NO hay ninguna key, la app cae al MODO MANUAL (pegar en claude.ai con tu
+suscripción, gratis). Prioridad: OpenAI-compatible (NVIDIA) → Anthropic → manual.
 
 CLI:
   python -m core.profesor_vision ruta/al/grafico.png   # analiza un archivo
@@ -22,8 +31,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-MODELO = "claude-opus-4-8"  # tiene visión; el más capaz
+MODELO = "claude-opus-4-8"  # modelo Anthropic (visión); el más capaz
 _ENV_PATH = Path(__file__).parent.parent / ".env"
+
+# ── Backend compatible con OpenAI (NVIDIA por defecto) ──────────────────────────
+# NVIDIA (build.nvidia.com) expone una API compatible con la de OpenAI y ofrece
+# modelos con visión gratis. Cualquier proveedor compatible-OpenAI sirve con solo
+# cambiar VISION_BASE_URL / VISION_MODEL en .env.
+_OPENAI_KEY_NAMES = ("VISION_API_KEY", "NVIDIA_API_KEY")
+_DEFAULT_VISION_BASE_URL = "https://integrate.api.nvidia.com/v1"
+_DEFAULT_VISION_MODEL = "meta/llama-3.2-90b-vision-instruct"
+# NVIDIA acepta imágenes inline hasta ~180KB en base64; por encima hay que reducir.
+_MAX_IMG_B64_BYTES = 180_000
 
 _MEDIA = {
     ".png": "image/png",
@@ -63,29 +82,58 @@ _PROMPT = (
 )
 
 
-def _leer_api_key() -> str:
+def _env(nombre: str) -> str:
+    """Lee una variable del entorno o, si falta, del archivo .env. Devuelve '' si no está."""
     import os
 
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    if key:
-        return key
+    val = os.environ.get(nombre, "").strip()
+    if val:
+        return val
     try:
         for line in _ENV_PATH.read_text(encoding="utf-8").splitlines():
             line = line.strip()
-            if line.startswith("ANTHROPIC_API_KEY"):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
+            if line.startswith(nombre) and "=" in line:
+                # evita que "NVIDIA_API_KEY_X" matchee "NVIDIA_API_KEY"
+                clave = line.split("=", 1)[0].strip()
+                if clave == nombre:
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
     except Exception:
         pass
     return ""
 
 
+def _leer_config() -> dict:
+    """Elige el backend de visión según las keys presentes.
+    Prioridad: compatible-OpenAI (NVIDIA) → Anthropic → ninguno (modo manual).
+    Devuelve {"proveedor", "key", "base_url", "model"} (proveedor='' si no hay key)."""
+    for nombre in _OPENAI_KEY_NAMES:
+        key = _env(nombre)
+        if key:
+            return {
+                "proveedor": "openai",
+                "key": key,
+                "base_url": _env("VISION_BASE_URL") or _DEFAULT_VISION_BASE_URL,
+                "model": _env("VISION_MODEL") or _DEFAULT_VISION_MODEL,
+            }
+    key = _env("ANTHROPIC_API_KEY")
+    if key:
+        return {"proveedor": "anthropic", "key": key, "base_url": "", "model": MODELO}
+    return {"proveedor": "", "key": "", "base_url": "", "model": ""}
+
+
 class ProfesorVision:
     def __init__(self):
-        self._key = _leer_api_key()
+        self._cfg = _leer_config()
+        self._key = self._cfg["key"]  # compat: la app y el código viejo leen _key
 
     @property
     def disponible(self) -> bool:
-        return bool(self._key)
+        return bool(self._cfg["proveedor"])
+
+    @property
+    def backend(self) -> str:
+        """'openai' (NVIDIA/compatible), 'anthropic' o '' si no hay ninguno."""
+        return self._cfg["proveedor"]
 
     def analizar_grafico(self, ruta_imagen: str, contexto_extra: str = "") -> str:
         """Mira la imagen de un ARCHIVO de gráfico y devuelve la lección. NO predice."""
@@ -158,11 +206,105 @@ class ProfesorVision:
     @staticmethod
     def _falta_key() -> str:
         return (
-            "⚠️ Falta ANTHROPIC_API_KEY (en .env o entorno). Esta función usa visión de "
-            "Claude, que cuesta por uso, por eso es opt-in. Añade tu clave para activarla."
+            "⚠️ No hay backend de visión configurado. Opciones en .env:\n"
+            "  • NVIDIA_API_KEY=...  → análisis automático GRATIS (build.nvidia.com).\n"
+            "  • ANTHROPIC_API_KEY=...  → visión de Claude (mejor calidad, cuesta por uso).\n"
+            "O usa «Modo manual»: pega el prompt en claude.ai con tu suscripción (gratis)."
         )
 
+    # ── Despachador ─────────────────────────────────────────────────────────────
     def _analizar_bytes(
+        self, img_bytes: bytes, media: str, contexto_extra: str = "", fuente: str = "📷 gráfico"
+    ) -> str:
+        """Manda la imagen al backend configurado y devuelve la lección. NO predice."""
+        if self._cfg["proveedor"] == "openai":
+            return self._analizar_bytes_openai(img_bytes, media, contexto_extra, fuente)
+        if self._cfg["proveedor"] == "anthropic":
+            return self._analizar_bytes_anthropic(img_bytes, media, contexto_extra, fuente)
+        return self._falta_key()
+
+    @staticmethod
+    def _reducir_imagen(img_bytes: bytes, media: str) -> tuple[str, str]:
+        """Devuelve (base64, media_type) reduciendo la imagen si su base64 excede el
+        límite inline de NVIDIA (~180KB). Reencoda a JPEG y baja resolución/calidad
+        hasta entrar. Si Pillow no está, devuelve el original tal cual."""
+        b64 = base64.standard_b64encode(img_bytes).decode("utf-8")
+        if len(b64) <= _MAX_IMG_B64_BYTES:
+            return b64, media
+        try:
+            import io
+
+            from PIL import Image
+        except ImportError:
+            return b64, media  # sin Pillow no podemos reducir; que el proveedor decida
+        img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+        lado_max = 1600
+        for _ in range(6):
+            w, h = img.size
+            if max(w, h) > lado_max:
+                escala = lado_max / max(w, h)
+                img = img.resize((int(w * escala), int(h * escala)), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=75)
+            nuevo = base64.standard_b64encode(buf.getvalue()).decode("utf-8")
+            if len(nuevo) <= _MAX_IMG_B64_BYTES:
+                return nuevo, "image/jpeg"
+            lado_max = int(lado_max * 0.8)  # aún grande → reducir más
+        return nuevo, "image/jpeg"  # el mejor esfuerzo alcanzado
+
+    def _analizar_bytes_openai(
+        self, img_bytes: bytes, media: str, contexto_extra: str = "", fuente: str = "📷 gráfico"
+    ) -> str:
+        """Backend compatible con OpenAI (NVIDIA por defecto). Llama por HTTP, sin SDK."""
+        import requests
+
+        data, media = self._reducir_imagen(img_bytes, media)
+        texto = _PROMPT + (f"\n\n{contexto_extra}" if contexto_extra else "")
+        url = self._cfg["base_url"].rstrip("/") + "/chat/completions"
+        payload = {
+            "model": self._cfg["model"],
+            "max_tokens": 2000,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": _SYSTEM},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": texto},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{media};base64,{data}"},
+                        },
+                    ],
+                },
+            ],
+        }
+        headers = {
+            "Authorization": f"Bearer {self._cfg['key']}",
+            "Accept": "application/json",
+        }
+        try:
+            r = requests.post(url, headers=headers, json=payload, timeout=120)
+        except Exception as e:
+            return f"⚠️ No se pudo conectar al proveedor de visión (¿internet?): {e}"
+        if r.status_code == 401:
+            return "⚠️ API key de visión inválida (revisa NVIDIA_API_KEY/VISION_API_KEY en .env)."
+        if r.status_code == 404:
+            return (
+                f"⚠️ Modelo no encontrado: {self._cfg['model']}. Ajusta VISION_MODEL en .env "
+                "a un modelo con visión válido del proveedor."
+            )
+        if r.status_code >= 400:
+            detalle = r.text[:300]
+            return f"⚠️ Error del proveedor de visión ({r.status_code}): {detalle}"
+        try:
+            leccion = r.json()["choices"][0]["message"]["content"].strip()
+        except Exception as e:
+            return f"⚠️ Respuesta inesperada del proveedor de visión: {e}"
+        leccion = leccion or "(sin contenido)"
+        return f"{fuente} — lectura (enseñanza, NO señal):\n\n{leccion}"
+
+    def _analizar_bytes_anthropic(
         self, img_bytes: bytes, media: str, contexto_extra: str = "", fuente: str = "📷 gráfico"
     ) -> str:
         """Núcleo: manda la imagen (en bytes) a la visión de Claude y devuelve la lección."""

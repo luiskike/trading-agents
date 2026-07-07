@@ -621,9 +621,11 @@ class ProfesorApp:
         if not self.vision.disponible:
             messagebox.showinfo(
                 "Falta API key",
-                "El análisis automático usa ANTHROPIC_API_KEY en .env (visión de Claude, "
-                "cuesta por uso). Si no la tienes, usa «Modo manual»: hace lo mismo gratis "
-                "con tu cuenta de Claude.",
+                "El análisis automático necesita una key en .env:\n"
+                "  • NVIDIA_API_KEY  → GRATIS (build.nvidia.com), o\n"
+                "  • ANTHROPIC_API_KEY  → visión de Claude (mejor, cuesta por uso).\n\n"
+                "Si no tienes ninguna, usa «Modo manual»: hace lo mismo gratis con tu "
+                "cuenta de Claude (copiar/pegar en claude.ai).",
             )
             return
         ctx = self._contexto_vision()  # estado vivo de ATLAS + tesis del alumno
