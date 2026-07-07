@@ -173,10 +173,16 @@ def _contar_warnings_instancias(ventana_s: int) -> int:
                     ts = datetime.strptime(
                         f"{ahora.strftime('%Y-%m-%d')} {ts_str}", "%Y-%m-%d %H:%M:%S"
                     )
-                    if (ahora - ts).total_seconds() <= ventana_s:
+                    edad = (ahora - ts).total_seconds()
+                    # El log solo trae HH:MM:SS (sin fecha), así que reconstruimos
+                    # con la fecha de HOY. Una línea de un día anterior cuyo reloj
+                    # sea POSTERIOR a la hora actual da edad NEGATIVA: es un warning
+                    # viejo (p.ej. de anteayer a las 20:07 leído a las 18:48), NO
+                    # uno fresco. Solo contar dentro de [0, ventana]; nunca romper
+                    # por edad, porque tras un reinicio el motor caído no logueó y
+                    # las 500 líneas mezclan cronologías de varios días.
+                    if 0 <= edad <= ventana_s:
                         count += 1
-                    else:
-                        break  # líneas más antiguas, salir
                 except Exception:
                     continue
         return count
