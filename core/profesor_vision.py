@@ -40,7 +40,11 @@ _ENV_PATH = Path(__file__).parent.parent / ".env"
 # cambiar VISION_BASE_URL / VISION_MODEL en .env.
 _OPENAI_KEY_NAMES = ("VISION_API_KEY", "NVIDIA_API_KEY")
 _DEFAULT_VISION_BASE_URL = "https://integrate.api.nvidia.com/v1"
-_DEFAULT_VISION_MODEL = "meta/llama-3.2-90b-vision-instruct"
+# Llama 4 Maverick: en pruebas fue el unico VLM gratis de NVIDIA que (a) leyo bien
+# graficos reales sin inventar indicadores inexistentes y (b) reconocio cuando la
+# imagen NO era un grafico (en vez de alucinar niveles). llama-3.2-90b y nemotron-vl
+# alucinaban un analisis completo sobre una captura sin grafico. Cambiable con VISION_MODEL.
+_DEFAULT_VISION_MODEL = "meta/llama-4-maverick-17b-128e-instruct"
 # NVIDIA acepta imágenes inline hasta ~180KB en base64; por encima hay que reducir.
 _MAX_IMG_B64_BYTES = 180_000
 
@@ -302,7 +306,9 @@ class ProfesorVision:
             "Accept": "application/json",
         }
         try:
-            r = requests.post(url, headers=headers, json=payload, timeout=120)
+            # 180s: los endpoints gratis de NVIDIA pueden tardar en el primer request
+            # tras un rato inactivo (arranque en frío del modelo).
+            r = requests.post(url, headers=headers, json=payload, timeout=180)
         except Exception as e:
             return f"⚠️ No se pudo conectar al proveedor de visión (¿internet?): {e}"
         if r.status_code == 401:
