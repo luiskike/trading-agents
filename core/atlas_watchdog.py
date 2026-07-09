@@ -43,6 +43,7 @@ IB_DISCONNECT_ALERT_S = (
     180  # 3 min de IB desconectado seguido → alertar (no reiniciar, IB reconecta solo)
 )
 MAX_HEARTBEAT_AGE_S = 300  # 5 min sin heartbeat = congelado
+COLD_START_AGE_S = 3600  # heartbeat > 1h = PC estuvo apagado (arranque frío), no cuelgue real
 INSTANCES_WINDOW_S = 180  # ventana para contar warnings
 INSTANCES_THRESHOLD = 3  # nº de warnings para detectar bloqueo
 MAX_RESTARTS_PER_HOUR = 5  # evitar loop de reinicios
@@ -310,7 +311,7 @@ def _arrancar_atlas() -> int | None:
         return None
 
 
-def _reiniciar(motivo: str, estado: dict) -> bool:
+def _reiniciar(motivo: str, estado: dict, contar_para_limite: bool = True) -> bool:
     """Mata ATLAS y deja que start_atlas.bat lo reinicie via :loop.
 
     El watchdog NO arranca instancias nuevas para evitar instancias dobles:
@@ -319,6 +320,10 @@ def _reiniciar(motivo: str, estado: dict) -> bool:
         por el clientId=1 de IB Gateway → Error 326 en cascada
 
     El watchdog solo mata procesos congelados. El bat gestiona el arranque.
+
+    `contar_para_limite`: si es False (arranque frío tras PC apagado) el reinicio
+    NO se apunta en la lista de la última hora, para no disparar el circuit
+    breaker de 5 reinicios/hora en un simple reencendido ruidoso.
     """
     log.warning("KILL: %s — start_atlas.bat reiniciara en ~10s", motivo)
     _escribir_status(f"KILL — {motivo} — esperando reinicio del bat")
@@ -326,7 +331,8 @@ def _reiniciar(motivo: str, estado: dict) -> bool:
     _matar_atlas()
 
     ahora_iso = datetime.now(UTC).isoformat()
-    estado.setdefault("reinicios", []).append(ahora_iso)
+    if contar_para_limite:
+        estado.setdefault("reinicios", []).append(ahora_iso)
     estado["total_reinicios"] = estado.get("total_reinicios", 0) + 1
     estado["ultimo_reinicio"] = ahora_iso
     estado["ultimo_motivo"] = motivo
@@ -421,6 +427,28 @@ def main():
 
             # ── ATLAS no está sano ────────────────────────────────────────────────
             log.warning("Salud FALLIDA: %s", motivo)
+
+            # Arranque frío: si el heartbeat es de hace más de 1h, el motor no
+            # estaba corriendo (PC apagado), no es un cuelgue real. Reiniciamos
+            # igual, pero sin contarlo contra el circuit breaker de 5/hora — así
+            # un reencendido nunca dispara el freno de 1h.
+            hb_actual = _leer_heartbeat()
+            es_arranque_frio = (
+                hb_actual is not None
+                and (datetime.now() - hb_actual).total_seconds() > COLD_START_AGE_S
+            )
+            if es_arranque_frio:
+                log.info("Arranque frío detectado (heartbeat viejo) — reinicio no cuenta al límite")
+                _reiniciar(motivo, estado, contar_para_limite=False)
+                time.sleep(RESTART_WAIT_S)
+                if not _atlas_corriendo():
+                    log.warning(
+                        "start_atlas.bat no reinició ATLAS en %ds — arrancando directamente",
+                        RESTART_WAIT_S,
+                    )
+                    _arrancar_atlas()
+                ultimo_reinicio_ts = datetime.now(UTC)
+                continue
 
             # Verificar límite de reinicios por hora
             n_hora = _reinicios_ultima_hora(estado)
