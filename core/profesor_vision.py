@@ -163,10 +163,10 @@ class ProfesorVision:
             return self._falta_key()
         p = Path(ruta_imagen)
         if not p.exists():
-            return f"⚠️ No encuentro la imagen: {ruta_imagen}"
+            return f"! No encuentro la imagen: {ruta_imagen}"
         media = _MEDIA.get(p.suffix.lower())
         if not media:
-            return f"⚠️ Formato no soportado ({p.suffix}). Usa PNG, JPG, GIF o WEBP."
+            return f"! Formato no soportado ({p.suffix}). Usa PNG, JPG, GIF o WEBP."
         return self._analizar_bytes(p.read_bytes(), media, contexto_extra)
 
     @staticmethod
@@ -192,7 +192,7 @@ class ProfesorVision:
         try:
             img_bytes = self.capturar_pantalla()
         except RuntimeError as e:
-            return f"⚠️ {e}"
+            return f"! {e}"
         return self._analizar_bytes(img_bytes, "image/png", contexto_extra, fuente="🖥️ pantalla")
 
     def analizar_imagen_bytes(self, img_bytes: bytes, contexto_extra: str = "") -> str:
@@ -228,7 +228,7 @@ class ProfesorVision:
     @staticmethod
     def _falta_key() -> str:
         return (
-            "⚠️ No hay backend de visión configurado. Opciones en .env:\n"
+            "! No hay backend de visión configurado. Opciones en .env:\n"
             "  • NVIDIA_API_KEY=...  → análisis automático GRATIS (build.nvidia.com).\n"
             "  • ANTHROPIC_API_KEY=...  → visión de Claude (mejor calidad, cuesta por uso).\n"
             "O usa «Modo manual»: pega el prompt en claude.ai con tu suscripción (gratis)."
@@ -310,12 +310,12 @@ class ProfesorVision:
             # tras un rato inactivo (arranque en frío del modelo).
             r = requests.post(url, headers=headers, json=payload, timeout=180)
         except Exception as e:
-            return f"⚠️ No se pudo conectar al proveedor de visión (¿internet?): {e}"
+            return f"! No se pudo conectar al proveedor de visión (¿internet?): {e}"
         if r.status_code == 401:
-            return "⚠️ API key de visión inválida (revisa NVIDIA_API_KEY/VISION_API_KEY en .env)."
+            return "! API key de visión inválida (revisa NVIDIA_API_KEY/VISION_API_KEY en .env)."
         if r.status_code == 404:
             return (
-                f"⚠️ Modelo no encontrado: {self._cfg['model']}. Ajusta VISION_MODEL en .env "
+                f"! Modelo no encontrado: {self._cfg['model']}. Ajusta VISION_MODEL en .env "
                 "a un modelo con visión válido del proveedor."
             )
         # Sin créditos / límite de uso alcanzado → la app cae a modo manual.
@@ -327,11 +327,11 @@ class ProfesorVision:
             return SIN_CREDITOS + "NVIDIA sin créditos o límite de uso alcanzado."
         if r.status_code >= 400:
             detalle = r.text[:300]
-            return f"⚠️ Error del proveedor de visión ({r.status_code}): {detalle}"
+            return f"! Error del proveedor de visión ({r.status_code}): {detalle}"
         try:
             leccion = r.json()["choices"][0]["message"]["content"].strip()
         except Exception as e:
-            return f"⚠️ Respuesta inesperada del proveedor de visión: {e}"
+            return f"! Respuesta inesperada del proveedor de visión: {e}"
         leccion = leccion or "(sin contenido)"
         return f"{fuente} — lectura (enseñanza, NO señal):\n\n{leccion}"
 
@@ -343,7 +343,7 @@ class ProfesorVision:
             import anthropic
         except ImportError:
             return (
-                "⚠️ Falta el SDK: instala con  pip install anthropic  "
+                "! Falta el SDK: instala con  pip install anthropic  "
                 "(en tu venv) y vuelve a intentar."
             )
         data = base64.standard_b64encode(img_bytes).decode("utf-8")
@@ -368,11 +368,11 @@ class ProfesorVision:
                 ],
             )
         except anthropic.AuthenticationError:
-            return "⚠️ ANTHROPIC_API_KEY inválida. Revisa la clave en .env."
+            return "! ANTHROPIC_API_KEY inválida. Revisa la clave en .env."
         except anthropic.APIStatusError as e:
-            return f"⚠️ Error de la API de Claude ({e.status_code}): {e.message}"
+            return f"! Error de la API de Claude ({e.status_code}): {e.message}"
         except Exception as e:
-            return f"⚠️ No se pudo analizar (¿conexión?): {e}"
+            return f"! No se pudo analizar (¿conexión?): {e}"
 
         partes = [b.text for b in resp.content if getattr(b, "type", "") == "text"]
         leccion = "\n".join(partes).strip() or "(sin contenido)"

@@ -47,6 +47,7 @@ from core.telegram_notifier import send_telegram  # noqa: E402
 REFRESCO_MS = 15_000  # auto-refresh cada 15s
 CAPTURAS_DIR = Path(r"C:\ATLAS-Knowledge\Profesor\capturas")  # capturas del modo manual
 _ENV_FILE = Path(__file__).parent.parent / ".env"  # config de keys (visión + Telegram)
+_MARKER = Path.home() / ".profesor_atlas_seen"  # marca de primer arranque (onboarding)
 
 # ── Paleta: dark slate por capas + un solo acento ──
 BG = "#0a0d13"  # fondo de ventana
@@ -234,6 +235,21 @@ class ProfesorApp:
         )
         btn_cfg.pack(side="right", padx=4)
         self._tip(btn_cfg, "Configura las API keys de visión y Telegram sin editar archivos.")
+        btn_estado = ctk.CTkButton(
+            ctrl,
+            text="Estado",
+            command=self.on_estado,
+            width=64,
+            height=28,
+            font=self.f_peq,
+            fg_color="transparent",
+            hover_color=HOVER,
+            border_width=1,
+            border_color=BORD,
+            text_color=MUT,
+        )
+        btn_estado.pack(side="right", padx=4)
+        self._tip(btn_estado, "Diagnóstico: qué está listo (motor, datos, visión, Telegram).")
 
         # ── pestañas ──
         self.tabs = ctk.CTkTabview(
@@ -526,6 +542,7 @@ class ProfesorApp:
         self.resp.configure(state="disabled")
 
         self.refrescar()
+        self.root.after(700, self._primera_vez)  # onboarding: diagnóstico en el 1er arranque
 
     # ── helpers ──
     def _toggle_top(self):
@@ -839,6 +856,194 @@ class ProfesorApp:
             fg_color=ACC,
             hover_color=ACC_HOV,
         ).grid(row=0, column=1, sticky="e")
+
+    # ── diagnóstico de arranque / estado del sistema ──
+    def _diagnostico(self) -> list:
+        """Devuelve [(nombre, nivel, detalle, arreglo)] con nivel ok/warn/bad."""
+        checks = []
+        try:
+            e = self.prof.estado()
+            stale = e.get("stale_min", 9999)
+            if stale < 5:
+                checks.append(
+                    ("Motor ATLAS", "ok", f"Activo — datos en vivo (NQ {e['precio']:,.2f})", "")
+                )
+            elif stale <= 90:
+                checks.append(
+                    (
+                        "Motor ATLAS",
+                        "warn",
+                        f"Datos con {stale:.0f} min de antigüedad",
+                        "Si el mercado está abierto, arranca el motor (start_atlas.bat).",
+                    )
+                )
+            else:
+                checks.append(
+                    (
+                        "Motor ATLAS",
+                        "bad",
+                        f"Sin datos recientes ({stale:.0f} min)",
+                        "Arranca el motor: start_atlas.bat.",
+                    )
+                )
+        except Exception as exc:  # noqa: BLE001
+            checks.append(
+                (
+                    "Motor ATLAS",
+                    "bad",
+                    f"No pude leer el estado ({exc})",
+                    "Arranca el motor (start_atlas.bat) y revisa la base de datos.",
+                )
+            )
+        try:
+            from data.db import connect
+
+            con = connect()
+            cur = con.cursor()
+            cur.execute("SELECT COUNT(*) FROM market_data")
+            n = cur.fetchone()[0]
+            con.close()
+            checks.append(("Base de datos", "ok", f"Accesible — {n:,} velas guardadas", ""))
+        except Exception as exc:  # noqa: BLE001
+            checks.append(
+                (
+                    "Base de datos",
+                    "bad",
+                    f"No accesible ({exc})",
+                    "Revisa que data/data.db exista y no esté bloqueada.",
+                )
+            )
+        b = self.vision.backend
+        if b == "openai":
+            checks.append(("Visión del gráfico", "ok", "NVIDIA (gratis) activa", ""))
+        elif b == "anthropic":
+            checks.append(("Visión del gráfico", "ok", "Claude (de pago) activa", ""))
+        else:
+            checks.append(
+                (
+                    "Visión del gráfico",
+                    "warn",
+                    "No configurada (el Modo manual funciona igual, gratis)",
+                    "Pega una NVIDIA_API_KEY en Ajustes para el análisis automático.",
+                )
+            )
+        env = self._env_dict()
+        if env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID"):
+            checks.append(("Telegram", "ok", "Configurado (alertas al móvil)", ""))
+        else:
+            checks.append(
+                (
+                    "Telegram",
+                    "warn",
+                    "No configurado (opcional)",
+                    "Añade token y chat id en Ajustes si quieres alertas al móvil.",
+                )
+            )
+        return checks
+
+    def on_estado(self):
+        """Panel de diagnóstico: qué está listo para que el profesor funcione al 100%."""
+        win = ctk.CTkToplevel(self.root)
+        win.title("Estado del sistema")
+        win.geometry("470x548")
+        win.configure(fg_color=BG)
+        win.attributes("-topmost", True)
+        win.after(200, lambda: win.attributes("-topmost", True))
+        win.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            win, text="ESTADO DEL SISTEMA", text_color=MUT, font=self.f_sec, anchor="w"
+        ).grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 2))
+        ctk.CTkLabel(
+            win,
+            text="Qué está listo para que el profesor funcione al 100%.",
+            text_color=MUT,
+            font=self.f_peq,
+            anchor="w",
+        ).grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 4))
+
+        col = {
+            "ok": (OK, OK_BG, "LISTO"),
+            "warn": (WARN, WARN_BG, "REVISA"),
+            "bad": (DOWN, "#2a1519", "FALTA"),
+        }
+        r = 2
+        for nombre, nivel, detalle, arreglo in self._diagnostico():
+            fg, bg, etiqueta = col[nivel]
+            card = ctk.CTkFrame(
+                win, fg_color=SURF, corner_radius=12, border_width=1, border_color=BORD
+            )
+            card.grid(row=r, column=0, sticky="ew", padx=14, pady=4)
+            card.grid_columnconfigure(1, weight=1)
+            ctk.CTkLabel(
+                card,
+                text=f"  {etiqueta}  ",
+                text_color=fg,
+                fg_color=bg,
+                corner_radius=99,
+                font=self.f_chip,
+                height=20,
+            ).grid(row=0, column=0, sticky="w", padx=(12, 8), pady=(10, 0))
+            ctk.CTkLabel(card, text=nombre, text_color=FG, font=self.f_bold, anchor="w").grid(
+                row=0, column=1, sticky="w", pady=(10, 0)
+            )
+            ctk.CTkLabel(
+                card,
+                text=detalle,
+                text_color=MUT,
+                font=self.f_peq,
+                anchor="w",
+                justify="left",
+                wraplength=410,
+            ).grid(row=1, column=0, columnspan=2, sticky="w", padx=12, pady=(2, 0))
+            if arreglo:
+                ctk.CTkLabel(
+                    card,
+                    text="→ " + arreglo,
+                    text_color=fg,
+                    font=self.f_peq,
+                    anchor="w",
+                    justify="left",
+                    wraplength=410,
+                ).grid(row=2, column=0, columnspan=2, sticky="w", padx=12, pady=(2, 10))
+            else:
+                ctk.CTkFrame(card, fg_color="transparent", height=8).grid(row=2, column=0)
+            r += 1
+
+        botones = ctk.CTkFrame(win, fg_color="transparent")
+        botones.grid(row=r, column=0, sticky="ew", padx=16, pady=(10, 14))
+        botones.grid_columnconfigure(0, weight=1)
+        ctk.CTkButton(
+            botones,
+            text="Abrir Ajustes",
+            command=lambda: (win.destroy(), self.on_ajustes()),
+            height=34,
+            font=self.f_peq,
+            fg_color="transparent",
+            hover_color=HOVER,
+            border_width=1,
+            border_color=BORD,
+            text_color=MUT,
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkButton(
+            botones,
+            text="Revisar de nuevo",
+            command=lambda: (win.destroy(), self.on_estado()),
+            width=140,
+            height=34,
+            font=self.f_bold,
+            fg_color=ACC,
+            hover_color=ACC_HOV,
+        ).grid(row=0, column=1, sticky="e")
+
+    def _primera_vez(self):
+        """Auto-abre el diagnóstico solo la primera vez que se lanza la app (onboarding)."""
+        try:
+            if not _MARKER.exists():
+                self.on_estado()
+                _MARKER.write_text("seen", encoding="utf-8")
+        except Exception:  # noqa: BLE001, S110
+            pass
 
     # ── gráfico de velas embebido ──
     def _construir_grafico(self, parent):
