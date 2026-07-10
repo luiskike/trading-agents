@@ -37,7 +37,7 @@ una app fina. Para uso propio/demo, pulir tal cual tiene sentido. **Anotar antes
 | 4 | Ajustes in-app (API keys visión + Telegram, sin editar .env) | ✅ HECHO | 6a198b1 |
 | 5 | Diagnóstico de arranque (Estado del sistema) + onboarding 1ª vez | ✅ HECHO | 586476b |
 | 6 | **Empaquetar a `.exe`** (PyInstaller + icono) | ⬜ PENDIENTE | — |
-| 7 | **Pulido ventana Win11** (barra oscura, esquinas, mica) | ⬜ PENDIENTE | — |
+| 7 | Pulido ventana Win11 (barra de título oscura sin costura, pywinstyles) | ✅ HECHO | 6b4514c |
 
 Todo lo hecho está **commiteado y pusheado** a `origin/main` (github.com/luiskike/trading-agents).
 
@@ -80,12 +80,17 @@ venv\Scripts\python.exe tools\cap_profesor_ui.py salida.png [main|ajustes|estado
 
 ## Siguiente sesión: cómo hacer #6 y #7
 
-### #7 — Pulido ventana Win11 (rápido, hacerlo primero)
-- `pip install pywinstyles`
-- Tras crear `root`: `import pywinstyles; pywinstyles.change_header_color(root, "#0a0d13")` para barra
-  de título del color del fondo; en Win11 se puede `pywinstyles.apply_style(root, "mica")`.
-- Aplicar en `main()`/`__init__` después de que la ventana exista. Verificar con `cap_profesor_ui.py`.
-- Añadir `pywinstyles` a requirements.txt.
+### #7 — Pulido ventana Win11 ✅ HECHO (commit 6b4514c)
+- `pywinstyles==1.8` en requirements. Helper `_estilo_ventana(win)` aplica
+  change_header_color(BG) + change_title_color(FG) + change_border_color(BORD) a la ventana
+  principal y a los 3 paneles. NO se usó mica (chocaría con las superficies sólidas).
+- LECCIÓN CLAVE: `_estilo_ventana` debe ir SIEMPRE diferido con `after(150)`. Si se llama antes de
+  que la ventana esté realizada, pywinstyles fuerza un `update()` prematuro y deja un marco
+  fantasma de 160x28 (el cliente queda bien a 500x920 pero `wm_frame()` apunta al fantasma).
+- OJO al verificar: `wm_frame()` es RACY con esta app (a veces da 516x959, a veces el fantasma
+  160x28) — NO es culpa de pywinstyles (bloquear el import da el mismo comportamiento). El
+  capturador fiable para el marco es sondear la ventana grande en un proceso aparte (ver
+  `scratchpad/cap_poll.py` del handoff, o filtrar por altura>600 en EnumWindows).
 
 ### #6 — Empaquetar a `.exe` (más pesado, al final)
 - `pip install pyinstaller`. La app es un módulo (`python -m ui.profesor_app`) con imports
