@@ -25,6 +25,7 @@ CLI:
 """
 
 import base64
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 MODELO = "claude-opus-4-8"  # modelo Anthropic (visión); el más capaz
-_ENV_PATH = Path(__file__).parent.parent / ".env"
+_ENV_PATH = Path(os.environ.get("ATLAS_HOME") or Path(__file__).parent.parent) / ".env"
 
 # ── Backend compatible con OpenAI (NVIDIA por defecto) ──────────────────────────
 # NVIDIA (build.nvidia.com) expone una API compatible con la de OpenAI y ofrece

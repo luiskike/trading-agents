@@ -9,6 +9,7 @@ las funciones no hacen nada (no rompen el ciclo de ATLAS).
 """
 
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -18,7 +19,7 @@ import requests
 
 logger = logging.getLogger("ATLAS")
 
-_ENV_PATH = Path(__file__).parent.parent / ".env"
+_ENV_PATH = Path(os.environ.get("ATLAS_HOME") or Path(__file__).parent.parent) / ".env"
 _API_URL = "https://api.telegram.org/bot{token}/sendMessage"
 _TIMEOUT = 5
 

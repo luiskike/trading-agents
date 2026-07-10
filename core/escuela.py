@@ -22,12 +22,14 @@ botones de la app de escritorio.
 """
 
 import glob as _glob
+import os
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-BASE = Path(__file__).parent.parent
+# ATLAS_HOME: apunta al repo con los datos vivos cuando va empaquetada (.exe). Sin ella, igual.
+BASE = Path(os.environ.get("ATLAS_HOME") or Path(__file__).parent.parent)
 sys.path.insert(0, str(BASE))
 
 from data.db import connect  # noqa: E402

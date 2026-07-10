@@ -11,6 +11,7 @@ La lógica reutiliza ProfesorTiempoReal sin cambios; 4 pestañas:
 Lanzar: python -m ui.profesor_app   (o start_profesor_app.bat)
 """
 
+import os
 import sys
 import threading
 import time
@@ -53,7 +54,9 @@ from core.telegram_notifier import send_telegram  # noqa: E402
 
 REFRESCO_MS = 15_000  # auto-refresh cada 15s
 CAPTURAS_DIR = Path(r"C:\ATLAS-Knowledge\Profesor\capturas")  # capturas del modo manual
-_ENV_FILE = Path(__file__).parent.parent / ".env"  # config de keys (visión + Telegram)
+_ENV_FILE = (
+    Path(os.environ.get("ATLAS_HOME") or Path(__file__).parent.parent) / ".env"
+)  # config de keys (visión + Telegram)
 _MARKER = Path.home() / ".profesor_atlas_seen"  # marca de primer arranque (onboarding)
 
 # ── Paleta: dark slate por capas + un solo acento ──
@@ -188,7 +191,7 @@ class ProfesorApp:
         self.topmost = tk.BooleanVar(value=True)
         sw_top = ctk.CTkSwitch(
             ctrl,
-            text="Siempre encima",
+            text="Encima",
             variable=self.topmost,
             command=self._toggle_top,
             font=self.f_peq,

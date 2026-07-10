@@ -103,3 +103,6 @@ mplfinance==0.12.10b0
 CTkMessagebox==2.7
 CTkToolTip==0.9
 pywinstyles==1.8
+
+# Empaquetado a .exe del Profesor (build tool, ver build_profesor.bat)
+pyinstaller==6.21.0

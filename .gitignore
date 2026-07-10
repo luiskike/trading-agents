@@ -52,3 +52,9 @@ venv/
 # IDE
 .vscode/settings.json
 *.egg-info/
+
+# Empaquetado del Profesor (.exe con PyInstaller) — artefactos regenerables
+build/
+dist/
+*.spec
+storage/pyinstaller_build.log

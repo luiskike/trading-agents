@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import sqlite3
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -7,7 +8,10 @@ from zoneinfo import ZoneInfo
 
 _ET = ZoneInfo("America/New_York")
 
-DB_PATH = Path(__file__).parent.parent / "storage" / "trading.db"
+# ATLAS_HOME permite apuntar al repo con los datos vivos cuando la app va empaquetada
+# (.exe con PyInstaller); sin la variable, comportamiento idéntico al de siempre.
+_ROOT = Path(os.environ.get("ATLAS_HOME") or Path(__file__).parent.parent)
+DB_PATH = _ROOT / "storage" / "trading.db"
 _tablas_creadas = False  # evita llamadas redundantes dentro del mismo proceso
 
 logger = logging.getLogger(__name__)
