@@ -46,6 +46,7 @@ from core.telegram_notifier import send_telegram  # noqa: E402
 
 REFRESCO_MS = 15_000  # auto-refresh cada 15s
 CAPTURAS_DIR = Path(r"C:\ATLAS-Knowledge\Profesor\capturas")  # capturas del modo manual
+_ENV_FILE = Path(__file__).parent.parent / ".env"  # config de keys (visión + Telegram)
 
 # ── Paleta: dark slate por capas + un solo acento ──
 BG = "#0a0d13"  # fondo de ventana
@@ -218,6 +219,21 @@ class ProfesorApp:
         )
         btn_act.pack(side="right", padx=4)
         self._tip(btn_act, "Fuerza un refresco inmediato del contexto y el gráfico.")
+        btn_cfg = ctk.CTkButton(
+            ctrl,
+            text="Ajustes",
+            command=self.on_ajustes,
+            width=72,
+            height=28,
+            font=self.f_peq,
+            fg_color="transparent",
+            hover_color=HOVER,
+            border_width=1,
+            border_color=BORD,
+            text_color=MUT,
+        )
+        btn_cfg.pack(side="right", padx=4)
+        self._tip(btn_cfg, "Configura las API keys de visión y Telegram sin editar archivos.")
 
         # ── pestañas ──
         self.tabs = ctk.CTkTabview(
@@ -641,6 +657,188 @@ class ProfesorApp:
             return v or None
         except Exception:
             return None
+
+    # ── ajustes / configuración (API keys, sin editar .env a mano) ──
+    @staticmethod
+    def _env_dict() -> dict:
+        """Lee las claves actuales de .env (para pre-rellenar el panel)."""
+        d = {}
+        try:
+            for line in _ENV_FILE.read_text(encoding="utf-8").splitlines():
+                s = line.strip()
+                if s and not s.startswith("#") and "=" in s:
+                    k, v = s.split("=", 1)
+                    d[k.strip()] = v.strip().strip('"').strip("'")
+        except Exception:  # noqa: BLE001
+            pass
+        return d
+
+    @staticmethod
+    def _escribir_env(cambios: dict) -> None:
+        """Actualiza/añade claves en .env preservando el resto de líneas y comentarios."""
+        try:
+            lineas = _ENV_FILE.read_text(encoding="utf-8").splitlines()
+        except Exception:  # noqa: BLE001
+            lineas = []
+        pendientes = dict(cambios)
+        out = []
+        for line in lineas:
+            s = line.strip()
+            if s and not s.startswith("#") and "=" in s:
+                k = s.split("=", 1)[0].strip()
+                if k in pendientes:
+                    out.append(f"{k}={pendientes.pop(k)}")
+                    continue
+            out.append(line)
+        out.extend(f"{k}={v}" for k, v in pendientes.items())
+        _ENV_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+    def on_ajustes(self):
+        """Panel para configurar las API keys de visión y Telegram sin editar archivos."""
+        win = ctk.CTkToplevel(self.root)
+        win.title("Ajustes")
+        win.geometry("470x560")
+        win.configure(fg_color=BG)
+        win.attributes("-topmost", True)
+        win.after(200, lambda: win.attributes("-topmost", True))
+        win.grid_columnconfigure(0, weight=1)
+
+        cur = self._env_dict()
+        entries = {}
+        fila = [0]
+
+        def _seccion(texto):
+            ctk.CTkLabel(win, text=texto.upper(), text_color=MUT, font=self.f_sec, anchor="w").grid(
+                row=fila[0], column=0, sticky="ew", padx=16, pady=(14, 2)
+            )
+            fila[0] += 1
+
+        def _campo(etiqueta, clave, pista, secreto=True):
+            cont = ctk.CTkFrame(win, fg_color="transparent")
+            cont.grid(row=fila[0], column=0, sticky="ew", padx=16, pady=(2, 2))
+            cont.grid_columnconfigure(0, weight=1)
+            fila[0] += 1
+            ctk.CTkLabel(cont, text=etiqueta, text_color=FG, font=self.f_peq, anchor="w").grid(
+                row=0, column=0, columnspan=2, sticky="w"
+            )
+            e = ctk.CTkEntry(
+                cont,
+                height=32,
+                placeholder_text=pista,
+                fg_color=SURF,
+                border_color=BORD,
+                placeholder_text_color=MUT,
+                show="•" if secreto else "",
+            )
+            e.grid(row=1, column=0, sticky="ew", pady=(2, 0))
+            if cur.get(clave):
+                e.insert(0, cur[clave])
+            entries[clave] = e
+            if secreto:
+                ver = tk.BooleanVar(value=False)
+                ctk.CTkCheckBox(
+                    cont,
+                    text="ver",
+                    variable=ver,
+                    command=lambda cv=e, v=ver: cv.configure(show="" if v.get() else "•"),
+                    width=44,
+                    font=self.f_peq,
+                    text_color=MUT,
+                    fg_color=CARD,
+                    hover_color=HOVER,
+                    checkbox_width=16,
+                    checkbox_height=16,
+                    border_color=BORD,
+                ).grid(row=1, column=1, padx=(8, 0))
+
+        _seccion("Visión — análisis automático del gráfico")
+        _campo("NVIDIA_API_KEY  ·  gratis (build.nvidia.com)", "NVIDIA_API_KEY", "pega tu key")
+        _campo(
+            "ANTHROPIC_API_KEY  ·  Claude, de pago (opcional)", "ANTHROPIC_API_KEY", "pega tu key"
+        )
+        _seccion("Telegram — alertas a tu móvil")
+        _campo("TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "token del bot")
+        _campo("TELEGRAM_CHAT_ID", "TELEGRAM_CHAT_ID", "tu chat id", secreto=False)
+
+        ctk.CTkLabel(
+            win,
+            text="Se guardan en .env (texto plano, en tu máquina). La visión se aplica al "
+            "instante; Telegram, en el próximo envío.",
+            text_color=MUT,
+            font=self.f_peq,
+            justify="left",
+            anchor="w",
+            wraplength=420,
+        ).grid(row=fila[0], column=0, sticky="ew", padx=16, pady=(10, 4))
+        fila[0] += 1
+
+        def _guardar():
+            cambios = {k: e.get().strip() for k, e in entries.items()}
+            try:
+                self._escribir_env(cambios)
+            except Exception as exc:  # noqa: BLE001
+                self._dialogo("Error", f"No pude escribir .env: {exc}", icono="cancel", parent=win)
+                return
+            import os
+
+            for k in ("NVIDIA_API_KEY", "ANTHROPIC_API_KEY"):
+                if cambios.get(k):
+                    os.environ[k] = cambios[k]
+            try:
+                self.vision = ProfesorVision()  # aplica el backend de visión en caliente
+            except Exception:  # noqa: BLE001
+                pass
+            win.destroy()
+            self.refrescar()
+            self._dialogo(
+                "Guardado",
+                "Ajustes guardados. La visión ya está activa si pegaste una key.",
+                icono="check",
+            )
+
+        def _probar_tg():
+            cambios = {k: e.get().strip() for k, e in entries.items()}
+            try:
+                self._escribir_env(
+                    {k: cambios[k] for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")}
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            ok = send_telegram("Prueba de Profesor ATLAS — Telegram conectado.")
+            self._dialogo(
+                "Telegram",
+                "Mensaje enviado — revisa tu Telegram."
+                if ok
+                else "No se pudo enviar. Revisa el token y el chat id.",
+                icono="check" if ok else "warning",
+                parent=win,
+            )
+
+        botones = ctk.CTkFrame(win, fg_color="transparent")
+        botones.grid(row=fila[0], column=0, sticky="ew", padx=16, pady=(6, 14))
+        botones.grid_columnconfigure(0, weight=1)
+        ctk.CTkButton(
+            botones,
+            text="Probar Telegram",
+            command=_probar_tg,
+            height=34,
+            font=self.f_peq,
+            fg_color="transparent",
+            hover_color=HOVER,
+            border_width=1,
+            border_color=BORD,
+            text_color=MUT,
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkButton(
+            botones,
+            text="Guardar",
+            command=_guardar,
+            width=110,
+            height=34,
+            font=self.f_bold,
+            fg_color=ACC,
+            hover_color=ACC_HOV,
+        ).grid(row=0, column=1, sticky="e")
 
     # ── gráfico de velas embebido ──
     def _construir_grafico(self, parent):
