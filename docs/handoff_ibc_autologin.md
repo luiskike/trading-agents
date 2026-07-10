@@ -26,7 +26,37 @@ lo reinicia cada día a la 01:00 **sin** re-login (mantiene la sesión viva).
 - **Tarea programada `IBC-Gateway-AutoStart`** — arranca `StartGateway.bat /INLINE` al
   iniciar sesión (delay 15s). Estado: *Ready*. Se activará en cuanto pegues credenciales.
 
-## ⚠️ Paso manual pendiente (TÚ)
+## ✅ Resolución (2026-07-09) — fix del junction + credenciales
+
+Al primer arranque IBC falló con **dos errores encadenados**, ambos por haber instalado la
+versión **standalone "plana"** de Gateway 10.47 (deja los `jars` directamente en
+`C:\ibgateway\jars`, sin la subcarpeta de versión que IBC espera):
+
+- **ERRORLEVEL 1004** — `can't find jars folder`. IBC busca los jars en
+  `%TWS_PATH%\ibgateway\%VER%\jars` (layout clásico), que no existía.
+- **ERRORLEVEL 1007** — `Neither tws.vmoptions nor ibgateway.vmoptions could be found`.
+  El primer intento de fix puso el junction en `C:\ibgateway\1047`, que **IBC interpreta como
+  TWS** (busca `tws.vmoptions`). Para **Gateway** la ruta correcta es `C:\ibgateway\ibgateway\1047`
+  (usa `ibgateway.vmoptions`).
+
+**Fix aplicado** (idempotente, ver `fix_ibc_junction.bat` en la raíz del repo):
+
+```bat
+mkdir C:\ibgateway\ibgateway
+mklink /J C:\ibgateway\ibgateway\1047 C:\ibgateway
+```
+
+Así `ibgateway\1047\{jars,.install4j,ibgateway.vmoptions,ibgateway.exe}` resuelven al install
+plano. No requiere admin, no reinstala, conserva `jts.ini`/puerto/ApiOnly. **Si IB actualiza a
+otra versión mayor**, recrear el junction con el nuevo número y ajustar `TWS_MAJOR_VRSN` en
+`C:\IBC\StartGateway.bat` (línea ~34).
+
+Con el junction + credenciales pegadas → **auto-login OK**: cuenta paper **DU1234567** logueada,
+puerto 4002 LISTENING, y el motor conecta (`Broker 'ib_paper' conectado — precio y órdenes via
+broker`). Nota: la cuenta paper usa **datos diferidos** (~10-15 min, sin suscripción de tiempo
+real); activarla tiene coste y solo es gratis compartiendo desde una cuenta live fondeada.
+
+## ⚠️ Paso manual pendiente (TÚ) — ya resuelto el 2026-07-09
 
 1. Cierra el IB Gateway abierto manualmente (el que está sin login).
 2. Edita **`C:\IBC\config.ini`** y reemplaza:
