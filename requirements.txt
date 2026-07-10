@@ -97,3 +97,8 @@ wheel==0.47.0
 wrapt==2.2.1
 xgboost==3.2.0
 yfinance==1.4.0
+
+# Profesor app — gráfico embebido y UI (añadido 2026-07-09)
+mplfinance==0.12.10b0
+CTkMessagebox==2.7
+CTkToolTip==0.9

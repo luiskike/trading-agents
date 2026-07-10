@@ -413,10 +413,10 @@ LECCIONES: list[Leccion] = [
             "pésima puede ganar — y si premias los resultados, terminas entrenando "
             "tus peores hábitos con tus mejores rachas.\n\n"
             "Por eso el Profesor clasifica cada decisión revisada en cuatro "
-            "cuadrantes: proceso bueno + ganó (✅ sólido), proceso malo + ganó "
-            "(⚠️ suerte — el cuadrante más peligroso), proceso bueno + perdió "
-            "(🟦 pérdida aceptable: así se ve pagar la varianza), proceso malo + "
-            "perdió (🟥 fricción materializada: la que hay que atacar).\n\n"
+            "cuadrantes: proceso bueno + ganó (✓ sólido), proceso malo + ganó "
+            "(! suerte — el cuadrante más peligroso), proceso bueno + perdió "
+            "(pérdida aceptable: así se ve pagar la varianza), proceso malo + "
+            "perdió (fricción materializada: la que hay que atacar).\n\n"
             "El objetivo de TODO tu entrenamiento es mover decisiones hacia la "
             'columna de buen proceso — la columna de "ganó" no te obedece.\n\n'
             "TAREA: deja que el learning loop revise al menos una decisión tuya "
@@ -770,7 +770,7 @@ ANEXOS = {
 def novedades(dias: int = 7) -> str:
     """Modo enseñar, primera parte: qué aprendió ATLAS mientras no estudiabas.
     Se arma en el momento — cuanto más tiempo aprenda el motor, más trae."""
-    L = ["📰 MIENTRAS NO ESTABAS — lo que ATLAS estuvo aprendiendo", ""]
+    L = ["MIENTRAS NO ESTABAS — lo que ATLAS estuvo aprendiendo", ""]
 
     # Cuánto ha estudiado (contadores vivos)
     try:
@@ -818,7 +818,7 @@ def novedades(dias: int = 7) -> str:
 def sesion_estudio() -> str:
     """Modo enseñar completo: novedades + tu lección actual con conocimiento vivo."""
     lec = leccion_actual()
-    cuerpo = render_leccion(lec) if lec else "🎓 Escuela completa.\n\n" + render_progreso()
+    cuerpo = render_leccion(lec) if lec else "Escuela completa.\n\n" + render_progreso()
     return novedades() + "\n\n" + ("─" * 60) + "\n\n" + cuerpo
 
 
@@ -855,7 +855,7 @@ def completar(leccion_id: str | None = None) -> tuple[bool, str]:
     tarea exigen que su verificación pase contra los datos reales del alumno."""
     lec = _POR_ID.get(leccion_id) if leccion_id else leccion_actual()
     if lec is None:
-        return False, "🎓 La escuela está completa — ya estás en práctica deliberada."
+        return False, "La escuela está completa — ya estás en práctica deliberada."
     if lec.id in completadas():
         return False, f"La lección {lec.id} ya estaba completada."
 
@@ -880,11 +880,11 @@ def completar(leccion_id: str | None = None) -> tuple[bool, str]:
         f"\nSiguiente: {siguiente.id} — {siguiente.titulo}"
         if siguiente
         else (
-            "\n🎓 ¡Escuela completa! Tu mentor sigue contigo: coaching en vivo, "
+            "\n¡Escuela completa! Tu mentor sigue contigo: coaching en vivo, "
             "reporte semanal y currículo."
         )
     )
-    return True, f"✅ {lec.id} completada. {detalle}{prox}"
+    return True, f"✓ {lec.id} completada. {detalle}{prox}"
 
 
 # ── Render ───────────────────────────────────────────────────────────────────
@@ -894,7 +894,7 @@ def render_leccion(lec: Leccion) -> str:
     hechas = completadas()
     pos = LECCIONES.index(lec) + 1
     L = [
-        f"🏫 ESCUELA DEL PROFESOR — lección {pos}/{len(LECCIONES)} ({len(hechas)} completadas)",
+        f"ESCUELA DEL PROFESOR — lección {pos}/{len(LECCIONES)} ({len(hechas)} completadas)",
         "",
         f"{lec.modulo}",
         f"═ {lec.titulo} ═",
@@ -910,11 +910,11 @@ def render_leccion(lec: Leccion) -> str:
         if anexo:
             L += [
                 "",
-                "📎 CONOCIMIENTO VIVO (lo que ATLAS ha aprendido — se actualiza solo):",
+                "CONOCIMIENTO VIVO (lo que ATLAS ha aprendido — se actualiza solo):",
                 anexo,
             ]
     if lec.tarea:
-        L += ["", f"📌 TAREA (verificada con tus datos): {lec.tarea}"]
+        L += ["", f"TAREA (verificada con tus datos): {lec.tarea}"]
         L += ["   Cuando la hagas, pide completar la lección y la Escuela lo comprueba."]
     else:
         L += ["", "(Lección teórica: pide completarla cuando la hayas leído.)"]
@@ -923,19 +923,19 @@ def render_leccion(lec: Leccion) -> str:
 
 def render_progreso() -> str:
     hechas = completadas()
-    L = [f"🏫 ESCUELA DEL PROFESOR — progreso {len(hechas)}/{len(LECCIONES)}", ""]
+    L = [f"ESCUELA DEL PROFESOR — progreso {len(hechas)}/{len(LECCIONES)}", ""]
     modulo_prev = None
     for lec in LECCIONES:
         if lec.modulo != modulo_prev:
             L.append(f"{lec.modulo}")
             modulo_prev = lec.modulo
-        marca = "✅" if lec.id in hechas else ("👉" if lec is leccion_actual() else "· ")
-        tarea = " 📌" if lec.tarea else ""
+        marca = "✓" if lec.id in hechas else ("" if lec is leccion_actual() else "· ")
+        tarea = " " if lec.tarea else ""
         L.append(f"  {marca} {lec.id} — {lec.titulo}{tarea}")
     actual = leccion_actual()
     L.append("")
     if actual is None:
-        L.append("🎓 Escuela completa.")
+        L.append("Escuela completa.")
     else:
         L.append(f"Ahora: {actual.id} — {actual.titulo}")
     return "\n".join(L)
@@ -985,7 +985,7 @@ def main():
         print(msg)
     elif args.accion == "leccion":
         lec = leccion_actual()
-        print(render_leccion(lec) if lec else "🎓 Escuela completa.\n\n" + render_progreso())
+        print(render_leccion(lec) if lec else "Escuela completa.\n\n" + render_progreso())
     else:
         print(sesion_estudio())
     _espejar_vault()

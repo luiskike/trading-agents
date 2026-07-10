@@ -20,6 +20,25 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+try:  # el gráfico es opcional: si matplotlib falla, la app sigue funcionando
+    import matplotlib
+
+    matplotlib.use("TkAgg")
+    from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+    from matplotlib.figure import Figure
+
+    _CHART_OK = True
+except Exception:  # noqa: BLE001
+    _CHART_OK = False
+
+try:  # diálogos y tooltips temáticos (opcionales; fallback a nativos si faltan)
+    from CTkMessagebox import CTkMessagebox
+    from CTkToolTip import CTkToolTip
+
+    _EXTRAS_OK = True
+except Exception:  # noqa: BLE001
+    _EXTRAS_OK = False
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from core.profesor_tiempo_real import ProfesorTiempoReal  # noqa: E402
 from core.profesor_vision import ProfesorVision  # noqa: E402
@@ -38,7 +57,8 @@ FG = "#e2e6ee"
 MUT = "#8a93a5"  # texto secundario
 ACC = "#3b82f6"  # acento único (azul)
 ACC_HOV = "#2f6fd6"
-OK = "#34d07c"
+OK = "#34d07c"  # velas alcistas
+DOWN = "#e5484d"  # velas bajistas
 OK_BG = "#0f2a1c"
 WARN = "#e3b341"
 WARN_BG = "#2e2410"
@@ -157,7 +177,7 @@ class ProfesorApp:
         ctrl = ctk.CTkFrame(head, fg_color="transparent")
         ctrl.grid(row=4, column=0, sticky="ew", padx=10, pady=(2, 10))
         self.topmost = tk.BooleanVar(value=True)
-        ctk.CTkSwitch(
+        sw_top = ctk.CTkSwitch(
             ctrl,
             text="Siempre encima",
             variable=self.topmost,
@@ -167,9 +187,11 @@ class ProfesorApp:
             progress_color=ACC,
             switch_height=16,
             switch_width=34,
-        ).pack(side="left", padx=(4, 12))
+        )
+        sw_top.pack(side="left", padx=(4, 12))
+        self._tip(sw_top, "Mantiene la ventana sobre TradingView o tu bróker mientras operas.")
         self.tg_var = tk.BooleanVar(value=False)
-        ctk.CTkSwitch(
+        sw_tg = ctk.CTkSwitch(
             ctrl,
             text="Telegram",
             variable=self.tg_var,
@@ -178,8 +200,10 @@ class ProfesorApp:
             progress_color=ACC,
             switch_height=16,
             switch_width=34,
-        ).pack(side="left")
-        ctk.CTkButton(
+        )
+        sw_tg.pack(side="left")
+        self._tip(sw_tg, "Envía además las respuestas del profesor a tu Telegram.")
+        btn_act = ctk.CTkButton(
             ctrl,
             text="Actualizar",
             command=self.refrescar,
@@ -191,7 +215,9 @@ class ProfesorApp:
             border_width=1,
             border_color=BORD,
             text_color=MUT,
-        ).pack(side="right", padx=4)
+        )
+        btn_act.pack(side="right", padx=4)
+        self._tip(btn_act, "Fuerza un refresco inmediato del contexto y el gráfico.")
 
         # ── pestañas ──
         self.tabs = ctk.CTkTabview(
@@ -218,11 +244,15 @@ class ProfesorApp:
                 parent, text=texto.upper(), text_color=MUT, font=self.f_sec, anchor="w"
             )
 
-        # En vivo — coaching del momento
+        # En vivo — gráfico + coaching del momento
         tab_vivo.grid_columnconfigure(0, weight=1)
-        tab_vivo.grid_rowconfigure(1, weight=1)
-        _section(tab_vivo, "Coaching del momento — se refresca cada 15 s").grid(
+        tab_vivo.grid_rowconfigure(3, weight=1)  # el coaching crece; el gráfico es fijo
+        _section(tab_vivo, "NQ · velas 1m con tu contexto (rango y precio)").grid(
             row=0, column=0, sticky="ew", padx=6, pady=(2, 4)
+        )
+        self._construir_grafico(tab_vivo)  # fila 1
+        _section(tab_vivo, "Coaching del momento — se refresca cada 15 s").grid(
+            row=2, column=0, sticky="ew", padx=6, pady=(6, 4)
         )
         self.txt = ctk.CTkTextbox(
             tab_vivo,
@@ -234,7 +264,7 @@ class ProfesorApp:
             border_width=1,
             border_color=BORD,
         )
-        self.txt.grid(row=1, column=0, sticky="nsew", padx=2, pady=(0, 2))
+        self.txt.grid(row=3, column=0, sticky="nsew", padx=2, pady=(0, 2))
         self.txt.configure(state="disabled")
 
         # Evaluar — propuesta + valida mi idea
@@ -291,7 +321,7 @@ class ProfesorApp:
         )
         self.ent_tesis.grid(row=0, column=0, sticky="ew")
         self.ent_tesis.bind("<Return>", lambda _e: self.on_eval())
-        ctk.CTkButton(
+        btn_eval = ctk.CTkButton(
             fila2,
             text="Evaluar",
             command=self.on_eval,
@@ -300,7 +330,13 @@ class ProfesorApp:
             font=self.f_bold,
             fg_color=ACC,
             hover_color=ACC_HOV,
-        ).grid(row=0, column=1, padx=(8, 0))
+        )
+        btn_eval.grid(row=0, column=1, padx=(8, 0))
+        self._tip(
+            btn_eval,
+            "Contrasta tu tesis con el contexto. No aprueba ni predice: señala fricciones "
+            "para que TÚ decidas.",
+        )
         ctk.CTkLabel(
             tab_eval,
             text="El profesor contrasta tu tesis con régimen, rango y tus fricciones.",
@@ -315,7 +351,7 @@ class ProfesorApp:
         _section(tab_eval, "Laboratorio — ¿crees haber encontrado un edge?").grid(
             row=5, column=0, sticky="ew", padx=6, pady=(0, 4)
         )
-        ctk.CTkButton(
+        btn_valida = ctk.CTkButton(
             tab_eval,
             text="Valida mi idea   ·   harness honesto, 8 años",
             command=self.on_validar,
@@ -327,7 +363,13 @@ class ProfesorApp:
             border_width=1,
             border_color=BORD,
             text_color=FG,
-        ).grid(row=6, column=0, sticky="ew", pady=(0, 4))
+        )
+        btn_valida.grid(row=6, column=0, sticky="ew", pady=(0, 4))
+        self._tip(
+            btn_valida,
+            "Examina UNA idea contra 8 años con 3 compuertas honestas: train/test, "
+            "p-valor y DSR. Acepta el veredicto.",
+        )
         ctk.CTkLabel(
             tab_eval,
             text="3 compuertas: train/test, p-valor y DSR. Pre-declara UNA idea y acepta\n"
@@ -473,6 +515,51 @@ class ProfesorApp:
     def _toggle_top(self):
         self.root.attributes("-topmost", self.topmost.get())
 
+    def _dialogo(self, titulo, mensaje, icono="info", parent=None):
+        """Diálogo temático (CTkMessagebox) con fallback a tkinter.messagebox nativo."""
+        if _EXTRAS_OK:
+            try:
+                CTkMessagebox(
+                    master=parent or self.root,
+                    title=titulo,
+                    message=mensaje,
+                    icon=icono,
+                    option_1="Entendido",
+                    fg_color=SURF,
+                    bg_color=SURF,
+                    title_color=FG,
+                    text_color=FG,
+                    button_color=ACC,
+                    button_text_color="#ffffff",
+                    border_color=BORD,
+                    border_width=1,
+                    corner_radius=14,
+                    font=self.f_btn,
+                )
+                return
+            except Exception:  # noqa: BLE001  (si la API difiere, cae a nativo)
+                pass
+        {"warning": messagebox.showwarning, "cancel": messagebox.showerror}.get(
+            icono, messagebox.showinfo
+        )(titulo, mensaje)
+
+    def _tip(self, widget, mensaje):
+        """Añade un tooltip temático al widget (silencioso si la lib no está)."""
+        if _EXTRAS_OK and widget is not None:
+            try:
+                CTkToolTip(
+                    widget,
+                    message=mensaje,
+                    delay=0.35,
+                    bg_color=CARD,
+                    corner_radius=8,
+                    border_width=1,
+                    border_color=BORD,
+                    font=self.f_peq,
+                )
+            except Exception:  # noqa: BLE001, S110
+                pass
+
     def _set_text(self, widget, contenido):
         widget.configure(state="normal")
         widget.delete("1.0", "end")
@@ -517,13 +604,13 @@ class ProfesorApp:
             try:
                 txt = trabajo()
             except Exception as exc:
-                txt = f"⚠ {exc}"
+                txt = f"! {exc}"
 
             def _fin():
                 self._busy(-1)
                 if manual_fallback is not None and self.vision.es_sin_creditos(txt):
                     self._append_resp(
-                        f"⚠ {self.vision.sin_marcador(txt)} "
+                        f"! {self.vision.sin_marcador(txt)} "
                         "→ cambiando a modo manual (tu cuenta Claude, gratis)."
                     )
                     manual_fallback()
@@ -555,6 +642,73 @@ class ProfesorApp:
         except Exception:
             return None
 
+    # ── gráfico de velas embebido ──
+    def _construir_grafico(self, parent):
+        """Crea el lienzo matplotlib (velas 1m) embebido en la pestaña En vivo.
+        Si matplotlib no está disponible, no hace nada y la app sigue igual."""
+        self.fig = None
+        if not _CHART_OK:
+            ctk.CTkLabel(
+                parent,
+                text="(gráfico no disponible — falta matplotlib)",
+                text_color=MUT,
+                font=self.f_peq,
+            ).grid(row=1, column=0, sticky="ew", padx=6, pady=(0, 6))
+            return
+        self.fig = Figure(figsize=(4.6, 2.15), dpi=100)
+        self.fig.patch.set_facecolor(BG)
+        self.ax = self.fig.add_subplot(111)
+        self.fig.subplots_adjust(left=0.115, right=0.995, top=0.98, bottom=0.06)
+        self.canvas = FigureCanvasTkAgg(self.fig, master=parent)
+        w = self.canvas.get_tk_widget()
+        w.configure(bg=BG, highlightthickness=0)
+        w.grid(row=1, column=0, sticky="ew", padx=2, pady=(0, 6))
+
+    def _actualizar_grafico(self, rango=None, precio=None):
+        """Redibuja las últimas ~90 velas de 1m con el rango (líneas punteadas) y el
+        precio actual (línea de acento) superpuestos. Silencioso ante cualquier error."""
+        if not _CHART_OK or self.fig is None:
+            return
+        try:
+            from data.db import connect
+
+            con = connect()
+            cur = con.cursor()
+            cur.execute(
+                "SELECT open,high,low,close FROM market_data WHERE interval='1m' "
+                "ORDER BY timestamp DESC LIMIT 90"
+            )
+            rows = cur.fetchall()[::-1]
+            con.close()
+            if not rows:
+                return
+            ax = self.ax
+            ax.clear()
+            ax.set_facecolor(BG)
+            for i, (o, h, low, c) in enumerate(rows):
+                col = OK if c >= o else DOWN
+                ax.plot([i, i], [low, h], color=col, linewidth=0.8, solid_capstyle="round")
+                ax.plot([i, i], [o, c], color=col, linewidth=2.4, solid_capstyle="round")
+            n = len(rows)
+            if rango:
+                lo, hi = rango
+                for y in (lo, hi):
+                    ax.axhline(y, color=MUT, linewidth=0.7, linestyle=(0, (4, 3)), alpha=0.65)
+            if precio:
+                ax.axhline(precio, color=ACC, linewidth=0.9, alpha=0.95)
+            ax.set_xlim(-1, n)
+            ax.margins(y=0.08)
+            for s in ax.spines.values():
+                s.set_color(BORD)
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+            ax.tick_params(colors=MUT, labelsize=7, length=0)
+            ax.set_xticks([])
+            ax.grid(True, axis="y", color=BORD, linewidth=0.4, alpha=0.4)
+            self.canvas.draw_idle()
+        except Exception:  # noqa: BLE001, S110
+            pass
+
     # ── ciclo de refresco ──
     def refrescar(self):
         try:
@@ -576,6 +730,7 @@ class ProfesorApp:
                 self.pill_estado.configure(text="  ● EN VIVO  ", text_color=OK, fg_color=OK_BG)
                 self.lbl_estado.configure(text="")
             self._set_text(self.txt, self.prof.coaching_actual(html=False))
+            self._actualizar_grafico(e["rango"], e["precio"])
         except Exception as exc:
             self.pill_estado.configure(text="  ● SIN DATOS  ", text_color=WARN, fg_color=WARN_BG)
             self._set_text(
@@ -588,9 +743,10 @@ class ProfesorApp:
     def on_eval(self):
         tesis = self.ent_tesis.get().strip()
         if not tesis:
-            messagebox.showwarning(
+            self._dialogo(
                 "Falta tesis",
                 "Escribe tu tesis en una frase. Si no la puedes articular, no operes.",
+                icono="warning",
             )
             return
         txt = self.prof.evaluar_propuesta(
@@ -633,13 +789,14 @@ class ProfesorApp:
         """Captura la pantalla completa y se la pasa al profesor para que enseñe a leerla.
         Oculta esta ventana antes de capturar para no salir en la foto."""
         if not self.vision.disponible:
-            messagebox.showinfo(
+            self._dialogo(
                 "Falta API key",
                 "El análisis automático necesita una key en .env:\n"
                 "  • NVIDIA_API_KEY  → GRATIS (build.nvidia.com), o\n"
                 "  • ANTHROPIC_API_KEY  → visión de Claude (mejor, cuesta por uso).\n\n"
                 "Si no tienes ninguna, usa «Modo manual»: hace lo mismo gratis con tu "
                 "cuenta de Claude (copiar/pegar en claude.ai).",
+                icono="info",
             )
             return
         ctx = self._contexto_vision()  # estado vivo de ATLAS + tesis del alumno
@@ -652,7 +809,7 @@ class ProfesorApp:
             img_bytes = self.vision.capturar_pantalla()
         except Exception as exc:
             self.root.deiconify()
-            self._append_resp(f"⚠ No se pudo capturar la pantalla: {exc}")
+            self._append_resp(f"! No se pudo capturar la pantalla: {exc}")
             return
         self.root.deiconify()  # vuelve a mostrar la ventana ya capturada
         enviar_tg = self.tg_var.get()
@@ -668,7 +825,7 @@ class ProfesorApp:
             try:
                 ruta = self.vision.guardar_png(img_bytes, CAPTURAS_DIR)
             except Exception as exc:
-                self._append_resp(f"⚠ No se pudo guardar la captura para modo manual: {exc}")
+                self._append_resp(f"! No se pudo guardar la captura para modo manual: {exc}")
                 return
             self._entregar_manual(ruta)
 
@@ -692,7 +849,7 @@ class ProfesorApp:
         except Exception as exc:
             self.root.deiconify()
             self._append_resp(
-                f"⚠ No se pudo capturar la pantalla: {exc}\n"
+                f"! No se pudo capturar la pantalla: {exc}\n"
                 "(El modo manual necesita Pillow: pip install pillow.)"
             )
             return
@@ -700,7 +857,7 @@ class ProfesorApp:
         try:
             ruta = self.vision.guardar_png(img_bytes, CAPTURAS_DIR)
         except Exception as exc:
-            self._append_resp(f"⚠ No se pudo guardar la captura: {exc}")
+            self._append_resp(f"! No se pudo guardar la captura: {exc}")
             return
         self._entregar_manual(ruta)
 
@@ -868,7 +1025,9 @@ class ProfesorApp:
         def _examinar():
             nombre = campos["nombre"].get().strip()
             if not nombre:
-                messagebox.showwarning("Falta nombre", "Ponle nombre a tu idea.", parent=win)
+                self._dialogo(
+                    "Falta nombre", "Ponle nombre a tu idea.", icono="warning", parent=win
+                )
                 return
             valores = {
                 k: (v.get() if hasattr(v, "get") else v) for k, v in campos.items() if k != "nombre"
@@ -876,7 +1035,7 @@ class ProfesorApp:
             try:
                 kwargs = _idea_kwargs(valores)
             except ValueError as exc:
-                messagebox.showerror("Formulario", f"Valor no válido: {exc}", parent=win)
+                self._dialogo("Formulario", f"Valor no válido: {exc}", icono="cancel", parent=win)
                 return
             win.destroy()
 

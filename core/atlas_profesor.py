@@ -179,7 +179,7 @@ class ATLASProfesor:
         aviso_anomalia = ""
         if anomalo:
             aviso_anomalia = (
-                f"⚠️ ANOMALÍA — el resultado realizado (${pnl:+.0f}) NO refleja este "
+                f"! ANOMALÍA — el resultado realizado (${pnl:+.0f}) NO refleja este "
                 f"setup: fue slippage de {float(slippage):+.0f} pts por un hueco de "
                 f"monitoreo (take/stop cruzado mientras el motor no evaluaba la "
                 f"posición). Al nivel teórico del bracket habría sido ${pnl_efectivo:+.0f}. "
@@ -757,8 +757,8 @@ class ATLASProfesor:
             objetivo = cuenta + 3000
             mfe = d.get("mfe_pts") or 0.0
             mae = d.get("mae_pts") or 0.0
-            estado_tr = "❌ BREACH (eliminada)" if d["breach_trailing"] else "✅ ok"
-            estado_dll = "❌ BREACH" if d["breach_dll"] else "✅ ok"
+            estado_tr = "✗ BREACH (eliminada)" if d["breach_trailing"] else "✓ ok"
+            estado_dll = "✗ BREACH" if d["breach_dll"] else "✓ ok"
             return (
                 f"> Medición no impositiva (trailing INTRADÍA con MFE/MAE): qué "
                 f"riesgo tendría esto en una cuenta Apex ${cuenta:,.0f}.\n"
@@ -784,7 +784,7 @@ class ATLASProfesor:
 
             s = apex_shadow_recalcular()
             cons = f"{s['mejor_dia_pct']:.0%}" if s["mejor_dia_pct"] is not None else "n/a"
-            cons_estado = "✅" if s["consistencia_ok"] else "⚠️ viola"
+            cons_estado = "✓" if s["consistencia_ok"] else "! viola"
             return (
                 f"> Medición no impositiva (cuenta Apex ${s['cuenta']:,.0f}). "
                 f"Ver [[Wiki/plan-transicion-apex]].\n"

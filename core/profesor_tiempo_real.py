@@ -95,10 +95,10 @@ _FRICCION_BUCKETS = [
 ]
 
 _CUADRANTES = {
-    "solido": "proceso sólido ✅",
-    "suerte": "suerte pese a fricciones ⚠️",
-    "perdida_buen_proceso": "pérdida de buen proceso 🟦",
-    "friccion_materializada": "fricción materializada 🟥",
+    "solido": "proceso sólido ✓",
+    "suerte": "suerte pese a fricciones !",
+    "perdida_buen_proceso": "pérdida de buen proceso",
+    "friccion_materializada": "fricción materializada",
 }
 
 
@@ -256,19 +256,19 @@ def _focos_semana(r: dict) -> list[str]:
 def _render_reporte(r: dict, dias: int, html: bool = False) -> str:
     b = "<b>" if html else ""
     _b = "</b>" if html else ""
-    L = [f"🎓 {b}REPORTE DE PRÁCTICA DELIBERADA — últimos {dias} días{_b}"]
+    L = [f"{b}REPORTE DE PRÁCTICA DELIBERADA — últimos {dias} días{_b}"]
     L.append(
         f"Decisiones: {r['n_total']} ({r['n_revisadas']} revisadas, {r['n_pendientes']} pendientes)"
     )
     if r["n_revisadas"] == 0:
         L.append("")
-        L.append(f"📌 {b}Foco de la semana{_b}:")
+        L.append(f"{b}Foco de la semana{_b}:")
         for f in _focos_semana(r):
             L.append(f"• {f}")
         return "\n".join(L)
 
     L.append("")
-    L.append(f"📊 {b}Tu proceso (sobre {r['n_revisadas']} decisiones revisadas){_b}:")
+    L.append(f"{b}Tu proceso (sobre {r['n_revisadas']} decisiones revisadas){_b}:")
     for clave, etiqueta in _CUADRANTES.items():
         n = r["cuadrantes"].get(clave, 0)
         if n:
@@ -276,7 +276,7 @@ def _render_reporte(r: dict, dias: int, html: bool = False) -> str:
     if r["tasa_solido"] is not None:
         L.append(f"• Tasa de proceso sólido: {r['tasa_solido'] * 100:.0f}%")
     L.append("")
-    L.append(f"🔎 {b}Métricas{_b}:")
+    L.append(f"{b}Métricas{_b}:")
     if r["frac_contra"] is not None:
         L.append(
             f"• Contra-tendencia: {r['contra_tendencia']}/{r['n_revisadas']} ({r['frac_contra'] * 100:.0f}%)"
@@ -290,7 +290,7 @@ def _render_reporte(r: dict, dias: int, html: bool = False) -> str:
         top = ", ".join(f"{n} ({c})" for n, c in r["fricciones_top"])
         L.append(f"• Fricciones más frecuentes: {top}")
     L.append("")
-    L.append(f"📌 {b}Foco de la semana{_b} (lo más accionable):")
+    L.append(f"{b}Foco de la semana{_b} (lo más accionable):")
     for f in _focos_semana(r):
         L.append(f"• {f}")
     L.append("")
@@ -515,7 +515,7 @@ class ProfesorTiempoReal:
         momento = ses.get("momento", "?")
         lo, hi = e["rango"]
         frescura = (
-            f"(⚠️ datos con {e['stale_min']:.0f} min de antigüedad — el gráfico del alumno "
+            f"(! datos con {e['stale_min']:.0f} min de antigüedad — el gráfico del alumno "
             "puede ir por delante)"
             if e["stale_min"] > 5
             else "(datos en vivo)"
@@ -581,12 +581,12 @@ class ProfesorTiempoReal:
         avisos = []
         if e["stale_min"] > 5:
             avisos.append(
-                f"⏸ Datos con {e['stale_min']:.0f} min de antigüedad (¿mercado cerrado/pausa?). "
+                f"Datos con {e['stale_min']:.0f} min de antigüedad (¿mercado cerrado/pausa?). "
                 "Te muestro el último estado conocido."
             )
         if e["ops_hoy"] >= 4:
             avisos.append(
-                f"⚠️ Ya hay {e['ops_hoy']} operaciones hoy. Cuidado con SOBREOPERAR: "
+                f"! Ya hay {e['ops_hoy']} operaciones hoy. Cuidado con SOBREOPERAR: "
                 "más trades ≠ más ganancia. ¿Cada una tuvo tesis propia o es impulso?"
             )
 
@@ -619,24 +619,24 @@ class ProfesorTiempoReal:
             )
 
         L = []
-        L.append(f"🎓 {b}PROFESOR ATLAS — en vivo{_b} ({datetime.now(UTC).strftime('%H:%M')} UTC)")
+        L.append(f"{b}PROFESOR ATLAS — en vivo{_b} ({datetime.now(UTC).strftime('%H:%M')} UTC)")
         L.append(
             f"NQ: {e['precio']:,.2f}" + (f"  | rango día: {lo:,.0f}–{hi:,.0f}" if lo and hi else "")
         )
         for a in avisos:
             L.append(a)
         L.append("")
-        L.append(f"📊 {b}Contexto{_b} (esto NO es una predicción):")
+        L.append(f"{b}Contexto{_b} (esto NO es una predicción):")
         L.append(f"• Régimen: {b}{regimen}{_b} — {nota_reg}")
         L.append(f"• Tendencias: 1m {t1m} / 15m {t15} / 1h {t1h} (consenso {cons}) → {nota_tend}")
         L.append(f"• Volumen: {nota_vol}")
         L.append(f"• Sesión: {momento}")
         L.append("")
-        L.append(f"👁 {b}Qué vigilar ahora{_b}:")
+        L.append(f"{b}Qué vigilar ahora{_b}:")
         for v in vigilar:
             L.append(f"• {v}")
         L.append("")
-        L.append(f"🧭 {b}Antes de operar, respóndete{_b}:")
+        L.append(f"{b}Antes de operar, respóndete{_b}:")
         L.append("1. ¿Cuál es tu tesis, en UNA frase? (si no puedes, no operes)")
         L.append("2. ¿Dónde está tu invalidación (stop) y POR QUÉ ahí?")
         L.append("3. ¿Cuánto arriesgas en $ y cuál es tu R:R? (busca ≥ 1.5)")
@@ -645,7 +645,7 @@ class ProfesorTiempoReal:
         )
         L.append("")
         L.append(
-            "⚠️ Nadie predice el próximo tick. Esto es contexto para TU decisión, no una señal."
+            "! Nadie predice el próximo tick. Esto es contexto para TU decisión, no una señal."
         )
         return "\n".join(L)
 
@@ -697,7 +697,7 @@ class ProfesorTiempoReal:
         inval_str = f"{invalidacion:,.2f}" if invalidacion else "— (no definida)"
         obj_str = f"{objetivo:,.2f}" if objetivo else "—"
         L = [
-            f"🧪 {b}Evaluación de tu propuesta #{dec_id}{_b}: {direccion} @ {precio:,.2f}",
+            f"{b}Evaluación de tu propuesta #{dec_id}{_b}: {direccion} @ {precio:,.2f}",
             f'Tesis registrada: "{tesis}"',
             f"Invalidación (stop): {inval_str} | Objetivo: {obj_str}",
             f"Contexto: régimen {regimen}, consenso tendencias {cons}",
@@ -705,17 +705,17 @@ class ProfesorTiempoReal:
         ]
         if not invalidacion:
             L.append(
-                "❗ No definiste invalidación. Primera lección: SIN stop no hay plan, hay esperanza. "
+                "! No definiste invalidación. Primera lección: SIN stop no hay plan, hay esperanza. "
                 "Pásalo con --stop para que pueda revisar tu decisión contra el mercado."
             )
             L.append("")
         if fricciones:
-            L.append(f"⚠️ {b}Fricciones a pensar{_b} (no es un 'no', es para que afines):")
+            L.append(f"! {b}Fricciones a pensar{_b} (no es un 'no', es para que afines):")
             for f in fricciones:
                 L.append(f"• {f}")
         else:
             L.append(
-                "✅ No detecto fricciones obvias con el contexto. Eso NO significa que ganará — "
+                "✓ No detecto fricciones obvias con el contexto. Eso NO significa que ganará — "
                 "significa que tu plan es coherente con la situación. El resultado dependerá del mercado."
             )
         L.append("")
@@ -936,24 +936,24 @@ class ProfesorTiempoReal:
         had_fric = int(row["n_fricciones"] or 0) > 0
         if favorable and not had_fric:
             ver = (
-                "PROCESO SÓLIDO ✅ — plan coherente con el contexto y resultado a favor. "
+                "PROCESO SÓLIDO ✓ — plan coherente con el contexto y resultado a favor. "
                 "Esto es lo repetible. Identifica QUÉ leíste bien para reconocerlo de nuevo."
             )
         elif favorable and had_fric:
             ver = (
-                "Salió a favor PESE a las fricciones que señalé ⚠️ — cuidado: no confundas suerte "
+                "Salió a favor PESE a las fricciones que señalé ! — cuidado: no confundas suerte "
                 "con proceso. El riesgo era alto; si repites este patrón, el % no te acompaña. "
                 f"Fricción que ignoraste: {row['fricciones']}"
             )
         elif (not favorable) and not had_fric:
             ver = (
-                "Pérdida de BUEN proceso 🟦 — el plan era coherente y el mercado fue en contra. "
+                "Pérdida de BUEN proceso — el plan era coherente y el mercado fue en contra. "
                 "Es normal y esperable. La pregunta clave: ¿respetaste tu stop? Si sí, hiciste TODO "
                 "bien; una pérdida así no es un error."
             )
         else:
             ver = (
-                "Pérdida + las fricciones que señalé se MATERIALIZARON 🟥 — aquí sí hay lección real. "
+                "Pérdida + las fricciones que señalé se MATERIALIZARON — aquí sí hay lección real. "
                 f"Lo que avisé: {row['fricciones']}. Próxima vez, exígete resolver esa fricción "
                 "ANTES de entrar (confirmación, retest, esperar alineación)."
             )
@@ -961,7 +961,7 @@ class ProfesorTiempoReal:
         disc = ""
         if inval is not None and toco_inval and mae > abs(entry - float(inval)) * 1.5:
             disc = (
-                f"\n⚠️ El precio fue {mae:.0f} pts en contra (tu stop estaba a "
+                f"\n! El precio fue {mae:.0f} pts en contra (tu stop estaba a "
                 f"{abs(entry - float(inval)):.0f}). Si tu pérdida real fue mayor, NO respetaste el stop "
                 "— ese es el error más caro y el más fácil de corregir."
             )
@@ -988,10 +988,10 @@ class ProfesorTiempoReal:
             pass
 
         return (
-            f"🔁 Revisión decisión #{row['id']} — {direccion} @ {entry:,.2f}\n"
+            f"Revisión decisión #{row['id']} — {direccion} @ {entry:,.2f}\n"
             f'Tu tesis: "{row["tesis"]}"\n'
             f"Resultado: {resultado} | MFE +{mfe:.0f} pts / MAE -{mae:.0f} pts\n"
-            f"📚 Lección: {ver}{disc}"
+            f"Lección: {ver}{disc}"
         )
 
     def revisar_decisiones(
@@ -1080,7 +1080,7 @@ class ProfesorTiempoReal:
         resumen = _agregar_decisiones(decisiones)
         texto = _render_reporte(resumen, dias, html=html)
         if autor != "humano":
-            titulo = "🤖 ALUMNO ATLAS (trades autónomos del motor, evaluados por el profesor)"
+            titulo = "ALUMNO ATLAS (trades autónomos del motor, evaluados por el profesor)"
             texto = f"{titulo}\n\n{texto}"
         if not html:
             nombre = "reportes-semanales.md" if autor == "humano" else "reportes-atlas.md"
@@ -1118,7 +1118,7 @@ class ProfesorTiempoReal:
         progreso = curriculo.progreso_curriculo(decisiones)
         texto = curriculo.render_curriculo(progreso, dias, html=html)
         if autor != "humano":
-            titulo = "🤖 ALUMNO ATLAS (trades autónomos del motor, evaluados por el profesor)"
+            titulo = "ALUMNO ATLAS (trades autónomos del motor, evaluados por el profesor)"
             texto = f"{titulo}\n\n{texto}"
         if not html:
             nombre = "curriculo.md" if autor == "humano" else "curriculo-atlas.md"
@@ -1164,9 +1164,9 @@ class ProfesorTiempoReal:
                     cambio_tend = last_consenso is not None and cons != last_consenso
                     if cambio_reg or cambio_tend or (ahora - last_push >= intervalo_min * 60):
                         if cambio_reg:
-                            extra = f"🔔 <b>Cambio de régimen:</b> {last_regimen} → {reg}\n\n"
+                            extra = f"<b>Cambio de régimen:</b> {last_regimen} → {reg}\n\n"
                         elif cambio_tend:
-                            extra = f"🔔 <b>Cambio de tendencia:</b> {last_consenso} → {cons}\n\n"
+                            extra = f"<b>Cambio de tendencia:</b> {last_consenso} → {cons}\n\n"
                         else:
                             extra = ""
                         if send_telegram(extra + self.coaching_actual(html=True)):
@@ -1183,7 +1183,7 @@ class ProfesorTiempoReal:
                     last_consenso = cons
                 # lecciones del learning loop (decisiones que ya maduraron)
                 for txt in self.revisar_decisiones():
-                    send_telegram(txt.replace("📚", "<b>📚</b>"))
+                    send_telegram(txt.replace("", "<b></b>"))
                     print("[Profesor loop] lección enviada")
                 # reporte semanal de práctica deliberada (una vez cada ~7 días)
                 self._quizas_push_reporte()
@@ -1311,7 +1311,7 @@ def main():
             print(
                 escuela.render_leccion(lec)
                 if lec
-                else "🎓 Escuela completa.\n\n" + escuela.render_progreso()
+                else "Escuela completa.\n\n" + escuela.render_progreso()
             )
         return
 
@@ -1368,7 +1368,7 @@ def main():
         for txt in reviews:
             print("\n" + txt)
             if args.telegram:
-                send_telegram(txt.replace("📚", "<b>📚</b>"))
+                send_telegram(txt.replace("", "<b></b>"))
         return
 
     if args.evaluar:
