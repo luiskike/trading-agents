@@ -36,8 +36,11 @@ una app fina. Para uso propio/demo, pulir tal cual tiene sentido. **Anotar antes
 | — | Limpieza de ~75 emoji rotos (tofu en Consolas) → texto | ✅ HECHO | efe1a97 + 586476b |
 | 4 | Ajustes in-app (API keys visión + Telegram, sin editar .env) | ✅ HECHO | 6a198b1 |
 | 5 | Diagnóstico de arranque (Estado del sistema) + onboarding 1ª vez | ✅ HECHO | 586476b |
-| 6 | **Empaquetar a `.exe`** (PyInstaller + icono) | ⬜ PENDIENTE | — |
+| 6 | Empaquetar a `.exe` (PyInstaller + icono, lee datos vivos vía ATLAS_HOME) | ✅ HECHO | d9df4d7 |
 | 7 | Pulido ventana Win11 (barra de título oscura sin costura, pywinstyles) | ✅ HECHO | 6b4514c |
+
+**ROADMAP COMPLETO (7/7).** El siguiente paso NO es más pulido, sino el **desacoplamiento del
+backend** (bloqueador de arriba) si se quiere vender a terceros.
 
 Todo lo hecho está **commiteado y pusheado** a `origin/main` (github.com/luiskike/trading-agents).
 
@@ -92,18 +95,22 @@ venv\Scripts\python.exe tools\cap_profesor_ui.py salida.png [main|ajustes|estado
   capturador fiable para el marco es sondear la ventana grande en un proceso aparte (ver
   `scratchpad/cap_poll.py` del handoff, o filtrar por altura>600 en EnumWindows).
 
-### #6 — Empaquetar a `.exe` (más pesado, al final)
-- `pip install pyinstaller`. La app es un módulo (`python -m ui.profesor_app`) con imports
-  relativos (`core.*`, `data.*`) → crear un **script lanzador** en la raíz (p. ej. `run_profesor.py`)
-  que haga `from ui.profesor_app import main; main()`.
-- Gotchas de PyInstaller: customtkinter/CTkMessagebox/CTkToolTip traen assets → usar
-  `--collect-all customtkinter --collect-all CTkMessagebox --collect-all CTkToolTip`
-  `--collect-all mplfinance`. Backend matplotlib: `--hidden-import matplotlib.backends.backend_tkagg`.
-- `--windowed` (sin consola), `--name "ProfesorATLAS"`, `--icon icon.ico` (NO existe icono aún →
-  crear uno). Salida en `dist/` → añadir `dist/`, `build/`, `*.spec` a `.gitignore` (NO commitear el binario).
-- Runtime: el `.exe` necesita `.env` y `data/data.db` accesibles (recuerda el bloqueador de
-  acoplamiento de arriba — para demo, junto al exe o rutas absolutas).
-- Probar que el `.exe` arranca y que el gráfico/diagnóstico funcionan.
+### #6 — Empaquetar a `.exe` ✅ HECHO (commit d9df4d7)
+- **Reconstruir:** `build_profesor.bat` (comando PyInstaller reproducible) → salida en
+  `dist\ProfesorATLAS\ProfesorATLAS.exe` (onedir, sin consola). dist/build/*.spec están gitignoreados.
+- **Entry point:** `run_profesor.py` fija `ATLAS_HOME` al repo real cuando corre congelado, para
+  que la app lea los datos VIVOS (`storage/trading.db`, `.env`). El override `ATLAS_HOME` está en
+  data/db.py, core/escuela.py, core/profesor_vision.py, core/telegram_notifier.py, ui/profesor_app.py
+  (retrocompatible: sin la variable, comportamiento idéntico).
+- **Superficie real de rutas:** el runtime del Profesor solo necesita `storage/` y `.env` (lee las
+  salidas de agentes de la DB, NO carga config.yaml ni los agentes vivos) → por eso bastó el override
+  en 5 archivos y no hubo que tocar todo el árbol de `Path(__file__)`.
+- **Gotchas usados:** `--collect-all` de customtkinter/CTkMessagebox/CTkToolTip/mplfinance/pywinstyles;
+  `--hidden-import` de matplotlib.backends.backend_tkagg, PIL._tkinter_finder, core.escuela,
+  core.curriculo, training.validar_idea; `--exclude-module tensorflow/keras/torch` (no los usa el
+  Profesor y pesan cientos de MB). Icono: `assets_icon.ico` (generado con PIL).
+- **Verificado:** arranca por doble clic y muestra NQ/gráfico/coaching en vivo leyendo la trading.db
+  del repo. Como sigue acoplado a la DB local, el .exe vive EN esta máquina junto al repo.
 
 ## Relacionado
 - `[[project_profesor_mercado]]` (memoria de esta sesión)
