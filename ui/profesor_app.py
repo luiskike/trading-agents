@@ -39,6 +39,13 @@ try:  # diálogos y tooltips temáticos (opcionales; fallback a nativos si falta
 except Exception:  # noqa: BLE001
     _EXTRAS_OK = False
 
+try:  # pulido de ventana Win11 (barra de título oscura, borde); opcional
+    import pywinstyles
+
+    _WINSTYLE_OK = True
+except Exception:  # noqa: BLE001
+    _WINSTYLE_OK = False
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from core.profesor_tiempo_real import ProfesorTiempoReal  # noqa: E402
 from core.profesor_vision import ProfesorVision  # noqa: E402
@@ -541,12 +548,38 @@ class ProfesorApp:
         self.resp.grid(row=3, column=0, sticky="nsew", padx=12, pady=(4, 12))
         self.resp.configure(state="disabled")
 
+        self._estilo_ventana(self.root)  # barra de título oscura (Win11)
         self.refrescar()
         self.root.after(700, self._primera_vez)  # onboarding: diagnóstico en el 1er arranque
 
     # ── helpers ──
     def _toggle_top(self):
         self.root.attributes("-topmost", self.topmost.get())
+
+    def _estilo_ventana(self, win):
+        """Pulido Win11: barra de título del color del fondo (sin costura) + borde sutil.
+        Silencioso si pywinstyles no está o la versión de Windows no lo soporta.
+
+        SIEMPRE diferido con after(): si se aplica antes de que la ventana esté realizada,
+        pywinstyles fuerza un update() prematuro y deja un marco fantasma (160x28)."""
+        if not _WINSTYLE_OK:
+            return
+
+        def _apply():
+            for fn, arg in (
+                (pywinstyles.change_header_color, BG),
+                (pywinstyles.change_title_color, FG),
+                (pywinstyles.change_border_color, BORD),
+            ):
+                try:
+                    fn(win, arg)
+                except Exception:  # noqa: BLE001, S110
+                    pass
+
+        try:
+            win.after(150, _apply)
+        except Exception:  # noqa: BLE001, S110
+            pass
 
     def _dialogo(self, titulo, mensaje, icono="info", parent=None):
         """Diálogo temático (CTkMessagebox) con fallback a tkinter.messagebox nativo."""
@@ -718,6 +751,7 @@ class ProfesorApp:
         win.configure(fg_color=BG)
         win.attributes("-topmost", True)
         win.after(200, lambda: win.attributes("-topmost", True))
+        self._estilo_ventana(win)
         win.grid_columnconfigure(0, weight=1)
 
         cur = self._env_dict()
@@ -949,6 +983,7 @@ class ProfesorApp:
         win.configure(fg_color=BG)
         win.attributes("-topmost", True)
         win.after(200, lambda: win.attributes("-topmost", True))
+        self._estilo_ventana(win)
         win.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
@@ -1346,6 +1381,7 @@ class ProfesorApp:
         win.attributes("-topmost", True)
         # CTkToplevel a veces pierde el topmost al renderizar — reafírmalo
         win.after(200, lambda: win.attributes("-topmost", True))
+        self._estilo_ventana(win)
         win.grid_columnconfigure(1, weight=1)
 
         ctk.CTkLabel(

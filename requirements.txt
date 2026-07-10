@@ -102,3 +102,4 @@ yfinance==1.4.0
 mplfinance==0.12.10b0
 CTkMessagebox==2.7
 CTkToolTip==0.9
+pywinstyles==1.8
