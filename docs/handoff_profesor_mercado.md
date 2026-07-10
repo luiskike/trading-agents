@@ -1,0 +1,107 @@
+# Handoff — Profesor ATLAS: pulido a producto de mercado
+
+**Fecha:** 2026-07-09
+**Objetivo del usuario:** perfeccionar la app de escritorio del Profesor ATLAS para sacarla
+al mercado — lo más funcional, visualmente atractiva y fácil de usar posible.
+
+## Contexto estratégico (por qué el Profesor)
+
+El usuario busca **ingresos automatizados**, preferentemente **sin coste inicial**, con la
+infraestructura existente. Decisiones tomadas en la sesión (vía preguntas):
+- Modelo: **ingreso pasivo/automatizado** (no servicios por horas).
+- Exposición: **no-público** (sin marca personal ni construir audiencia).
+- Ética: indiferente, pero **se mantiene la línea honesta** (nada de vender señales/estrategias
+  sin edge — es lo que el propio harness del proyecto ya rechazó).
+
+Verdad de partida asumida: **el sistema de trading NO tiene alpha** (ver `[[project_redireccion_market_neutral]]`).
+El activo monetizable NO es el bot, sino el **Profesor** (educación honesta: enseña contexto y
+razonamiento, NUNCA predice) + la capacidad de construir sistemas fiables.
+
+El usuario eligió **pulir la app de escritorio** (customtkinter) en vez de reconstruir en web.
+
+### ⚠️ Bloqueador conocido para vender a TERCEROS (pendiente, no resuelto)
+El coaching en vivo lee de `data.db` (`agent_outputs` + `market_data`), que **rellena el motor
+ATLAS personal corriendo 24/7**. Un cliente no puede correr esto tal cual. Para vender a extraños
+habría que **desacoplar**: exponer el contexto de coaching de NQ (que es UNIVERSAL, no por-usuario)
+como una API hospedada (reutilizar `tools/mcp_atlas_server.py` + un endpoint) y que el cliente use
+una app fina. Para uso propio/demo, pulir tal cual tiene sentido. **Anotar antes de "vender".**
+
+## Roadmap de pulido (7 items)
+
+| # | Item | Estado | Commit |
+|---|------|--------|--------|
+| 1 | Gráfico de velas en vivo (con rango + precio dibujados) | ✅ HECHO | efe1a97 |
+| 2 | Diálogos temáticos (CTkMessagebox, reemplaza tkinter.messagebox) | ✅ HECHO | efe1a97 |
+| 3 | Tooltips (CTkToolTip) en controles clave | ✅ HECHO | efe1a97 |
+| — | Limpieza de ~75 emoji rotos (tofu en Consolas) → texto | ✅ HECHO | efe1a97 + 586476b |
+| 4 | Ajustes in-app (API keys visión + Telegram, sin editar .env) | ✅ HECHO | 6a198b1 |
+| 5 | Diagnóstico de arranque (Estado del sistema) + onboarding 1ª vez | ✅ HECHO | 586476b |
+| 6 | **Empaquetar a `.exe`** (PyInstaller + icono) | ⬜ PENDIENTE | — |
+| 7 | **Pulido ventana Win11** (barra oscura, esquinas, mica) | ⬜ PENDIENTE | — |
+
+Todo lo hecho está **commiteado y pusheado** a `origin/main` (github.com/luiskike/trading-agents).
+
+## Qué se construyó (dónde está)
+
+Archivo principal: **`ui/profesor_app.py`** (clase `ProfesorApp`). Se lanza con
+`python -m ui.profesor_app` o `start_profesor_app.bat`. Ventana 500x920, 4 pestañas
+(En vivo · Evaluar · Escuela · Visión). Paleta y fuentes: constantes al inicio del archivo
+(`BG`, `SURF`, `CARD`, `ACC`, `OK`, `DOWN`, `WARN`, etc.).
+
+- **Gráfico (#1):** `_construir_grafico()` + `_actualizar_grafico()`. matplotlib TkAgg embebido,
+  velas manuales (verde/rojo) de `market_data` interval='1m' (últimas 90), con líneas de rango
+  (punteadas) y precio (acento). Defensivo: si falta matplotlib (`_CHART_OK=False`), la app sigue.
+- **Diálogos/tooltips (#2/#3):** `_dialogo(titulo, msg, icono, parent)` usa CTkMessagebox con
+  fallback a `tkinter.messagebox`. `_tip(widget, msg)` añade CTkToolTip. Flag `_EXTRAS_OK`.
+- **Ajustes (#4):** botón "Ajustes" → `on_ajustes()`. Helpers `_env_dict()` (lee) y
+  `_escribir_env(cambios)` (escribe `_ENV_FILE` = `.env` del repo, **preservando otras claves**).
+  Aplica visión en caliente recreando `ProfesorVision`. Botón "Probar Telegram".
+- **Diagnóstico (#5):** botón "Estado" → `on_estado()`; `_diagnostico()` devuelve checks
+  (Motor/DB/Visión/Telegram) con nivel ok/warn/bad. `_primera_vez()` auto-abre el panel la 1ª vez
+  (marca `_MARKER` = `~/.profesor_atlas_seen`).
+
+Dependencias nuevas (en `requirements.txt`): `mplfinance==0.12.10b0`, `CTkMessagebox==2.7`,
+`CTkToolTip==0.9`. (matplotlib ya estaba.)
+
+Núcleo sin cambios de lógica; solo se limpiaron emoji en `core/profesor_tiempo_real.py`,
+`core/escuela.py`, `core/atlas_profesor.py`, `core/profesor_vision.py` (afecta también el texto
+que va a Telegram: mismo contenido, sin emoji).
+
+## Cómo verificar la UI (IMPORTANTE — no-obvio)
+
+Capturar esta app CTk desde OTRO proceso (EnumWindows por título) es **poco fiable**: CTk aplica
+la geometría real del SO con retraso y quedan ventanas fantasma de 160x28. El método FIABLE es
+**en el mismo proceso**, capturando por `root.wm_frame()`. Ya está empaquetado:
+
+```
+venv\Scripts\python.exe tools\cap_profesor_ui.py salida.png [main|ajustes|estado]
+```
+(si se corre desde otra carpeta: `set PYTHONPATH=C:\trading-agents`). Requiere pywin32 + Pillow.
+
+## Siguiente sesión: cómo hacer #6 y #7
+
+### #7 — Pulido ventana Win11 (rápido, hacerlo primero)
+- `pip install pywinstyles`
+- Tras crear `root`: `import pywinstyles; pywinstyles.change_header_color(root, "#0a0d13")` para barra
+  de título del color del fondo; en Win11 se puede `pywinstyles.apply_style(root, "mica")`.
+- Aplicar en `main()`/`__init__` después de que la ventana exista. Verificar con `cap_profesor_ui.py`.
+- Añadir `pywinstyles` a requirements.txt.
+
+### #6 — Empaquetar a `.exe` (más pesado, al final)
+- `pip install pyinstaller`. La app es un módulo (`python -m ui.profesor_app`) con imports
+  relativos (`core.*`, `data.*`) → crear un **script lanzador** en la raíz (p. ej. `run_profesor.py`)
+  que haga `from ui.profesor_app import main; main()`.
+- Gotchas de PyInstaller: customtkinter/CTkMessagebox/CTkToolTip traen assets → usar
+  `--collect-all customtkinter --collect-all CTkMessagebox --collect-all CTkToolTip`
+  `--collect-all mplfinance`. Backend matplotlib: `--hidden-import matplotlib.backends.backend_tkagg`.
+- `--windowed` (sin consola), `--name "ProfesorATLAS"`, `--icon icon.ico` (NO existe icono aún →
+  crear uno). Salida en `dist/` → añadir `dist/`, `build/`, `*.spec` a `.gitignore` (NO commitear el binario).
+- Runtime: el `.exe` necesita `.env` y `data/data.db` accesibles (recuerda el bloqueador de
+  acoplamiento de arriba — para demo, junto al exe o rutas absolutas).
+- Probar que el `.exe` arranca y que el gráfico/diagnóstico funcionan.
+
+## Relacionado
+- `[[project_profesor_mercado]]` (memoria de esta sesión)
+- `[[project_profesor_app_ui]]` (rediseño previo de la UI, commit 29dfeac)
+- `[[project_profesor_tiempo_real]]`, `[[project_profesor_vision_nvidia]]`
+- `[[project_rumbo]]`, `[[project_redireccion_market_neutral]]` (por qué el Profesor y no el bot)
