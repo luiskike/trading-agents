@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profesor ATLAS — acceso</title>
+<style>
+  :root{
+    --bg:#0d1117; --capa:#161b22; --borde:#30363d; --texto:#e6edf3;
+    --tenue:#8b949e; --acento:#2f81f7; --rojo:#f85149;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  body{background:var(--bg); color:var(--texto); height:100vh;
+    display:flex; align-items:center; justify-content:center;
+    font:14px/1.5 "Segoe UI", system-ui, sans-serif}
+  .tarjeta{background:var(--capa); border:1px solid var(--borde);
+    border-radius:10px; padding:28px; width:min(340px, 90vw);
+    display:flex; flex-direction:column; gap:14px}
+  h1{font-size:16px; font-weight:600}
+  p{font-size:12px; color:var(--tenue)}
+  input{background:var(--bg); border:1px solid var(--borde); border-radius:6px;
+    color:var(--texto); padding:10px; font-size:14px; width:100%}
+  input:focus{outline:none; border-color:var(--acento)}
+  button{background:var(--acento); border:none; border-radius:6px; color:#fff;
+    font:600 13px "Segoe UI", sans-serif; padding:10px; cursor:pointer}
+  button:disabled{opacity:.5}
+  #error{color:var(--rojo); font-size:12px; min-height:18px}
+</style>
+</head>
+<body>
+  <form class="tarjeta" id="f">
+    <h1>Profesor ATLAS</h1>
+    <p>Introduce la clave de acceso para entrar a tu sesión de estudio.</p>
+    <input type="password" name="clave" placeholder="Clave de acceso" autofocus autocomplete="current-password">
+    <button type="submit">Entrar</button>
+    <div id="error"></div>
+  </form>
+<script>
+document.getElementById('f').onsubmit = async ev => {
+  ev.preventDefault();
+  const btn = ev.target.querySelector('button'), err = document.getElementById('error');
+  btn.disabled = true; err.textContent = '';
+  try{
+    const r = await fetch('/api/login', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({clave: ev.target.clave.value})});
+    const d = await r.json();
+    if(d.ok) location.reload();
+    else err.textContent = d.error || 'Error desconocido.';
+  }catch(e){ err.textContent = 'Sin conexión con el servidor.'; }
+  btn.disabled = false;
+};
+</script>
+</body>
+</html>

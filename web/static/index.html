@@ -255,8 +255,15 @@ function msgPropuesta(p){
   `, 'propuesta', 'PROPUESTA DE ENTRADA');
 }
 
+// sesión expirada en cualquier fetch → volver a la portada (login)
+async function fj(url, opts){
+  const r = await fetch(url, opts);
+  if(r.status === 401){ location.reload(); throw new Error('sesion expirada'); }
+  return r.json();
+}
+
 // carga inicial del gráfico
-fetch('/api/velas?n=600').then(r => r.json()).then(d => {
+fj('/api/velas?n=600').then(d => {
   velasSerie.setData(d.velas);
   if(d.velas.length) ultimoTiempo = d.velas[d.velas.length - 1].time;
   if(d.niveles) pintarNiveles(d.niveles);
@@ -269,7 +276,9 @@ function conectar(){
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.onopen = () => { intento = 0; $('conexion').textContent = 'en vivo';
     $('conexion').className = 'on'; };
-  ws.onclose = () => { $('conexion').textContent = 'reconectando…';
+  ws.onclose = ev => {
+    if(ev.code === 4401){ location.reload(); return; }  // sesión expirada
+    $('conexion').textContent = 'reconectando…';
     $('conexion').className = '';
     setTimeout(conectar, Math.min(15000, 1000 * ++intento)); };
   ws.onmessage = ev => {
@@ -305,9 +314,8 @@ $('form-idea').onsubmit = async ev => {
   };
   btn.disabled = true; btn.textContent = 'Evaluando…';
   try{
-    const r = await fetch('/api/propuesta', {method:'POST',
+    const d = await fj('/api/propuesta', {method:'POST',
       headers:{'Content-Type':'application/json'}, body:JSON.stringify(cuerpo)});
-    const d = await r.json();
     $('resultado-idea').innerHTML = d.error
       ? `<div class="msg"><pre style="color:var(--rojo)">${esc(d.error)}</pre></div>`
       : `<div class="msg propuesta"><div class="cabecera"><span>EVALUACIÓN DEL PROFESOR</span></div>
@@ -322,7 +330,7 @@ $('form-idea').onsubmit = async ev => {
 
 // ── escuela ───────────────────────────────────────────────────────────────
 async function cargarEscuela(){
-  const d = await (await fetch('/api/escuela')).json();
+  const d = await fj('/api/escuela');
   let html = `<div class="esc-cab">Progreso: ${d.hechas}/${d.total} lecciones
     — pulsa una para leerla</div>`;
   let mod = null;
@@ -339,7 +347,7 @@ async function cargarEscuela(){
 }
 
 async function abrirLeccion(id){
-  const d = await (await fetch('/api/escuela/' + encodeURIComponent(id))).json();
+  const d = await fj('/api/escuela/' + encodeURIComponent(id));
   if(d.error){ $('detalle-leccion').innerHTML =
     `<div class="msg"><pre style="color:var(--rojo)">${esc(d.error)}</pre></div>`; return; }
   $('detalle-leccion').innerHTML = `<div class="msg">
@@ -350,8 +358,8 @@ async function abrirLeccion(id){
     <div id="res-completar" style="margin-top:8px"></div></div>`;
   $('detalle-leccion').scrollIntoView({behavior:'smooth'});
   $('btn-completar').onclick = async () => {
-    const r = await (await fetch('/api/escuela/' + encodeURIComponent(id) + '/completar',
-      {method:'POST'})).json();
+    const r = await fj('/api/escuela/' + encodeURIComponent(id) + '/completar',
+      {method:'POST'});
     $('res-completar').innerHTML =
       `<pre style="color:${r.ok ? 'var(--verde)' : 'var(--rojo)'}">${esc(r.mensaje)}</pre>`;
     if(r.ok) cargarEscuela();

@@ -23,9 +23,15 @@ Uso:  venv\\Scripts\\python.exe web\\profesor_web.py  [--port 8765]
 import argparse
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import json
+import os
+import socket
 import sys
+import time
 from datetime import UTC, datetime
+from http.cookies import SimpleCookie
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -43,6 +49,100 @@ from data.db import connect  # noqa: E402
 
 _ET = ZoneInfo("America/New_York")
 _STATIC = Path(__file__).parent / "static"
+
+# ── autenticación (Hito 3: salir de localhost de forma segura) ───────────────
+# Clave única en .env (PROFESOR_WEB_CLAVE) — mismo patrón que telegram_notifier.
+# Sin clave configurada la app SOLO acepta conexiones de localhost (guard de
+# arranque + chequeo por request). Con clave: login → cookie HMAC de 30 días.
+
+_ENV_PATH = Path(os.environ.get("ATLAS_HOME") or Path(__file__).parent.parent) / ".env"
+_COOKIE = "profesor_sesion"
+_SESION_DIAS = 30
+_LOOPBACK = ("127.0.0.1", "::1", "localhost", "")
+
+
+def _leer_env(clave: str) -> str:
+    try:
+        for line in _ENV_PATH.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith(clave):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return ""
+
+
+CLAVE = os.environ.get("PROFESOR_WEB_CLAVE") or _leer_env("PROFESOR_WEB_CLAVE")
+_INTENTOS: dict[str, list[float]] = {}  # ip -> timestamps de intentos fallidos
+
+
+def _firmar(exp: int) -> str:
+    return hmac.new(CLAVE.encode(), str(exp).encode(), hashlib.sha256).hexdigest()
+
+
+def _token_nuevo() -> str:
+    exp = int(time.time()) + _SESION_DIAS * 86400
+    return f"{exp}.{_firmar(exp)}"
+
+
+def _sesion_valida(token: str) -> bool:
+    if not CLAVE or not token or "." not in token:
+        return False
+    exp_s, firma = token.split(".", 1)
+    try:
+        exp = int(exp_s)
+    except ValueError:
+        return False
+    return exp > time.time() and hmac.compare_digest(firma, _firmar(exp))
+
+
+def _cookie_de_scope(scope) -> str:
+    for nombre, valor in scope.get("headers", []):
+        if nombre == b"cookie":
+            jar = SimpleCookie()
+            with contextlib.suppress(Exception):
+                jar.load(valor.decode("latin-1"))
+            morsel = jar.get(_COOKIE)
+            return morsel.value if morsel else ""
+    return ""
+
+
+class AuthMiddleware:
+    """Protege todo excepto la portada (que decide login vs app) y /api/login.
+    Sin clave configurada, rechaza cualquier cliente que no sea localhost."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        cliente = scope.get("client")
+        ip = cliente[0] if cliente else ""
+        if not CLAVE:
+            if ip in _LOOPBACK:
+                return await self.app(scope, receive, send)
+            return await self._rechazar(
+                scope,
+                receive,
+                send,
+                403,
+                "Acceso remoto deshabilitado: define PROFESOR_WEB_CLAVE en .env.",
+            )
+        if scope["type"] == "http" and scope.get("path") in ("/", "/api/login"):
+            return await self.app(scope, receive, send)
+        if _sesion_valida(_cookie_de_scope(scope)):
+            return await self.app(scope, receive, send)
+        return await self._rechazar(scope, receive, send, 401, "No autenticado.")
+
+    async def _rechazar(self, scope, receive, send, codigo, motivo):
+        if scope["type"] == "websocket":
+            await receive()  # consumir websocket.connect antes de cerrar
+            await send({"type": "websocket.close", "code": 4401})
+            return
+        resp = JSONResponse({"error": motivo}, status_code=codigo)
+        await resp(scope, receive, send)
+
 
 # Estadísticas del harness (backtests 2019-2026, ver storage/validar_idea_*.json).
 # Se muestran con cada propuesta: el usuario debe saber que NINGÚN setup tiene
@@ -390,7 +490,35 @@ PW = ProfesorWeb()
 
 
 async def pagina(request):
+    if CLAVE and not _sesion_valida(request.cookies.get(_COOKIE, "")):
+        return FileResponse(_STATIC / "login.html")
     return FileResponse(_STATIC / "index.html")
+
+
+async def api_login(request):
+    ip = request.client.host if request.client else "?"
+    ahora = time.time()
+    intentos = _INTENTOS.setdefault(ip, [])
+    intentos[:] = [t for t in intentos if ahora - t < 60]
+    if len(intentos) >= 5:
+        return JSONResponse({"error": "Demasiados intentos. Espera un minuto."}, status_code=429)
+    try:
+        datos = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Cuerpo JSON inválido."}, status_code=400)
+    clave = str(datos.get("clave", ""))
+    if not CLAVE or not hmac.compare_digest(clave.encode(), CLAVE.encode()):
+        intentos.append(ahora)
+        return JSONResponse({"error": "Clave incorrecta."}, status_code=401)
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(
+        _COOKIE,
+        _token_nuevo(),
+        max_age=_SESION_DIAS * 86400,
+        httponly=True,
+        samesite="lax",
+    )
+    return resp
 
 
 async def api_estado(request):
@@ -506,6 +634,7 @@ async def _vida(app):
 app = Starlette(
     routes=[
         Route("/", pagina),
+        Route("/api/login", api_login, methods=["POST"]),
         Route("/api/estado", api_estado),
         Route("/api/velas", api_velas),
         Route("/api/coaching", api_coaching),
@@ -517,12 +646,35 @@ app = Starlette(
     ],
     lifespan=_vida,
 )
+app = AuthMiddleware(app)
+
+
+def _ip_lan() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return ""
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="Profesor ATLAS en el navegador (Hito 1)")
+    ap = argparse.ArgumentParser(description="Profesor ATLAS en el navegador")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
     args = ap.parse_args()
+    if args.host not in ("127.0.0.1", "localhost", "::1") and not CLAVE:
+        print(
+            "ERROR: para exponer el Profesor fuera de localhost define "
+            "PROFESOR_WEB_CLAVE en .env (es la clave de acceso de la web)."
+        )
+        sys.exit(1)
     print(f"Profesor web en http://{args.host}:{args.port}")
+    if args.host == "0.0.0.0":
+        ip = _ip_lan()
+        if ip:
+            print(f"  · desde otro dispositivo de tu red: http://{ip}:{args.port}")
+        print("  · acceso protegido por PROFESOR_WEB_CLAVE" if CLAVE else "")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
