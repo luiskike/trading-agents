@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profesor ATLAS — en vivo</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root{
+    --bg:#0d1117; --capa:#161b22; --borde:#30363d; --texto:#e6edf3;
+    --tenue:#8b949e; --acento:#2f81f7; --verde:#3fb950; --rojo:#f85149;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  body{background:var(--bg); color:var(--texto);
+    font:14px/1.5 "Segoe UI", system-ui, sans-serif; height:100vh;
+    display:flex; flex-direction:column; overflow:hidden}
+
+  header{display:flex; align-items:center; gap:10px; padding:10px 16px;
+    border-bottom:1px solid var(--borde); background:var(--capa); flex-wrap:wrap}
+  header h1{font-size:15px; font-weight:600; margin-right:8px}
+  .chip{border:1px solid var(--borde); border-radius:6px; padding:2px 10px;
+    font-size:12px; color:var(--tenue); background:var(--bg); white-space:nowrap}
+  .chip b{color:var(--texto); font-weight:600}
+  .chip.alerta b{color:var(--rojo)}
+  .chip.ok b{color:var(--verde)}
+
+  main{flex:1; display:flex; min-height:0}
+  #zona-grafico{flex:1; min-width:0; display:flex; flex-direction:column}
+  #grafico{flex:1; min-height:0}
+  #pie-grafico{padding:4px 12px; border-top:1px solid var(--borde);
+    font-size:11px; color:var(--tenue)}
+
+  aside{width:400px; max-width:45%; border-left:1px solid var(--borde);
+    background:var(--capa); display:flex; flex-direction:column}
+  aside .titulo{padding:10px 14px; border-bottom:1px solid var(--borde);
+    font-size:13px; font-weight:600; display:flex; justify-content:space-between;
+    align-items:center}
+  #conexion{font-size:11px; color:var(--tenue)}
+  #conexion.on{color:var(--verde)}
+  #mensajes{flex:1; overflow-y:auto; padding:12px; display:flex;
+    flex-direction:column; gap:10px}
+
+  .msg{border:1px solid var(--borde); border-radius:8px; padding:10px 12px;
+    background:var(--bg); font-size:13px}
+  .msg .cabecera{font-size:11px; color:var(--tenue); margin-bottom:6px;
+    display:flex; justify-content:space-between}
+  .msg pre{white-space:pre-wrap; font:12px/1.5 Consolas, monospace; color:var(--texto)}
+
+  .msg.propuesta{border-color:var(--acento); box-shadow:0 0 0 1px var(--acento) inset}
+  .msg.propuesta .cabecera{color:var(--acento); font-weight:600}
+  .niveles{display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:8px 0}
+  .nivel{border:1px solid var(--borde); border-radius:6px; padding:6px 8px;
+    text-align:center}
+  .nivel .etq{font-size:10px; color:var(--tenue); text-transform:uppercase;
+    letter-spacing:.5px}
+  .nivel .val{font-size:14px; font-weight:600}
+  .nivel.entrada .val{color:var(--acento)}
+  .nivel.stop .val{color:var(--rojo)}
+  .nivel.objetivo .val{color:var(--verde)}
+  .fricciones{margin-top:6px; padding-left:16px; color:var(--tenue); font-size:12px}
+  .stats{margin-top:8px; font-size:11px; color:var(--tenue); border-top:1px solid
+    var(--borde); padding-top:6px}
+</style>
+</head>
+<body>
+  <header>
+    <h1>Profesor ATLAS</h1>
+    <span class="chip">NQ <b id="c-precio">—</b></span>
+    <span class="chip">Régimen <b id="c-regimen">—</b></span>
+    <span class="chip">Tend. 1m/15m/1h <b id="c-tend">—</b></span>
+    <span class="chip">Vol. rel. <b id="c-vol">—</b></span>
+    <span class="chip">Sesión <b id="c-sesion">—</b></span>
+    <span class="chip" id="chip-datos">Datos <b id="c-datos">—</b></span>
+  </header>
+
+  <main>
+    <div id="zona-grafico">
+      <div id="grafico"></div>
+      <div id="pie-grafico">Velas 1m NQ (hora ET) · línea azul: VWAP de sesión ·
+        líneas punteadas: rango de apertura 09:30-09:45</div>
+    </div>
+    <aside>
+      <div class="titulo"><span>El Profesor opina</span>
+        <span id="conexion">conectando…</span></div>
+      <div id="mensajes"></div>
+    </aside>
+  </main>
+
+<script>
+const $ = id => document.getElementById(id);
+const zona = $('grafico');
+const chart = LightweightCharts.createChart(zona, {
+  layout:{background:{color:'#0d1117'}, textColor:'#8b949e'},
+  grid:{vertLines:{color:'#161b22'}, horzLines:{color:'#161b22'}},
+  timeScale:{timeVisible:true, secondsVisible:false, borderColor:'#30363d'},
+  rightPriceScale:{borderColor:'#30363d'},
+  crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
+});
+const velasSerie = chart.addCandlestickSeries({
+  upColor:'#3fb950', downColor:'#f85149', borderVisible:false,
+  wickUpColor:'#3fb950', wickDownColor:'#f85149',
+});
+const vwapSerie = chart.addLineSeries({color:'#2f81f7', lineWidth:2,
+  priceLineVisible:false, lastValueVisible:false});
+let lineaOrAlto = null, lineaOrBajo = null;
+new ResizeObserver(() => chart.applyOptions({
+  width:zona.clientWidth, height:zona.clientHeight})).observe(zona);
+
+let ultimoTiempo = 0;
+const vwapPuntos = [];
+
+function pintarVelas(velas){
+  for(const v of velas){
+    if(v.time <= ultimoTiempo && ultimoTiempo !== 0){ velasSerie.update(v); continue; }
+    velasSerie.update(v);
+    ultimoTiempo = v.time;
+  }
+}
+function pintarNiveles(n){
+  if(n.vwap && ultimoTiempo){
+    vwapPuntos.push({time:ultimoTiempo, value:n.vwap});
+    vwapSerie.update({time:ultimoTiempo, value:n.vwap});
+  }
+  if(n.or_alto){
+    if(lineaOrAlto) velasSerie.removePriceLine(lineaOrAlto);
+    if(lineaOrBajo) velasSerie.removePriceLine(lineaOrBajo);
+    lineaOrAlto = velasSerie.createPriceLine({price:n.or_alto, color:'#8b949e',
+      lineStyle:LightweightCharts.LineStyle.Dashed, lineWidth:1, title:'OR alto'});
+    lineaOrBajo = velasSerie.createPriceLine({price:n.or_bajo, color:'#8b949e',
+      lineStyle:LightweightCharts.LineStyle.Dashed, lineWidth:1, title:'OR bajo'});
+  }
+}
+
+function fmt(x){ return Number(x).toLocaleString('es', {maximumFractionDigits:2}); }
+
+function chipEstado(e){
+  $('c-precio').textContent = fmt(e.precio);
+  $('c-regimen').textContent = e.regimen;
+  $('c-tend').textContent = `${e.t1m}/${e.t15m}/${e.t1h}`;
+  $('c-vol').textContent = e.vol_rel.toFixed(1) + 'x';
+  $('c-sesion').textContent = e.sesion;
+  const chip = $('chip-datos'), d = $('c-datos');
+  if(e.stale_min > 25){ d.textContent = `sin datos ${Math.round(e.stale_min)} min`;
+    chip.className = 'chip alerta'; }
+  else { d.textContent = `diferidos ~${Math.max(1, Math.round(e.stale_min))} min`;
+    chip.className = 'chip'; }
+}
+
+function agregarMsg(html, clase, cabecera){
+  const div = document.createElement('div');
+  div.className = 'msg ' + (clase || '');
+  div.innerHTML = `<div class="cabecera"><span>${cabecera}</span>
+    <span>${new Date().toLocaleTimeString('es', {hour:'2-digit', minute:'2-digit'})}</span></div>` + html;
+  const caja = $('mensajes');
+  caja.appendChild(div);
+  caja.scrollTop = caja.scrollHeight;
+  while(caja.children.length > 60) caja.removeChild(caja.firstChild);
+}
+
+function esc(s){ const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+function msgProfesor(texto){
+  agregarMsg(`<pre>${esc(texto)}</pre>`, '', 'CONTEXTO DEL PROFESOR');
+}
+
+function msgPropuesta(p){
+  const fr = p.fricciones.length
+    ? `<div class="fricciones"><b style="color:var(--texto)">Fricciones a pensar:</b>
+       <ul class="fricciones">${p.fricciones.map(f => `<li>${esc(f)}</li>`).join('')}</ul></div>`
+    : `<div class="fricciones">Sin fricciones obvias con el contexto actual.</div>`;
+  agregarMsg(`
+    <div><b>${p.setup} — ${p.lado}</b> · régimen ${esc(p.regimen)} · decisión #${p.dec_id}</div>
+    <div style="margin-top:4px">${esc(p.tesis)}</div>
+    <div class="niveles">
+      <div class="nivel entrada"><div class="etq">Entrada</div><div class="val">${fmt(p.entrada)}</div></div>
+      <div class="nivel stop"><div class="etq">Stop</div><div class="val">${fmt(p.stop)}</div></div>
+      <div class="nivel objetivo"><div class="etq">Objetivo</div><div class="val">${fmt(p.objetivo)}</div></div>
+    </div>
+    <div style="font-size:12px; color:var(--tenue)">Riesgo ${fmt(p.riesgo_pts)} pts · R:R ${p.rr}</div>
+    ${fr}
+    <div class="stats">${esc(p.stats)}<br>${esc(p.disclaimer)}</div>
+  `, 'propuesta', 'PROPUESTA DE ENTRADA');
+}
+
+// carga inicial del gráfico
+fetch('/api/velas?n=600').then(r => r.json()).then(d => {
+  velasSerie.setData(d.velas);
+  if(d.velas.length) ultimoTiempo = d.velas[d.velas.length - 1].time;
+  if(d.niveles) pintarNiveles(d.niveles);
+  chart.timeScale().scrollToRealTime();
+});
+
+// websocket con reconexión
+let ws, intento = 0;
+function conectar(){
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => { intento = 0; $('conexion').textContent = 'en vivo';
+    $('conexion').className = 'on'; };
+  ws.onclose = () => { $('conexion').textContent = 'reconectando…';
+    $('conexion').className = '';
+    setTimeout(conectar, Math.min(15000, 1000 * ++intento)); };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if(m.tipo === 'velas') pintarVelas(m.velas);
+    else if(m.tipo === 'niveles') pintarNiveles(m);
+    else if(m.tipo === 'estado') chipEstado(m);
+    else if(m.tipo === 'profesor') msgProfesor(m.texto);
+    else if(m.tipo === 'propuesta') msgPropuesta(m);
+  };
+}
+conectar();
+setInterval(() => { if(ws && ws.readyState === 1) ws.send('ping'); }, 30000);
+</script>
+</body>
+</html>

@@ -1,0 +1,455 @@
+"""ProfesorWeb — Hito 1: el Profesor en el navegador, en tiempo real.
+
+Sirve una página con el gráfico de velas de NQ y un panel donde el Profesor
+opina en vivo (contexto didáctico) y PROPONE entradas cuando detecta un setup
+de libro (ruptura ORB, pullback al VWAP) — siempre con niveles completos
+(entrada/stop/objetivo), sus fricciones y las estadísticas históricas HONESTAS
+del setup (ninguno tiene edge validado por el harness; se dice tal cual).
+
+Clave de diseño: NO lee la pantalla del usuario. El gráfico y el Profesor
+beben de la MISMA fuente (market_data del motor), así que están sincronizados
+por construcción. El delay del feed (paper IB diferido ~10-15 min) se muestra
+en la UI en vez de ocultarse.
+
+Cada propuesta se persiste en decisiones_profesor (autor='profesor') para que
+el learning loop existente (revisar_decisiones) la califique después contra el
+mercado real — el Profesor también rinde cuentas.
+
+Sin dependencias nuevas: starlette + uvicorn + websockets ya estaban en venv.
+
+Uso:  venv\\Scripts\\python.exe web\\profesor_web.py  [--port 8765]
+"""
+
+import argparse
+import asyncio
+import contextlib
+import json
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import uvicorn  # noqa: E402
+from starlette.applications import Starlette  # noqa: E402
+from starlette.responses import FileResponse, JSONResponse  # noqa: E402
+from starlette.routing import Route, WebSocketRoute  # noqa: E402
+from starlette.websockets import WebSocket  # noqa: E402
+
+from core.profesor_tiempo_real import ProfesorTiempoReal, calcular_fricciones  # noqa: E402
+from data.db import connect  # noqa: E402
+
+_ET = ZoneInfo("America/New_York")
+_STATIC = Path(__file__).parent / "static"
+
+# Estadísticas del harness (backtests 2019-2026, ver storage/validar_idea_*.json).
+# Se muestran con cada propuesta: el usuario debe saber que NINGÚN setup tiene
+# edge validado — son setups de libro para practicar el proceso, no señales.
+_STATS_SETUP = {
+    "ORB": "PF histórico 1.05 (n=1594, 2019-2026) — casi neutro tras fricción. "
+    "Sin edge validado por el harness.",
+    "VWAP": "PF histórico 1.12 (n=1803, 2019-2026) — sin significancia estadística. "
+    "Sin edge validado por el harness.",
+}
+
+_DISCLAIMER = (
+    "Propuesta DIDÁCTICA para practicar el proceso (tesis, stop, R:R), no una señal "
+    "con edge. Quedará registrada y el Profesor la revisará contra el mercado real."
+)
+
+
+def _parse_ts(ts: str) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(ts)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_ET)
+        return dt
+    except Exception:
+        return None
+
+
+def _vela_json(ts: str, o, h, lo, c, v) -> dict | None:
+    """Vela para lightweight-charts. `time` desplazado para que el eje muestre
+    hora ET (la librería pinta en UTC)."""
+    dt = _parse_ts(ts)
+    if dt is None:
+        return None
+    et = dt.astimezone(_ET)
+    tiempo = int(et.timestamp() + et.utcoffset().total_seconds())
+    return {
+        "time": tiempo,
+        "open": float(o),
+        "high": float(h),
+        "low": float(lo),
+        "close": float(c),
+        "volume": float(v or 0),
+        "ts": ts,
+    }
+
+
+def _velas_1m(n: int = 900) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT timestamp, open, high, low, close, volume FROM market_data "
+            "WHERE interval='1m' ORDER BY timestamp DESC LIMIT ?",
+            (n,),
+        ).fetchall()
+    velas = []
+    for ts, o, h, lo, c, v in reversed(rows):
+        vj = _vela_json(ts, o, h, lo, c, v)
+        if vj:
+            velas.append(vj)
+    return velas
+
+
+def _stale_min(velas: list[dict]) -> float:
+    if not velas:
+        return 9999.0
+    dt = _parse_ts(velas[-1]["ts"])
+    if dt is None:
+        return 9999.0
+    return max(0.0, (datetime.now(UTC) - dt.astimezone(UTC)).total_seconds() / 60.0)
+
+
+# ── niveles de sesión (VWAP + rango de apertura) ─────────────────────────────
+
+
+def _rth_hoy(velas: list[dict]) -> list[dict]:
+    """Velas de la sesión regular (09:30 ET en adelante) del día ET actual."""
+    hoy = datetime.now(_ET).strftime("%Y-%m-%d")
+    out = []
+    for v in velas:
+        dt = _parse_ts(v["ts"])
+        if dt is None:
+            continue
+        et = dt.astimezone(_ET)
+        if et.strftime("%Y-%m-%d") == hoy and et.strftime("%H:%M") >= "09:30":
+            out.append(v)
+    return out
+
+
+def _niveles(rth: list[dict]) -> dict:
+    """VWAP de sesión y rango de apertura (09:30-09:45 ET). Con el feed diferido
+    el volumen puede venir en 0 — en ese caso el 'VWAP' degrada a media
+    acumulada del precio típico (TWAP) y se etiqueta así."""
+    if not rth:
+        return {}
+    suma_pv = suma_v = suma_tp = 0.0
+    vwap = None
+    for v in rth:
+        tp = (v["high"] + v["low"] + v["close"]) / 3.0
+        suma_pv += tp * v["volume"]
+        suma_v += v["volume"]
+        suma_tp += tp
+    es_twap = suma_v <= 0
+    vwap = (suma_tp / len(rth)) if es_twap else (suma_pv / suma_v)
+
+    apertura = [v for v in rth if _hora_et(v) < "09:45"]
+    orb = {}
+    if len(apertura) >= 10:
+        orb = {
+            "or_alto": max(v["high"] for v in apertura),
+            "or_bajo": min(v["low"] for v in apertura),
+        }
+    return {"vwap": round(vwap, 2), "vwap_es_twap": es_twap, **orb}
+
+
+def _hora_et(v: dict) -> str:
+    dt = _parse_ts(v["ts"])
+    return dt.astimezone(_ET).strftime("%H:%M") if dt else "00:00"
+
+
+# ── servidor ─────────────────────────────────────────────────────────────────
+
+
+class ProfesorWeb:
+    COACHING_CADA_S = 900  # coaching completo cada 15 min
+    ESTADO_CADA_S = 60
+    STALE_MAX_MIN = 25  # con feed diferido ~10-15 min, >25 = datos muertos
+
+    def __init__(self):
+        self.ptr = ProfesorTiempoReal()
+        self.clientes: set[WebSocket] = set()
+        self.ultimo_ts: str | None = None
+        self.propuestas_dia: set[tuple] = set()  # (fecha_et, setup, lado)
+        self._t_coaching = 0.0
+        self._t_estado = 0.0
+
+    # — estado condensado para la UI —
+    def estado_json(self, velas: list[dict]) -> dict:
+        e = self.ptr.estado()
+        ag = e["agentes"]
+        ten = ag.get("TendenciaAgent", {}).get("data", {})
+        stale = _stale_min(velas)
+        return {
+            "tipo": "estado",
+            "precio": velas[-1]["close"] if velas else e["precio"],
+            "regimen": ag.get("RegimeAgent", {}).get("data", {}).get("regimen", "?"),
+            "t1m": ten.get("tendencia_1m", "—"),
+            "t15m": ten.get("tendencia_15m", "—"),
+            "t1h": ten.get("tendencia_1h", "—"),
+            "consenso": ten.get("consenso", "—"),
+            "vol_rel": float(
+                ag.get("VolumenAgent", {}).get("data", {}).get("volumen_relativo", 0) or 0
+            ),
+            "sesion": ag.get("SessionAgent", {}).get("data", {}).get("momento", "?"),
+            "stale_min": round(stale, 1),
+            "ts": datetime.now(UTC).strftime("%H:%M UTC"),
+        }
+
+    # — detección de setups → propuestas de entrada —
+    def detectar_propuesta(self, velas: list[dict]) -> dict | None:
+        if _stale_min(velas) > self.STALE_MAX_MIN:
+            return None  # datos muertos: no se propone sobre un mercado que no vemos
+        rth = _rth_hoy(velas)
+        if len(rth) < 20:
+            return None
+        niv = _niveles(rth)
+        fecha = datetime.now(_ET).strftime("%Y-%m-%d")
+        ult, prev = rth[-1], rth[-2]
+
+        # 1) Ruptura del rango de apertura (ORB), una vez por lado y por día
+        if "or_alto" in niv and _hora_et(ult) >= "09:45":
+            hi, lo = niv["or_alto"], niv["or_bajo"]
+            if (
+                ult["close"] > hi
+                and prev["close"] <= hi
+                and (fecha, "ORB", "LONG") not in self.propuestas_dia
+            ):
+                self.propuestas_dia.add((fecha, "ORB", "LONG"))
+                return self._armar_propuesta(
+                    "ORB",
+                    "LONG",
+                    ult["close"],
+                    stop=lo,
+                    tesis=f"Ruptura al alza del rango de apertura ({lo:,.0f}-{hi:,.0f}) "
+                    "con cierre de vela por encima.",
+                )
+            if (
+                ult["close"] < lo
+                and prev["close"] >= lo
+                and (fecha, "ORB", "SHORT") not in self.propuestas_dia
+            ):
+                self.propuestas_dia.add((fecha, "ORB", "SHORT"))
+                return self._armar_propuesta(
+                    "ORB",
+                    "SHORT",
+                    ult["close"],
+                    stop=hi,
+                    tesis=f"Ruptura a la baja del rango de apertura ({lo:,.0f}-{hi:,.0f}) "
+                    "con cierre de vela por debajo.",
+                )
+
+        # 2) Pullback al VWAP a favor de la pendiente, una vez por lado y por día
+        vwap = niv.get("vwap")
+        if vwap and len(rth) >= 45:
+            vwap_antes = _niveles(rth[:-15]).get("vwap") or vwap
+            pendiente_up = vwap > vwap_antes
+            toco = prev["low"] <= vwap <= prev["high"] or ult["low"] <= vwap <= ult["high"]
+            if (
+                pendiente_up
+                and toco
+                and ult["close"] > vwap
+                and ult["close"] > ult["open"]
+                and (fecha, "VWAP", "LONG") not in self.propuestas_dia
+            ):
+                self.propuestas_dia.add((fecha, "VWAP", "LONG"))
+                stop = min(v["low"] for v in rth[-5:])
+                return self._armar_propuesta(
+                    "VWAP",
+                    "LONG",
+                    ult["close"],
+                    stop=stop,
+                    tesis=f"Pullback al VWAP ({vwap:,.0f}) con pendiente alcista y vela "
+                    "de reclamo cerrando por encima.",
+                )
+            if (
+                not pendiente_up
+                and toco
+                and ult["close"] < vwap
+                and ult["close"] < ult["open"]
+                and (fecha, "VWAP", "SHORT") not in self.propuestas_dia
+            ):
+                self.propuestas_dia.add((fecha, "VWAP", "SHORT"))
+                stop = max(v["high"] for v in rth[-5:])
+                return self._armar_propuesta(
+                    "VWAP",
+                    "SHORT",
+                    ult["close"],
+                    stop=stop,
+                    tesis=f"Rechazo del VWAP ({vwap:,.0f}) con pendiente bajista y vela "
+                    "vendedora cerrando por debajo.",
+                )
+        return None
+
+    def _armar_propuesta(self, setup, lado, entrada, stop, tesis) -> dict | None:
+        riesgo = abs(entrada - stop)
+        if riesgo < 1.0 or riesgo > 200.0:
+            return None  # stop degenerado (hueco de datos): mejor callar que proponer basura
+        objetivo = entrada + 1.5 * riesgo if lado == "LONG" else entrada - 1.5 * riesgo
+        e = self.ptr.estado()
+        ag = e["agentes"]
+        regimen = ag.get("RegimeAgent", {}).get("data", {}).get("regimen", "?")
+        consenso = ag.get("TendenciaAgent", {}).get("data", {}).get("consenso", "—")
+        direccion = "BUY" if lado == "LONG" else "SELL"
+        fricciones = calcular_fricciones(
+            direccion,
+            tesis,
+            regimen,
+            consenso if isinstance(consenso, str) else "—",
+            e["ops_hoy"],
+            precio=entrada,
+            invalidacion=stop,
+        )
+        dec_id = self.ptr._persistir_decision(
+            direccion,
+            f"[{setup} web] {tesis}",
+            entrada,
+            stop,
+            objetivo,
+            regimen,
+            consenso,
+            " | ".join(fricciones),
+            len(fricciones),
+            autor="profesor",
+        )
+        return {
+            "tipo": "propuesta",
+            "setup": setup,
+            "lado": lado,
+            "direccion": direccion,
+            "entrada": round(entrada, 2),
+            "stop": round(stop, 2),
+            "objetivo": round(objetivo, 2),
+            "riesgo_pts": round(riesgo, 2),
+            "rr": 1.5,
+            "tesis": tesis,
+            "fricciones": fricciones,
+            "stats": _STATS_SETUP.get(setup, ""),
+            "disclaimer": _DISCLAIMER,
+            "dec_id": dec_id,
+            "regimen": regimen,
+            "ts": datetime.now(UTC).strftime("%H:%M UTC"),
+        }
+
+    # — difusión —
+    async def difundir(self, msg: dict):
+        muertos = []
+        for ws in self.clientes:
+            try:
+                await ws.send_text(json.dumps(msg, ensure_ascii=False))
+            except Exception:
+                muertos.append(ws)
+        for ws in muertos:
+            self.clientes.discard(ws)
+
+    async def bucle(self):
+        while True:
+            try:
+                await self._tick()
+            except Exception as exc:  # el bucle no debe morir por un tick malo
+                print(f"[profesor_web] tick error: {exc}")
+            await asyncio.sleep(5)
+
+    async def _tick(self):
+        import time
+
+        velas = _velas_1m(400)
+        if not velas:
+            return
+        ahora = time.monotonic()
+
+        # velas nuevas → gráfico
+        if self.ultimo_ts is None:
+            self.ultimo_ts = velas[-1]["ts"]
+        else:
+            nuevas = [v for v in velas if v["ts"] > self.ultimo_ts]
+            if nuevas:
+                self.ultimo_ts = nuevas[-1]["ts"]
+                await self.difundir({"tipo": "velas", "velas": nuevas})
+                niv = _niveles(_rth_hoy(velas))
+                if niv:
+                    await self.difundir({"tipo": "niveles", **niv})
+                prop = self.detectar_propuesta(velas)
+                if prop:
+                    await self.difundir(prop)
+
+        if ahora - self._t_estado >= self.ESTADO_CADA_S:
+            self._t_estado = ahora
+            await self.difundir(self.estado_json(velas))
+
+        if ahora - self._t_coaching >= self.COACHING_CADA_S:
+            self._t_coaching = ahora
+            texto = await asyncio.to_thread(self.ptr.coaching_actual)
+            await self.difundir({"tipo": "profesor", "texto": texto})
+
+
+PW = ProfesorWeb()
+
+
+async def pagina(request):
+    return FileResponse(_STATIC / "index.html")
+
+
+async def api_estado(request):
+    return JSONResponse(PW.estado_json(_velas_1m(5)))
+
+
+async def api_velas(request):
+    n = min(int(request.query_params.get("n", 400)), 2000)
+    velas = _velas_1m(n)
+    niv = _niveles(_rth_hoy(velas))
+    return JSONResponse({"velas": velas, "niveles": niv})
+
+
+async def api_coaching(request):
+    texto = await asyncio.to_thread(PW.ptr.coaching_actual)
+    return JSONResponse({"texto": texto})
+
+
+async def ws_endpoint(ws: WebSocket):
+    await ws.accept()
+    PW.clientes.add(ws)
+    try:
+        # bienvenida: estado + coaching inicial para no esperar al próximo ciclo
+        velas = _velas_1m(5)
+        await ws.send_text(json.dumps(PW.estado_json(velas), ensure_ascii=False))
+        texto = await asyncio.to_thread(PW.ptr.coaching_actual)
+        await ws.send_text(json.dumps({"tipo": "profesor", "texto": texto}, ensure_ascii=False))
+        while True:
+            await ws.receive_text()  # el cliente no manda nada aún; mantiene viva la conexión
+    except Exception:
+        pass
+    finally:
+        PW.clientes.discard(ws)
+
+
+@contextlib.asynccontextmanager
+async def _vida(app):
+    tarea = asyncio.create_task(PW.bucle())
+    yield
+    tarea.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await tarea
+
+
+app = Starlette(
+    routes=[
+        Route("/", pagina),
+        Route("/api/estado", api_estado),
+        Route("/api/velas", api_velas),
+        Route("/api/coaching", api_coaching),
+        WebSocketRoute("/ws", ws_endpoint),
+    ],
+    lifespan=_vida,
+)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="Profesor ATLAS en el navegador (Hito 1)")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1")
+    args = ap.parse_args()
+    print(f"Profesor web en http://{args.host}:{args.port}")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
