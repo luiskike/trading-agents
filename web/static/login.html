@@ -18,32 +18,89 @@
     display:flex; flex-direction:column; gap:14px}
   h1{font-size:16px; font-weight:600}
   p{font-size:12px; color:var(--tenue)}
+  label{font-size:12px; color:var(--tenue); display:flex; flex-direction:column; gap:4px}
   input{background:var(--bg); border:1px solid var(--borde); border-radius:6px;
     color:var(--texto); padding:10px; font-size:14px; width:100%}
   input:focus{outline:none; border-color:var(--acento)}
-  button{background:var(--acento); border:none; border-radius:6px; color:#fff;
+  button.principal{background:var(--acento); border:none; border-radius:6px; color:#fff;
     font:600 13px "Segoe UI", sans-serif; padding:10px; cursor:pointer}
-  button:disabled{opacity:.5}
+  button.principal:disabled{opacity:.5}
+  .enlaces{display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px}
+  a.link{color:var(--acento); font-size:12px; cursor:pointer; text-decoration:none}
   #error{color:var(--rojo); font-size:12px; min-height:18px}
+  .oculto{display:none !important}
 </style>
 </head>
 <body>
   <form class="tarjeta" id="f">
-    <h1>Profesor ATLAS</h1>
-    <p>Introduce la clave de acceso para entrar a tu sesión de estudio.</p>
-    <input type="password" name="clave" placeholder="Clave de acceso" autofocus autocomplete="current-password">
-    <button type="submit">Entrar</button>
+    <h1 id="titulo">Profesor ATLAS</h1>
+    <p id="subtitulo">Entra con tu cuenta de alumno para seguir tu sesión de estudio.</p>
+
+    <label id="campo-nombre">Nombre de alumno
+      <input name="nombre" autocomplete="username" placeholder="tu nombre">
+    </label>
+    <label>Contraseña
+      <input name="clave" type="password" autocomplete="current-password" placeholder="contraseña">
+    </label>
+
+    <button type="submit" class="principal" id="btn">Entrar</button>
     <div id="error"></div>
+
+    <div class="enlaces">
+      <a class="link" id="a-registro">Crear cuenta</a>
+      <a class="link oculto" id="a-alumno">Ya tengo cuenta</a>
+      <a class="link" id="a-dueno">Entrar como dueño</a>
+    </div>
   </form>
 <script>
-document.getElementById('f').onsubmit = async ev => {
+const $ = id => document.getElementById(id);
+let modo = 'alumno';  // 'alumno' | 'registro' | 'dueno'
+
+function pintar(){
+  const nombre = $('campo-nombre');
+  const err = $('error'); err.textContent = '';
+  if(modo === 'dueno'){
+    $('titulo').textContent = 'Profesor ATLAS — dueño';
+    $('subtitulo').textContent = 'Introduce la clave maestra (PROFESOR_WEB_CLAVE).';
+    nombre.classList.add('oculto');
+    $('btn').textContent = 'Entrar';
+    $('a-registro').classList.add('oculto');
+    $('a-alumno').classList.remove('oculto'); $('a-alumno').textContent = 'Soy alumno';
+    $('a-dueno').classList.add('oculto');
+  } else if(modo === 'registro'){
+    $('titulo').textContent = 'Crear cuenta';
+    $('subtitulo').textContent = 'Elige un nombre y una contraseña (mínimo 6 caracteres).';
+    nombre.classList.remove('oculto');
+    $('btn').textContent = 'Crear cuenta';
+    $('a-registro').classList.add('oculto');
+    $('a-alumno').classList.remove('oculto'); $('a-alumno').textContent = 'Ya tengo cuenta';
+    $('a-dueno').classList.remove('oculto');
+  } else {
+    $('titulo').textContent = 'Profesor ATLAS';
+    $('subtitulo').textContent = 'Entra con tu cuenta de alumno para seguir tu sesión de estudio.';
+    nombre.classList.remove('oculto');
+    $('btn').textContent = 'Entrar';
+    $('a-registro').classList.remove('oculto'); $('a-registro').textContent = 'Crear cuenta';
+    $('a-alumno').classList.add('oculto');
+    $('a-dueno').classList.remove('oculto');
+  }
+}
+$('a-registro').onclick = () => { modo = 'registro'; pintar(); };
+$('a-alumno').onclick   = () => { modo = 'alumno';   pintar(); };
+$('a-dueno').onclick    = () => { modo = 'dueno';    pintar(); };
+pintar();
+
+$('f').onsubmit = async ev => {
   ev.preventDefault();
-  const btn = ev.target.querySelector('button'), err = document.getElementById('error');
+  const btn = $('btn'), err = $('error');
   btn.disabled = true; err.textContent = '';
+  const clave = ev.target.clave.value;
+  const nombre = ev.target.nombre.value;
+  const url = modo === 'registro' ? '/api/registro' : '/api/login';
+  const cuerpo = modo === 'dueno' ? {modo:'dueno', clave} : {nombre, clave};
   try{
-    const r = await fetch('/api/login', {method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({clave: ev.target.clave.value})});
+    const r = await fetch(url, {method:'POST',
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify(cuerpo)});
     const d = await r.json();
     if(d.ok) location.reload();
     else err.textContent = d.error || 'Error desconocido.';

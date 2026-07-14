@@ -50,20 +50,22 @@ class Leccion:
 # ── Verificaciones automáticas (contra los datos reales del alumno) ──────────
 
 
-def _contar_decisiones_humanas(where_extra: str = "") -> int:
+def _contar_decisiones_humanas(where_extra: str = "", usuario_id: int = 0) -> int:
     try:
         with connect() as conn:
             row = conn.execute(
                 "SELECT COUNT(1) FROM decisiones_profesor "
-                f"WHERE COALESCE(autor,'humano')='humano' {where_extra}"
+                f"WHERE COALESCE(autor,'humano')='humano' AND COALESCE(usuario_id,0)=? "
+                f"{where_extra}",
+                (usuario_id,),
             ).fetchone()
             return int(row[0] or 0)
     except Exception:
         return 0
 
 
-def _v_decision_registrada() -> tuple[bool, str]:
-    n = _contar_decisiones_humanas()
+def _v_decision_registrada(usuario_id: int = 0) -> tuple[bool, str]:
+    n = _contar_decisiones_humanas(usuario_id=usuario_id)
     if n >= 1:
         return True, f"Verificado: tienes {n} decisión(es) registrada(s)."
     return False, (
@@ -73,8 +75,10 @@ def _v_decision_registrada() -> tuple[bool, str]:
     )
 
 
-def _v_decision_completa() -> tuple[bool, str]:
-    n = _contar_decisiones_humanas("AND invalidacion IS NOT NULL AND objetivo IS NOT NULL")
+def _v_decision_completa(usuario_id: int = 0) -> tuple[bool, str]:
+    n = _contar_decisiones_humanas(
+        "AND invalidacion IS NOT NULL AND objetivo IS NOT NULL", usuario_id=usuario_id
+    )
     if n >= 1:
         return True, f"Verificado: {n} decisión(es) con stop y objetivo declarados."
     return False, (
@@ -84,8 +88,8 @@ def _v_decision_completa() -> tuple[bool, str]:
     )
 
 
-def _v_decision_revisada() -> tuple[bool, str]:
-    n = _contar_decisiones_humanas("AND resultado IS NOT NULL")
+def _v_decision_revisada(usuario_id: int = 0) -> tuple[bool, str]:
+    n = _contar_decisiones_humanas("AND resultado IS NOT NULL", usuario_id=usuario_id)
     if n >= 1:
         return True, f"Verificado: el learning loop ya revisó {n} decisión(es) tuya(s)."
     return False, (
@@ -95,8 +99,8 @@ def _v_decision_revisada() -> tuple[bool, str]:
     )
 
 
-def _v_tres_decisiones() -> tuple[bool, str]:
-    n = _contar_decisiones_humanas()
+def _v_tres_decisiones(usuario_id: int = 0) -> tuple[bool, str]:
+    n = _contar_decisiones_humanas(usuario_id=usuario_id)
     if n >= 3:
         return True, f"Verificado: {n} decisiones registradas."
     return False, (
@@ -105,7 +109,7 @@ def _v_tres_decisiones() -> tuple[bool, str]:
     )
 
 
-def _v_disciplina_fondeada() -> tuple[bool, str]:
+def _v_disciplina_fondeada(usuario_id: int = 0) -> tuple[bool, str]:
     """Simulacro de disciplina para cuenta fondeada, medido en TU diario:
     ≥10 decisiones revisadas, ≥80% con stop declarado y ningún día con >3
     decisiones (el sobreoperar es lo primero que mata una evaluación)."""
@@ -114,11 +118,15 @@ def _v_disciplina_fondeada() -> tuple[bool, str]:
             tot, rev, con_stop = conn.execute(
                 "SELECT COUNT(1), SUM(CASE WHEN resultado IS NOT NULL THEN 1 ELSE 0 END), "
                 "SUM(CASE WHEN invalidacion IS NOT NULL THEN 1 ELSE 0 END) "
-                "FROM decisiones_profesor WHERE COALESCE(autor,'humano')='humano'"
+                "FROM decisiones_profesor WHERE COALESCE(autor,'humano')='humano' "
+                "AND COALESCE(usuario_id,0)=?",
+                (usuario_id,),
             ).fetchone()
             fila = conn.execute(
                 "SELECT MAX(c) FROM (SELECT COUNT(1) c FROM decisiones_profesor "
-                "WHERE COALESCE(autor,'humano')='humano' GROUP BY substr(ts_utc,1,10))"
+                "WHERE COALESCE(autor,'humano')='humano' AND COALESCE(usuario_id,0)=? "
+                "GROUP BY substr(ts_utc,1,10))",
+                (usuario_id,),
             ).fetchone()
     except Exception:
         return False, "No pude leer tu diario (¿DB accesible?)."
@@ -139,7 +147,8 @@ def _v_disciplina_fondeada() -> tuple[bool, str]:
     return False, "Simulacro incompleto — " + "; ".join(faltas) + "."
 
 
-def _v_idea_validada() -> tuple[bool, str]:
+def _v_idea_validada(usuario_id: int = 0) -> tuple[bool, str]:
+    # El harness es del dueño (global): esta compuerta es compartida.
     archivos = _glob.glob(str(BASE / "storage" / "validar_idea_*.json"))
     if archivos:
         return True, f"Verificado: {len(archivos)} idea(s) pasadas por el harness."
@@ -832,37 +841,66 @@ def _asegurar_tabla(conn) -> None:
         "CREATE TABLE IF NOT EXISTS escuela_progreso ("
         "leccion_id TEXT PRIMARY KEY, ts_utc TEXT NOT NULL)"
     )
+    # Multi-usuario (Hito 4): progreso por alumno. usuario_id 0 = dueño.
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(escuela_progreso)")]
+    if "usuario_id" not in cols:
+        # El PK antiguo era leccion_id (un solo alumno). Recreamos con PK
+        # compuesto (usuario_id, leccion_id), preservando el progreso previo
+        # como del dueño (usuario_id=0).
+        conn.execute(
+            "CREATE TABLE escuela_progreso_v2 ("
+            "usuario_id INTEGER NOT NULL DEFAULT 0, leccion_id TEXT NOT NULL, "
+            "ts_utc TEXT NOT NULL, PRIMARY KEY (usuario_id, leccion_id))"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO escuela_progreso_v2 (usuario_id, leccion_id, ts_utc) "
+            "SELECT 0, leccion_id, ts_utc FROM escuela_progreso"
+        )
+        conn.execute("DROP TABLE escuela_progreso")
+        conn.execute("ALTER TABLE escuela_progreso_v2 RENAME TO escuela_progreso")
+        conn.commit()
+    # Garantizar usuario_id en la tabla compartida de decisiones (el motor la
+    # crea sin esa columna en instalaciones viejas).
+    try:
+        conn.execute("ALTER TABLE decisiones_profesor ADD COLUMN usuario_id INTEGER DEFAULT 0")
+    except Exception:
+        pass  # ya existe o la tabla aún no se creó
 
 
-def completadas() -> set[str]:
+def completadas(usuario_id: int = 0) -> set[str]:
     try:
         with connect() as conn:
             _asegurar_tabla(conn)
-            return {r[0] for r in conn.execute("SELECT leccion_id FROM escuela_progreso")}
+            return {
+                r[0]
+                for r in conn.execute(
+                    "SELECT leccion_id FROM escuela_progreso WHERE usuario_id=?", (usuario_id,)
+                )
+            }
     except Exception:
         return set()
 
 
-def leccion_actual() -> Leccion | None:
+def leccion_actual(usuario_id: int = 0) -> Leccion | None:
     """La primera lección no completada (None = escuela terminada)."""
-    hechas = completadas()
+    hechas = completadas(usuario_id)
     for lec in LECCIONES:
         if lec.id not in hechas:
             return lec
     return None
 
 
-def completar(leccion_id: str | None = None) -> tuple[bool, str]:
+def completar(leccion_id: str | None = None, usuario_id: int = 0) -> tuple[bool, str]:
     """Intenta completar una lección (por defecto, la actual). Las lecciones con
     tarea exigen que su verificación pase contra los datos reales del alumno."""
-    lec = _POR_ID.get(leccion_id) if leccion_id else leccion_actual()
+    lec = _POR_ID.get(leccion_id) if leccion_id else leccion_actual(usuario_id)
     if lec is None:
         return False, "La escuela está completa — ya estás en práctica deliberada."
-    if lec.id in completadas():
+    if lec.id in completadas(usuario_id):
         return False, f"La lección {lec.id} ya estaba completada."
 
     if lec.verificacion:
-        ok, msg = VERIFICACIONES[lec.verificacion]()
+        ok, msg = VERIFICACIONES[lec.verificacion](usuario_id)
         if not ok:
             return False, f"Tarea pendiente — {msg}"
         detalle = msg
@@ -872,12 +910,14 @@ def completar(leccion_id: str | None = None) -> tuple[bool, str]:
     with connect() as conn:
         _asegurar_tabla(conn)
         conn.execute(
-            "INSERT OR IGNORE INTO escuela_progreso (leccion_id, ts_utc) VALUES (?, ?)",
-            (lec.id, datetime.now(UTC).isoformat()),
+            "INSERT OR IGNORE INTO escuela_progreso (usuario_id, leccion_id, ts_utc) "
+            "VALUES (?, ?, ?)",
+            (usuario_id, lec.id, datetime.now(UTC).isoformat()),
         )
         conn.commit()
-    _espejar_vault()
-    siguiente = leccion_actual()
+    if usuario_id == 0:
+        _espejar_vault()  # el vault de Obsidian es del dueño
+    siguiente = leccion_actual(usuario_id)
     prox = (
         f"\nSiguiente: {siguiente.id} — {siguiente.titulo}"
         if siguiente
@@ -892,8 +932,8 @@ def completar(leccion_id: str | None = None) -> tuple[bool, str]:
 # ── Render ───────────────────────────────────────────────────────────────────
 
 
-def render_leccion(lec: Leccion) -> str:
-    hechas = completadas()
+def render_leccion(lec: Leccion, usuario_id: int = 0) -> str:
+    hechas = completadas(usuario_id)
     pos = LECCIONES.index(lec) + 1
     L = [
         f"ESCUELA DEL PROFESOR — lección {pos}/{len(LECCIONES)} ({len(hechas)} completadas)",
@@ -923,18 +963,18 @@ def render_leccion(lec: Leccion) -> str:
     return "\n".join(L)
 
 
-def render_progreso() -> str:
-    hechas = completadas()
+def render_progreso(usuario_id: int = 0) -> str:
+    hechas = completadas(usuario_id)
+    actual = leccion_actual(usuario_id)
     L = [f"ESCUELA DEL PROFESOR — progreso {len(hechas)}/{len(LECCIONES)}", ""]
     modulo_prev = None
     for lec in LECCIONES:
         if lec.modulo != modulo_prev:
             L.append(f"{lec.modulo}")
             modulo_prev = lec.modulo
-        marca = "✓" if lec.id in hechas else ("" if lec is leccion_actual() else "· ")
+        marca = "✓" if lec.id in hechas else ("" if lec is actual else "· ")
         tarea = " " if lec.tarea else ""
         L.append(f"  {marca} {lec.id} — {lec.titulo}{tarea}")
-    actual = leccion_actual()
     L.append("")
     if actual is None:
         L.append("Escuela completa.")

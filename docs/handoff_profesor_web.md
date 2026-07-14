@@ -47,17 +47,44 @@ falta TLS. La vía sin pagar y sin abrir puertos del router: un túnel.
   Cloudflare puedes hacer el túnel permanente con dominio fijo.
 - Mantén SIEMPRE la clave configurada si hay túnel activo.
 
+## Multi-usuario (Hito 4)
+
+La app ya distingue alumnos. Modelo:
+
+- **Dueño** = usuario_id 0. Entra con la clave maestra (`PROFESOR_WEB_CLAVE`),
+  ve SUS decisiones y su progreso (los de tu práctica personal + el motor). En
+  este PC sin clave (localhost) entras directo como dueño, sin login.
+- **Alumnos** = usuario_id ≥ 1. Se registran con nombre + contraseña desde la
+  página de acceso ("Crear cuenta"). Cada uno ve SOLO sus decisiones y su
+  progreso de la Escuela. Contraseñas con PBKDF2-HMAC-SHA256 (200k iteraciones,
+  salt por usuario) en la tabla `usuarios`.
+
+Aislamiento: `decisiones_profesor` y `escuela_progreso` llevan `usuario_id`
+(0 = dueño). El feed de mercado, el coaching y las propuestas del Profesor son
+**compartidos** (datos públicos de NQ); lo privado por alumno son sus ideas y su
+avance. El diario de Obsidian y el harness siguen siendo SOLO del dueño.
+
+Registro abierto por defecto. Para cerrarlo (que nadie se dé de alta solo y tú
+crees las cuentas / lo gates tras un pago): `PROFESOR_WEB_REGISTRO=0` en `.env`.
+Con un túnel público, considera cerrarlo o ponerlo tras cobro.
+
 ## Estado producto (qué falta para venderlo a terceros)
 
-- Es single-tenant: una clave, un alumno, lee la trading.db local. Multi-usuario
-  = separar decisiones/progreso por usuario (columna usuario_id) + registro.
-- Datos diferidos ~10-15 min (la UI lo muestra — no anunciarlo como "tiempo
-  real" hasta resolver [datos en tiempo real](../storage/) / broker propio del usuario).
-- El backend necesita el motor + DB vivos en esta máquina (o donde corran).
+- **Multi-tenant: hecho** para lo esencial (cuentas, aislamiento de decisiones y
+  progreso). Falta: recuperación de contraseña, y que las lecciones finales
+  dependientes del harness (idea validada) sean del dueño — hoy comparten los
+  ficheros globales del dueño, así que un alumno "pasa" esa compuerta gratis.
+- **Datos diferidos ~10-15 min** (la UI lo muestra): no anunciar "tiempo real"
+  hasta resolverlo (ver storage / que cada alumno conecte su propio broker).
+- **TLS**: la app habla HTTP; para internet usa el túnel Cloudflare (da https).
+- El backend necesita el motor + DB vivos donde corra.
 
 ## Archivos
 
 - `web/profesor_web.py` — servidor (starlette/uvicorn, sin deps nuevas) + auth
+  multi-usuario (tabla `usuarios`, sesión firmada `uid.exp.firma`)
 - `web/static/index.html` — la app (gráfico + pestañas En vivo / Tu idea / Escuela)
-- `web/static/login.html` — página de acceso
+- `web/static/login.html` — acceso: alumno / crear cuenta / dueño
+- `core/escuela.py`, `core/profesor_tiempo_real.py` — funciones aceptan
+  `usuario_id` (por defecto 0 = dueño; el motor personal las llama sin cambio)
 - `arrancar_profesor_web.bat` / `arrancar_profesor_web_red.bat`

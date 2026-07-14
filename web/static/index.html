@@ -107,6 +107,9 @@
     <span class="chip">Vol. rel. <b id="c-vol">—</b></span>
     <span class="chip">Sesión <b id="c-sesion">—</b></span>
     <span class="chip" id="chip-datos">Datos <b id="c-datos">—</b></span>
+    <span style="flex:1"></span>
+    <span class="chip oculto" id="chip-usuario">Alumno <b id="c-usuario">—</b></span>
+    <button class="pest oculto" id="btn-salir" style="border:1px solid var(--borde)">Salir</button>
   </header>
 
   <main>
@@ -345,6 +348,19 @@ async function cargarEscuela(){
   document.querySelectorAll('.esc-item').forEach(el =>
     el.onclick = () => abrirLeccion(el.dataset.id));
 }
+
+// ── usuario / sesión ────────────────────────────────────────────────────────
+fetch('/api/yo').then(r => r.ok ? r.json() : null).then(y => {
+  if(!y) return;
+  $('c-usuario').textContent = y.nombre;
+  $('chip-usuario').firstChild.textContent = y.es_dueno ? 'Sesión ' : 'Alumno ';
+  $('chip-usuario').classList.remove('oculto');
+  $('btn-salir').classList.remove('oculto');
+}).catch(() => {});
+$('btn-salir').onclick = async () => {
+  try{ await fetch('/api/logout', {method:'POST'}); }catch(e){}
+  location.reload();
+};
 
 async function abrirLeccion(id){
   const d = await fj('/api/escuela/' + encodeURIComponent(id));

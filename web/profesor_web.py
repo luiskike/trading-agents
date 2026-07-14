@@ -50,15 +50,18 @@ from data.db import connect  # noqa: E402
 _ET = ZoneInfo("America/New_York")
 _STATIC = Path(__file__).parent / "static"
 
-# ── autenticación (Hito 3: salir de localhost de forma segura) ───────────────
-# Clave única en .env (PROFESOR_WEB_CLAVE) — mismo patrón que telegram_notifier.
-# Sin clave configurada la app SOLO acepta conexiones de localhost (guard de
-# arranque + chequeo por request). Con clave: login → cookie HMAC de 30 días.
+# ── autenticación multi-usuario (Hitos 3-4) ─────────────────────────────────
+# PROFESOR_WEB_CLAVE en .env = clave del DUEÑO (usuario_id 0) y a la vez el
+# secreto que firma las sesiones. Sin ella la app SOLO acepta localhost (dueño).
+# Con ella: el dueño entra con la clave maestra; los ALUMNOS se registran con
+# nombre+contraseña (usuario_id ≥ 1) y ven únicamente SUS decisiones y progreso.
+# La sesión es una cookie firmada HMAC "uid.exp.firma" de 30 días.
 
 _ENV_PATH = Path(os.environ.get("ATLAS_HOME") or Path(__file__).parent.parent) / ".env"
 _COOKIE = "profesor_sesion"
 _SESION_DIAS = 30
 _LOOPBACK = ("127.0.0.1", "::1", "localhost", "")
+_RUTAS_LIBRES = ("/", "/api/login", "/api/registro")
 
 
 def _leer_env(clave: str) -> str:
@@ -73,27 +76,100 @@ def _leer_env(clave: str) -> str:
 
 
 CLAVE = os.environ.get("PROFESOR_WEB_CLAVE") or _leer_env("PROFESOR_WEB_CLAVE")
+_REGISTRO_ABIERTO = (
+    os.environ.get("PROFESOR_WEB_REGISTRO") or _leer_env("PROFESOR_WEB_REGISTRO") or "1"
+).lower() in ("1", "true", "si", "sí", "yes")
 _INTENTOS: dict[str, list[float]] = {}  # ip -> timestamps de intentos fallidos
 
 
-def _firmar(exp: int) -> str:
-    return hmac.new(CLAVE.encode(), str(exp).encode(), hashlib.sha256).hexdigest()
+# — tabla de usuarios (alumnos); el dueño es el uid 0 virtual, no vive en la tabla —
+def _asegurar_usuarios():
+    with connect() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS usuarios ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT UNIQUE NOT NULL, "
+            "clave_hash TEXT NOT NULL, salt TEXT NOT NULL, creado TEXT NOT NULL, "
+            "ultimo_acceso TEXT)"
+        )
+        conn.commit()
 
 
-def _token_nuevo() -> str:
-    exp = int(time.time()) + _SESION_DIAS * 86400
-    return f"{exp}.{_firmar(exp)}"
+def _hash_clave(clave: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", clave.encode(), bytes.fromhex(salt), 200_000).hex()
 
 
-def _sesion_valida(token: str) -> bool:
-    if not CLAVE or not token or "." not in token:
-        return False
-    exp_s, firma = token.split(".", 1)
+def _crear_usuario(nombre: str, clave: str) -> tuple[int | None, str]:
+    nombre = nombre.strip()
+    if not (3 <= len(nombre) <= 40):
+        return None, "El nombre debe tener entre 3 y 40 caracteres."
+    if len(clave) < 6:
+        return None, "La contraseña debe tener al menos 6 caracteres."
+    salt = os.urandom(16).hex()
     try:
-        exp = int(exp_s)
+        with connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO usuarios (nombre, clave_hash, salt, creado) VALUES (?,?,?,?)",
+                (nombre, _hash_clave(clave, salt), salt, datetime.now(UTC).isoformat()),
+            )
+            conn.commit()
+            return cur.lastrowid, "ok"
+    except Exception:
+        return None, "Ese nombre ya está en uso."
+
+
+def _verificar_usuario(nombre: str, clave: str) -> int | None:
+    try:
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT id, clave_hash, salt FROM usuarios WHERE nombre=?", (nombre.strip(),)
+            ).fetchone()
+            if not row:
+                return None
+            if hmac.compare_digest(row[1], _hash_clave(clave, row[2])):
+                conn.execute(
+                    "UPDATE usuarios SET ultimo_acceso=? WHERE id=?",
+                    (datetime.now(UTC).isoformat(), row[0]),
+                )
+                conn.commit()
+                return int(row[0])
+    except Exception:
+        pass
+    return None
+
+
+def _nombre_usuario(uid: int) -> str:
+    if uid == 0:
+        return "(dueño)"
+    try:
+        with connect() as conn:
+            row = conn.execute("SELECT nombre FROM usuarios WHERE id=?", (uid,)).fetchone()
+        return row[0] if row else "?"
+    except Exception:
+        return "?"
+
+
+# — sesión firmada "uid.exp.firma" —
+def _firmar(payload: str) -> str:
+    return hmac.new(CLAVE.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+def _token_nuevo(uid: int) -> str:
+    exp = int(time.time()) + _SESION_DIAS * 86400
+    return f"{uid}.{exp}.{_firmar(f'{uid}.{exp}')}"
+
+
+def _sesion_uid(token: str) -> int | None:
+    """usuario_id si la cookie es válida y no expiró; None si no."""
+    if not CLAVE or not token or token.count(".") != 2:
+        return None
+    uid_s, exp_s, firma = token.split(".")
+    try:
+        uid, exp = int(uid_s), int(exp_s)
     except ValueError:
-        return False
-    return exp > time.time() and hmac.compare_digest(firma, _firmar(exp))
+        return None
+    if exp <= time.time() or not hmac.compare_digest(firma, _firmar(f"{uid_s}.{exp_s}")):
+        return None
+    return uid
 
 
 def _cookie_de_scope(scope) -> str:
@@ -108,8 +184,9 @@ def _cookie_de_scope(scope) -> str:
 
 
 class AuthMiddleware:
-    """Protege todo excepto la portada (que decide login vs app) y /api/login.
-    Sin clave configurada, rechaza cualquier cliente que no sea localhost."""
+    """Autentica y fija scope['uid'] (usuario_id de la sesión). Deja libres la
+    portada y los endpoints de login/registro. Sin clave configurada, solo
+    localhost (como dueño, uid 0)."""
 
     def __init__(self, app):
         self.app = app
@@ -121,6 +198,7 @@ class AuthMiddleware:
         ip = cliente[0] if cliente else ""
         if not CLAVE:
             if ip in _LOOPBACK:
+                scope["uid"] = 0
                 return await self.app(scope, receive, send)
             return await self._rechazar(
                 scope,
@@ -129,9 +207,11 @@ class AuthMiddleware:
                 403,
                 "Acceso remoto deshabilitado: define PROFESOR_WEB_CLAVE en .env.",
             )
-        if scope["type"] == "http" and scope.get("path") in ("/", "/api/login"):
+        if scope["type"] == "http" and scope.get("path") in _RUTAS_LIBRES:
             return await self.app(scope, receive, send)
-        if _sesion_valida(_cookie_de_scope(scope)):
+        uid = _sesion_uid(_cookie_de_scope(scope))
+        if uid is not None:
+            scope["uid"] = uid
             return await self.app(scope, receive, send)
         return await self._rechazar(scope, receive, send, 401, "No autenticado.")
 
@@ -489,36 +569,95 @@ class ProfesorWeb:
 PW = ProfesorWeb()
 
 
+def _resp_sesion(uid: int):
+    resp = JSONResponse({"ok": True, "nombre": _nombre_usuario(uid), "es_dueno": uid == 0})
+    resp.set_cookie(
+        _COOKIE, _token_nuevo(uid), max_age=_SESION_DIAS * 86400, httponly=True, samesite="lax"
+    )
+    return resp
+
+
+def _rate_limited(request):
+    """True si esta IP superó 5 intentos fallidos en el último minuto."""
+    ip = request.client.host if request.client else "?"
+    ahora = time.time()
+    intentos = _INTENTOS.setdefault(ip, [])
+    intentos[:] = [t for t in intentos if ahora - t < 60]
+    return len(intentos) >= 5, intentos, ahora
+
+
 async def pagina(request):
-    if CLAVE and not _sesion_valida(request.cookies.get(_COOKIE, "")):
+    if CLAVE and _sesion_uid(request.cookies.get(_COOKIE, "")) is None:
         return FileResponse(_STATIC / "login.html")
     return FileResponse(_STATIC / "index.html")
 
 
 async def api_login(request):
-    ip = request.client.host if request.client else "?"
-    ahora = time.time()
-    intentos = _INTENTOS.setdefault(ip, [])
-    intentos[:] = [t for t in intentos if ahora - t < 60]
-    if len(intentos) >= 5:
+    """Login del dueño (clave maestra) o de un alumno (nombre + contraseña)."""
+    limitado, intentos, ahora = _rate_limited(request)
+    if limitado:
         return JSONResponse({"error": "Demasiados intentos. Espera un minuto."}, status_code=429)
     try:
         datos = await request.json()
     except Exception:
         return JSONResponse({"error": "Cuerpo JSON inválido."}, status_code=400)
+    if not CLAVE:
+        return JSONResponse({"error": "Login deshabilitado (modo local)."}, status_code=400)
     clave = str(datos.get("clave", ""))
-    if not CLAVE or not hmac.compare_digest(clave.encode(), CLAVE.encode()):
-        intentos.append(ahora)
-        return JSONResponse({"error": "Clave incorrecta."}, status_code=401)
-    resp = JSONResponse({"ok": True})
-    resp.set_cookie(
-        _COOKIE,
-        _token_nuevo(),
-        max_age=_SESION_DIAS * 86400,
-        httponly=True,
-        samesite="lax",
+    nombre = str(datos.get("nombre", "")).strip()
+    if datos.get("modo") == "dueno" or not nombre:
+        if hmac.compare_digest(clave.encode(), CLAVE.encode()):
+            return _resp_sesion(0)
+    else:
+        uid = await asyncio.to_thread(_verificar_usuario, nombre, clave)
+        if uid is not None:
+            return _resp_sesion(uid)
+    intentos.append(ahora)
+    return JSONResponse({"error": "Credenciales incorrectas."}, status_code=401)
+
+
+async def api_registro(request):
+    """Alta de un alumno (nombre + contraseña). Se puede desactivar con
+    PROFESOR_WEB_REGISTRO=0 en .env."""
+    if not CLAVE:
+        return JSONResponse({"error": "Registro deshabilitado (modo local)."}, status_code=400)
+    if not _REGISTRO_ABIERTO:
+        return JSONResponse(
+            {"error": "El registro está cerrado. Pide una cuenta al administrador."},
+            status_code=403,
+        )
+    limitado, intentos, ahora = _rate_limited(request)
+    if limitado:
+        return JSONResponse({"error": "Demasiados intentos. Espera un minuto."}, status_code=429)
+    try:
+        datos = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Cuerpo JSON inválido."}, status_code=400)
+    uid, msg = await asyncio.to_thread(
+        _crear_usuario, str(datos.get("nombre", "")), str(datos.get("clave", ""))
     )
+    if uid is None:
+        intentos.append(ahora)
+        return JSONResponse({"error": msg}, status_code=400)
+    return _resp_sesion(uid)
+
+
+async def api_logout(request):
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(_COOKIE)
     return resp
+
+
+async def api_yo(request):
+    uid = request.scope.get("uid", 0)
+    return JSONResponse(
+        {
+            "usuario_id": uid,
+            "nombre": _nombre_usuario(uid),
+            "es_dueno": uid == 0,
+            "registro_abierto": _REGISTRO_ABIERTO,
+        }
+    )
 
 
 async def api_estado(request):
@@ -563,16 +702,25 @@ async def api_propuesta(request):
         except (TypeError, ValueError):
             return None
 
+    uid = request.scope.get("uid", 0)
     texto = await asyncio.to_thread(
-        PW.ptr.evaluar_propuesta, direccion, tesis, _num("invalidacion"), _num("objetivo")
+        PW.ptr.evaluar_propuesta,
+        direccion,
+        tesis,
+        _num("invalidacion"),
+        _num("objetivo"),
+        False,
+        uid,
     )
     return JSONResponse({"texto": texto})
 
 
 async def api_escuela(request):
+    uid = request.scope.get("uid", 0)
+
     def _lista():
-        hechas = escuela.completadas()
-        actual = escuela.leccion_actual()
+        hechas = escuela.completadas(uid)
+        actual = escuela.leccion_actual(uid)
         return {
             "total": len(escuela.LECCIONES),
             "hechas": len(hechas),
@@ -596,12 +744,14 @@ async def api_leccion(request):
     lec = escuela._POR_ID.get(request.path_params["lid"])
     if lec is None:
         return JSONResponse({"error": "Lección desconocida."}, status_code=404)
-    texto = await asyncio.to_thread(escuela.render_leccion, lec)
+    uid = request.scope.get("uid", 0)
+    texto = await asyncio.to_thread(escuela.render_leccion, lec, uid)
     return JSONResponse({"id": lec.id, "titulo": lec.titulo, "texto": texto})
 
 
 async def api_leccion_completar(request):
-    ok, msg = await asyncio.to_thread(escuela.completar, request.path_params["lid"])
+    uid = request.scope.get("uid", 0)
+    ok, msg = await asyncio.to_thread(escuela.completar, request.path_params["lid"], uid)
     return JSONResponse({"ok": ok, "mensaje": msg})
 
 
@@ -624,6 +774,7 @@ async def ws_endpoint(ws: WebSocket):
 
 @contextlib.asynccontextmanager
 async def _vida(app):
+    _asegurar_usuarios()
     tarea = asyncio.create_task(PW.bucle())
     yield
     tarea.cancel()
@@ -635,6 +786,9 @@ app = Starlette(
     routes=[
         Route("/", pagina),
         Route("/api/login", api_login, methods=["POST"]),
+        Route("/api/registro", api_registro, methods=["POST"]),
+        Route("/api/logout", api_logout, methods=["POST"]),
+        Route("/api/yo", api_yo),
         Route("/api/estado", api_estado),
         Route("/api/velas", api_velas),
         Route("/api/coaching", api_coaching),

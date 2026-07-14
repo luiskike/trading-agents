@@ -415,7 +415,11 @@ class ProfesorTiempoReal:
                     "toco_invalidacion INTEGER, toco_objetivo INTEGER, resultado TEXT, "
                     "veredicto_proceso TEXT, revisada_ts TEXT)"
                 )
-                for col, tipo in (("autor", "TEXT DEFAULT 'humano'"), ("trade_id", "INTEGER")):
+                for col, tipo in (
+                    ("autor", "TEXT DEFAULT 'humano'"),
+                    ("trade_id", "INTEGER"),
+                    ("usuario_id", "INTEGER DEFAULT 0"),  # multi-usuario (Hito 4); 0 = dueño
+                ):
                     try:
                         conn.execute(f"ALTER TABLE decisiones_profesor ADD COLUMN {col} {tipo}")
                     except Exception:
@@ -656,6 +660,7 @@ class ProfesorTiempoReal:
         invalidacion: float | None = None,
         objetivo: float | None = None,
         html: bool = False,
+        usuario_id: int = 0,
     ) -> str:
         """Evalúa una operación que propones — señala FRICCIONES con el contexto para que
         pienses. NO la aprueba ni predice. Persiste la decisión (con su contexto, tesis e
@@ -692,6 +697,7 @@ class ProfesorTiempoReal:
             cons,
             fricciones_txt,
             len(fricciones),
+            usuario_id=usuario_id,
         )
 
         inval_str = f"{invalidacion:,.2f}" if invalidacion else "— (no definida)"
@@ -739,6 +745,7 @@ class ProfesorTiempoReal:
         autor: str = "humano",
         trade_id: int | None = None,
         ts_utc: str | None = None,
+        usuario_id: int = 0,
     ) -> int:
         dec_id = -1
         ts = ts_utc or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
@@ -747,7 +754,7 @@ class ProfesorTiempoReal:
                 cur = conn.execute(
                     "INSERT INTO decisiones_profesor (ts_utc, direccion, tesis, precio_entrada, "
                     "invalidacion, objetivo, regimen, consenso, fricciones, n_fricciones, estado, "
-                    "autor, trade_id) VALUES (?,?,?,?,?,?,?,?,?,?,'abierta',?,?)",
+                    "autor, trade_id, usuario_id) VALUES (?,?,?,?,?,?,?,?,?,?,'abierta',?,?,?)",
                     (
                         ts,
                         direccion,
@@ -761,14 +768,16 @@ class ProfesorTiempoReal:
                         n_fric,
                         autor,
                         trade_id,
+                        usuario_id,
                     ),
                 )
                 conn.commit()
                 dec_id = cur.lastrowid
         except Exception:
             pass
-        if autor != "humano":
-            return dec_id  # el diario del vault es del alumno humano
+        # El diario del vault de Obsidian es SOLO del alumno humano dueño (0).
+        if autor != "humano" or usuario_id != 0:
+            return dec_id
         # espejo humano en el vault
         try:
             ruta = Path(r"C:\ATLAS-Knowledge") / "Profesor" / "diario-decisiones.md"
