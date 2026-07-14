@@ -123,11 +123,14 @@
         <span id="conexion">conectando…</span></div>
       <div class="pestanas">
         <button class="pest activa" data-p="vivo">En vivo</button>
+        <button class="pest" data-p="fundamento">Fundamento</button>
         <button class="pest" data-p="idea">Tu idea</button>
         <button class="pest" data-p="escuela">Escuela</button>
       </div>
 
       <div id="p-vivo" class="panel"><div id="mensajes"></div></div>
+
+      <div id="p-fundamento" class="panel oculto"><div id="lista-fundamento"></div></div>
 
       <div id="p-idea" class="panel oculto">
         <form id="form-idea">
@@ -297,13 +300,55 @@ conectar();
 setInterval(() => { if(ws && ws.readyState === 1) ws.send('ping'); }, 30000);
 
 // ── pestañas ──────────────────────────────────────────────────────────────
-document.querySelectorAll('.pest').forEach(btn => btn.onclick = () => {
-  document.querySelectorAll('.pest').forEach(b => b.classList.remove('activa'));
+const tabs = document.querySelectorAll('.pestanas .pest');
+tabs.forEach(btn => btn.onclick = () => {
+  tabs.forEach(b => b.classList.remove('activa'));
   btn.classList.add('activa');
-  ['vivo','idea','escuela'].forEach(p =>
+  ['vivo','fundamento','idea','escuela'].forEach(p =>
     $('p-' + p).classList.toggle('oculto', p !== btn.dataset.p));
   if(btn.dataset.p === 'escuela') cargarEscuela();
+  if(btn.dataset.p === 'fundamento') cargarFundamento();
 });
+
+// ── fundamento: el cerebro completo para decidir con base ─────────────────
+function fundHtml(f){
+  let h = `<div class="esc-cab">Contexto que el motor ha reunido — régimen actual:
+    <b style="color:var(--texto)">${esc(f.regimen || '?')}</b></div>`;
+  if(f.sentiment){
+    const col = f.sentiment.etiqueta === 'alcista' ? 'var(--verde)'
+      : f.sentiment.etiqueta === 'bajista' ? 'var(--rojo)' : 'var(--tenue)';
+    h += `<div class="msg"><div class="cabecera"><span>SENTIMIENTO DE NOTICIAS</span></div>
+      <div>Score <b style="color:${col}">${f.sentiment.score}</b> (${esc(f.sentiment.etiqueta)})
+      · ${f.sentiment.n} titulares</div></div>`;
+  }
+  if(f.leccion_dia){
+    const l = f.leccion_dia;
+    h += `<div class="msg"><div class="cabecera"><span>LECCIÓN DEL DÍA (${esc(l.fecha||'')})</span></div>
+      ${l.patron ? `<div>Patrón: ${esc(l.patron)}</div>` : ''}
+      ${l.tarea ? `<div style="margin-top:4px">Tarea: ${esc(l.tarea)}</div>` : ''}</div>`;
+  }
+  if(f.obsidian){
+    const o = f.obsidian;
+    const chips = (arr, col) => arr.map(x =>
+      `<span class="chip" style="color:${col}">${esc(x)}</span>`).join(' ');
+    h += `<div class="msg"><div class="cabecera"><span>CEREBRO OBSIDIAN · RÉGIMEN ${esc(f.regimen)}</span></div>
+      ${o.descripcion ? `<div style="margin-bottom:6px">${esc(o.descripcion)}</div>` : ''}
+      ${o.funcionan.length ? `<div style="margin:4px 0">Funciona: ${chips(o.funcionan,'var(--verde)')}</div>` : ''}
+      ${o.fallan.length ? `<div>Falla: ${chips(o.fallan,'var(--rojo)')}</div>` : ''}</div>`;
+  }
+  if(f.perfil){
+    const p = f.perfil;
+    h += `<div class="msg"><div class="cabecera"><span>PERFIL DEL MOTOR</span></div>
+      <div>${p.total_ops} ops · win rate ${(p.win_rate||0)}% · mejor estrategia
+      ${esc(p.estrategia_rec||'—')} · horario ${esc(p.horario_rec||'—')}</div></div>`;
+  }
+  return h;
+}
+async function cargarFundamento(){
+  $('lista-fundamento').innerHTML = '<div class="esc-cab">Cargando el cerebro…</div>';
+  try{ $('lista-fundamento').innerHTML = fundHtml(await fj('/api/fundamento')); }
+  catch(e){ $('lista-fundamento').innerHTML = '<div class="esc-cab">No disponible.</div>'; }
+}
 
 // ── tu idea → el Profesor la evalúa ───────────────────────────────────────
 $('form-idea').onsubmit = async ev => {
@@ -319,11 +364,28 @@ $('form-idea').onsubmit = async ev => {
   try{
     const d = await fj('/api/propuesta', {method:'POST',
       headers:{'Content-Type':'application/json'}, body:JSON.stringify(cuerpo)});
-    $('resultado-idea').innerHTML = d.error
-      ? `<div class="msg"><pre style="color:var(--rojo)">${esc(d.error)}</pre></div>`
-      : `<div class="msg propuesta"><div class="cabecera"><span>EVALUACIÓN DEL PROFESOR</span></div>
-         <pre>${esc(d.texto)}</pre></div>`;
-    if(!d.error) f.tesis.value = '';
+    if(d.error){
+      $('resultado-idea').innerHTML =
+        `<div class="msg"><pre style="color:var(--rojo)">${esc(d.error)}</pre></div>`;
+    } else {
+      let extra = '';
+      const fu = d.fundamento;
+      if(fu){
+        const r = fu.rendimiento, p = fu.patron;
+        let lineas = '';
+        if(r && r.total_ops)
+          lineas += `<div>Histórico ${esc(d.regimen)}/${cuerpo.direccion}:
+            ${r.wins}W/${r.losses}L (WR ${Math.round((r.win_rate||0)*100)}%),
+            PnL ${r.pnl>=0?'+':''}${r.pnl} en ${r.total_ops} ops.</div>`;
+        if(p && p.leccion) lineas += `<div style="margin-top:4px">${esc(p.leccion)}</div>`;
+        if(lineas) extra = `<div class="stats" style="margin-top:0">
+          <b style="color:var(--texto)">Fundamento del cerebro:</b>${lineas}</div>`;
+      }
+      $('resultado-idea').innerHTML =
+        `<div class="msg propuesta"><div class="cabecera"><span>EVALUACIÓN DEL PROFESOR</span></div>
+         <pre>${esc(d.texto)}</pre>${extra}</div>`;
+      f.tesis.value = '';
+    }
   } catch(e){
     $('resultado-idea').innerHTML =
       `<div class="msg"><pre style="color:var(--rojo)">Sin conexión con el servidor.</pre></div>`;

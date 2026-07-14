@@ -68,6 +68,28 @@ Registro abierto por defecto. Para cerrarlo (que nadie se dé de alta solo y tú
 crees las cuentas / lo gates tras un pago): `PROFESOR_WEB_REGISTRO=0` en `.env`.
 Con un túnel público, considera cerrarlo o ponerlo tras cobro.
 
+## El cerebro completo alimenta cada decisión (Hito 5)
+
+Todo lo que el motor recopila se usa para dar fundamento, y cada decisión del
+dueño vuelve al cerebro:
+
+- **Pestaña "Fundamento"** (`/api/fundamento`): agrega el régimen actual, el
+  sentimiento de noticias (`market_sentiment`), la lección diaria
+  (`daily_lessons`), el conocimiento del vault por régimen (qué funciona/falla,
+  vía `ObsidianConsultor.contexto_regimen`) y —solo dueño— el perfil del motor
+  (`trader_profile`).
+- **"Tu idea" enriquecida**: al evaluar una idea, además de las fricciones se
+  muestra el *fundamento del cerebro* para esa dirección+régimen: rendimiento
+  histórico (`rendimiento_regimen`) y patrón similar con su lección
+  (`patron_similar`).
+- **Vuelta al cerebro de Obsidian**: cada decisión del **dueño** escribe una
+  nota enlazada en `Profesor/decisiones/dec-*.md` (frontmatter + wikilinks a
+  `[[regimen-...]]` y `[[diario-decisiones]]`, con tesis, fundamento y
+  fricciones). Alumnos (uid≥1): solo DB, nunca tocan el vault del dueño.
+
+Datos compartidos (públicos): fundamento, feed, coaching, propuestas. Privado
+por alumno: sus ideas y su progreso. El vault y el perfil del motor son del dueño.
+
 ## Estado producto (qué falta para venderlo a terceros)
 
 - **Multi-tenant: hecho** para lo esencial (cuentas, aislamiento de decisiones y

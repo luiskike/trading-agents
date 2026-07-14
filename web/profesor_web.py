@@ -44,8 +44,13 @@ from starlette.routing import Route, WebSocketRoute  # noqa: E402
 from starlette.websockets import WebSocket  # noqa: E402
 
 from core import escuela  # noqa: E402
+from core.obsidian_consultor import ObsidianConsultor  # noqa: E402
 from core.profesor_tiempo_real import ProfesorTiempoReal, calcular_fricciones  # noqa: E402
-from data.db import connect  # noqa: E402
+from data.db import (  # noqa: E402
+    connect,
+    obtener_lesson_reciente,
+    obtener_trader_profile,
+)
 
 _ET = ZoneInfo("America/New_York")
 _STATIC = Path(__file__).parent / "static"
@@ -568,6 +573,126 @@ class ProfesorWeb:
 
 PW = ProfesorWeb()
 
+# ── el cerebro completo (Hito 5) ─────────────────────────────────────────────
+# Todo lo que el motor recopila alimenta la decisión con el máximo fundamento:
+# lección diaria, sentimiento, y el conocimiento del vault de Obsidian (qué
+# funciona/falla por régimen, rendimiento histórico, patrones con su lección).
+# Y cada decisión del DUEÑO vuelve al cerebro como nota de Obsidian enlazada.
+_OC = ObsidianConsultor()
+
+
+def _regimen_actual() -> str:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT output_json FROM agent_outputs WHERE agent_name='RegimeAgent' "
+            "ORDER BY timestamp DESC LIMIT 1"
+        ).fetchone()
+    if row:
+        try:
+            return json.loads(row[0]).get("regimen", "?")
+        except Exception:
+            return "?"
+    return "?"
+
+
+def _sentiment_reciente() -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT timestamp, score, n_titulares FROM market_sentiment ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    if not row:
+        return None
+    score = float(row[1] or 0)
+    etiqueta = "alcista" if score > 0.15 else "bajista" if score < -0.15 else "neutral"
+    return {"score": round(score, 2), "etiqueta": etiqueta, "n": row[2], "ts": row[0]}
+
+
+def _fundamento(regimen: str, uid: int) -> dict:
+    """El cerebro agregado para el contexto actual — máximo fundamento antes de decidir."""
+    out: dict = {"regimen": regimen}
+    lr = obtener_lesson_reciente()
+    if lr:
+        out["leccion_dia"] = {
+            "fecha": lr.get("fecha"),
+            "regimen": lr.get("regimen"),
+            "patron": lr.get("patron"),
+            "tarea": lr.get("tarea"),
+        }
+    out["sentiment"] = _sentiment_reciente()
+    if _OC.disponible:
+        ctx = _OC.contexto_regimen(regimen)
+        out["obsidian"] = {
+            "funcionan": (ctx.get("funcionan") or [])[:6],
+            "fallan": (ctx.get("fallan") or [])[:6],
+            "descripcion": (ctx.get("descripcion") or "")[:400],
+        }
+    if uid == 0:  # el perfil de trader es del motor/dueño
+        tp = obtener_trader_profile()
+        if tp:
+            out["perfil"] = {
+                "total_ops": tp.get("total_ops"),
+                "win_rate": tp.get("win_rate"),
+                "estrategia_rec": tp.get("estrategia_rec"),
+                "horario_rec": tp.get("horario_rec"),
+            }
+    return out
+
+
+def _fundamento_decision(regimen: str, direccion: str) -> dict | None:
+    """Lo que el cerebro sabe sobre operar ESTA dirección en ESTE régimen."""
+    if not _OC.disponible:
+        return None
+    return {
+        "rendimiento": _OC.rendimiento_regimen(regimen, direccion),
+        "patron": _OC.patron_similar(direccion, regimen),
+    }
+
+
+def _escribir_nota_decision(
+    direccion, tesis, invalidacion, objetivo, regimen, fricciones, fund
+) -> None:
+    """Complementa el cerebro de Obsidian: una nota enlazada por decisión del
+    DUEÑO (no de alumnos), integrada al grafo por el wikilink al régimen."""
+    if not _OC.disponible or _OC._vault is None:
+        return
+    try:
+        carpeta = _OC._vault / "Profesor" / "decisiones"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        ahora = datetime.now(UTC)
+        nombre = f"dec-{ahora.strftime('%Y%m%d-%H%M%S')}.md"
+        inval = f"{invalidacion:,.2f}" if invalidacion else "—"
+        obj = f"{objetivo:,.2f}" if objetivo else "—"
+        L = [
+            "---",
+            "tipo: decision-profesor",
+            f"fecha: {ahora.isoformat()}",
+            f"direccion: {direccion}",
+            f"regimen: {regimen}",
+            "---",
+            f"# Decisión {direccion} — {ahora.strftime('%Y-%m-%d %H:%M')} UTC",
+            "",
+            f"**Tesis:** {tesis}",
+            f"**Invalidación:** {inval} | **Objetivo:** {obj}",
+            f"**Régimen:** [[regimen-{regimen}]]",
+            "",
+            "## Fundamento (lo que el cerebro sabe)",
+        ]
+        if fund and fund.get("rendimiento"):
+            r = fund["rendimiento"]
+            L.append(
+                f"- Histórico {regimen}/{direccion}: {r.get('wins', 0)}W/{r.get('losses', 0)}L "
+                f"(WR {r.get('win_rate', 0) * 100:.0f}%), PnL {r.get('pnl', 0):+.0f} "
+                f"en {r.get('total_ops', 0)} ops."
+            )
+        if fund and fund.get("patron", {}).get("leccion"):
+            L.append(f"- Patrón similar: {fund['patron']['leccion']}")
+        L += ["", "## Fricciones señaladas"]
+        L += [f"- {f}" for f in (fricciones or ["(ninguna)"])]
+        L += ["", "> Revísala luego en [[diario-decisiones]] contra el mercado real."]
+        (carpeta / nombre).write_text("\n".join(L), encoding="utf-8")
+    except Exception:
+        pass  # el cerebro de Obsidian nunca debe romper el flujo
+
 
 def _resp_sesion(uid: int):
     resp = JSONResponse({"ok": True, "nombre": _nombre_usuario(uid), "es_dueno": uid == 0})
@@ -703,16 +828,28 @@ async def api_propuesta(request):
             return None
 
     uid = request.scope.get("uid", 0)
+    inval, obj = _num("invalidacion"), _num("objetivo")
     texto = await asyncio.to_thread(
-        PW.ptr.evaluar_propuesta,
-        direccion,
-        tesis,
-        _num("invalidacion"),
-        _num("objetivo"),
-        False,
-        uid,
+        PW.ptr.evaluar_propuesta, direccion, tesis, inval, obj, False, uid
     )
-    return JSONResponse({"texto": texto})
+    # Fundamento del cerebro para ESTA decisión (máximo contexto) y, si es el
+    # dueño, complementar el cerebro de Obsidian con una nota enlazada.
+    regimen = await asyncio.to_thread(_regimen_actual)
+    fund = await asyncio.to_thread(_fundamento_decision, regimen, direccion)
+    if uid == 0:
+        fricciones = calcular_fricciones(direccion, tesis, regimen, "—", 0, invalidacion=inval)
+        await asyncio.to_thread(
+            _escribir_nota_decision, direccion, tesis, inval, obj, regimen, fricciones, fund
+        )
+    return JSONResponse({"texto": texto, "fundamento": fund, "regimen": regimen})
+
+
+async def api_fundamento(request):
+    """El cerebro completo agregado: lección diaria, sentimiento, conocimiento
+    de Obsidian por régimen y (dueño) el perfil del motor."""
+    uid = request.scope.get("uid", 0)
+    regimen = await asyncio.to_thread(_regimen_actual)
+    return JSONResponse(await asyncio.to_thread(_fundamento, regimen, uid))
 
 
 async def api_escuela(request):
@@ -792,6 +929,7 @@ app = Starlette(
         Route("/api/estado", api_estado),
         Route("/api/velas", api_velas),
         Route("/api/coaching", api_coaching),
+        Route("/api/fundamento", api_fundamento),
         Route("/api/propuesta", api_propuesta, methods=["POST"]),
         Route("/api/escuela", api_escuela),
         Route("/api/escuela/{lid}", api_leccion),
