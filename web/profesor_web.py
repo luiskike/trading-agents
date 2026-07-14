@@ -37,6 +37,7 @@ from starlette.responses import FileResponse, JSONResponse  # noqa: E402
 from starlette.routing import Route, WebSocketRoute  # noqa: E402
 from starlette.websockets import WebSocket  # noqa: E402
 
+from core import escuela  # noqa: E402
 from core.profesor_tiempo_real import ProfesorTiempoReal, calcular_fricciones  # noqa: E402
 from data.db import connect  # noqa: E402
 
@@ -408,6 +409,74 @@ async def api_coaching(request):
     return JSONResponse({"texto": texto})
 
 
+async def api_propuesta(request):
+    """Hito 2: el usuario propone SU idea y el Profesor la evalúa (fricciones,
+    sin aprobar ni predecir). Reusa evaluar_propuesta → persiste como decisión
+    del alumno humano y alimenta el reporte semanal y las tareas de la Escuela."""
+    try:
+        datos = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Cuerpo JSON inválido."}, status_code=400)
+    direccion = str(datos.get("direccion", "")).upper()
+    direccion = {"LONG": "BUY", "SHORT": "SELL"}.get(direccion, direccion)
+    if direccion not in ("BUY", "SELL"):
+        return JSONResponse({"error": "direccion debe ser LONG o SHORT."}, status_code=400)
+    tesis = str(datos.get("tesis", "")).strip()
+    if len(tesis) < 10:
+        return JSONResponse(
+            {"error": "Escribe tu tesis en una frase (la primera lección del proceso)."},
+            status_code=400,
+        )
+
+    def _num(clave):
+        v = datos.get(clave)
+        try:
+            return float(v) if v not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+
+    texto = await asyncio.to_thread(
+        PW.ptr.evaluar_propuesta, direccion, tesis, _num("invalidacion"), _num("objetivo")
+    )
+    return JSONResponse({"texto": texto})
+
+
+async def api_escuela(request):
+    def _lista():
+        hechas = escuela.completadas()
+        actual = escuela.leccion_actual()
+        return {
+            "total": len(escuela.LECCIONES),
+            "hechas": len(hechas),
+            "lecciones": [
+                {
+                    "id": lec.id,
+                    "modulo": lec.modulo,
+                    "titulo": lec.titulo,
+                    "hecha": lec.id in hechas,
+                    "actual": actual is not None and lec.id == actual.id,
+                    "tiene_tarea": bool(lec.tarea),
+                }
+                for lec in escuela.LECCIONES
+            ],
+        }
+
+    return JSONResponse(await asyncio.to_thread(_lista))
+
+
+async def api_leccion(request):
+    lec = escuela._POR_ID.get(request.path_params["lid"])
+    if lec is None:
+        return JSONResponse({"error": "Lección desconocida."}, status_code=404)
+    texto = await asyncio.to_thread(escuela.render_leccion, lec)
+    return JSONResponse({"id": lec.id, "titulo": lec.titulo, "texto": texto})
+
+
+async def api_leccion_completar(request):
+    ok, msg = await asyncio.to_thread(escuela.completar, request.path_params["lid"])
+    return JSONResponse({"ok": ok, "mensaje": msg})
+
+
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
     PW.clientes.add(ws)
@@ -440,6 +509,10 @@ app = Starlette(
         Route("/api/estado", api_estado),
         Route("/api/velas", api_velas),
         Route("/api/coaching", api_coaching),
+        Route("/api/propuesta", api_propuesta, methods=["POST"]),
+        Route("/api/escuela", api_escuela),
+        Route("/api/escuela/{lid}", api_leccion),
+        Route("/api/escuela/{lid}/completar", api_leccion_completar, methods=["POST"]),
         WebSocketRoute("/ws", ws_endpoint),
     ],
     lifespan=_vida,

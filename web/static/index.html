@@ -46,6 +46,42 @@
     display:flex; justify-content:space-between}
   .msg pre{white-space:pre-wrap; font:12px/1.5 Consolas, monospace; color:var(--texto)}
 
+  .pestanas{display:flex; gap:2px; padding:8px 10px 0; border-bottom:1px solid var(--borde)}
+  .pest{background:none; border:1px solid transparent; border-bottom:none;
+    color:var(--tenue); font:600 12px "Segoe UI", sans-serif; padding:6px 12px;
+    cursor:pointer; border-radius:6px 6px 0 0}
+  .pest.activa{color:var(--texto); background:var(--bg);
+    border-color:var(--borde)}
+  .panel{flex:1; overflow-y:auto; display:flex; flex-direction:column; min-height:0}
+  .oculto{display:none !important}
+
+  form{padding:14px; display:flex; flex-direction:column; gap:10px}
+  label{font-size:12px; color:var(--tenue)}
+  select, textarea, input{background:var(--bg); border:1px solid var(--borde);
+    border-radius:6px; color:var(--texto); padding:8px; font:13px "Segoe UI", sans-serif;
+    width:100%}
+  textarea{resize:vertical; min-height:70px}
+  select:focus, textarea:focus, input:focus{outline:none; border-color:var(--acento)}
+  .fila2{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  button.principal{background:var(--acento); border:none; border-radius:6px;
+    color:#fff; font:600 13px "Segoe UI", sans-serif; padding:9px; cursor:pointer}
+  button.principal:disabled{opacity:.5; cursor:default}
+  #resultado-idea{padding:0 14px 14px}
+  .nota{font-size:11px; color:var(--tenue)}
+
+  #lista-escuela{padding:10px 14px}
+  .esc-cab{font-size:12px; color:var(--tenue); margin-bottom:8px}
+  .esc-mod{font-size:11px; color:var(--tenue); text-transform:uppercase;
+    letter-spacing:.5px; margin:10px 0 4px}
+  .esc-item{display:flex; align-items:center; gap:8px; padding:6px 8px;
+    border:1px solid var(--borde); border-radius:6px; margin-bottom:4px;
+    cursor:pointer; font-size:13px; background:var(--bg)}
+  .esc-item:hover{border-color:var(--acento)}
+  .esc-item .marca{width:16px; text-align:center; color:var(--verde); font-weight:700}
+  .esc-item.actual{border-color:var(--acento)}
+  .esc-item.hecha{color:var(--tenue)}
+  #detalle-leccion{padding:0 14px 14px}
+
   .msg.propuesta{border-color:var(--acento); box-shadow:0 0 0 1px var(--acento) inset}
   .msg.propuesta .cabecera{color:var(--acento); font-weight:600}
   .niveles{display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:8px 0}
@@ -80,9 +116,46 @@
         líneas punteadas: rango de apertura 09:30-09:45</div>
     </div>
     <aside>
-      <div class="titulo"><span>El Profesor opina</span>
+      <div class="titulo"><span>El Profesor</span>
         <span id="conexion">conectando…</span></div>
-      <div id="mensajes"></div>
+      <div class="pestanas">
+        <button class="pest activa" data-p="vivo">En vivo</button>
+        <button class="pest" data-p="idea">Tu idea</button>
+        <button class="pest" data-p="escuela">Escuela</button>
+      </div>
+
+      <div id="p-vivo" class="panel"><div id="mensajes"></div></div>
+
+      <div id="p-idea" class="panel oculto">
+        <form id="form-idea">
+          <label>Dirección
+            <select name="direccion">
+              <option value="LONG">LONG — creo que sube</option>
+              <option value="SHORT">SHORT — creo que baja</option>
+            </select>
+          </label>
+          <label>Tu tesis, en una frase (¿por qué esta operación?)
+            <textarea name="tesis" placeholder="Ej.: rompió el rango de apertura con volumen y las tendencias 15m/1h acompañan"></textarea>
+          </label>
+          <div class="fila2">
+            <label>Invalidación / stop
+              <input name="invalidacion" type="number" step="0.25" placeholder="29450">
+            </label>
+            <label>Objetivo (opcional)
+              <input name="objetivo" type="number" step="0.25" placeholder="29600">
+            </label>
+          </div>
+          <button class="principal" type="submit">Que el Profesor la evalúe</button>
+          <div class="nota">No la aprueba ni la predice: señala fricciones con el
+            contexto y la registra para revisarla contra el mercado real.</div>
+        </form>
+        <div id="resultado-idea"></div>
+      </div>
+
+      <div id="p-escuela" class="panel oculto">
+        <div id="lista-escuela"></div>
+        <div id="detalle-leccion"></div>
+      </div>
     </aside>
   </main>
 
@@ -210,6 +283,80 @@ function conectar(){
 }
 conectar();
 setInterval(() => { if(ws && ws.readyState === 1) ws.send('ping'); }, 30000);
+
+// ── pestañas ──────────────────────────────────────────────────────────────
+document.querySelectorAll('.pest').forEach(btn => btn.onclick = () => {
+  document.querySelectorAll('.pest').forEach(b => b.classList.remove('activa'));
+  btn.classList.add('activa');
+  ['vivo','idea','escuela'].forEach(p =>
+    $('p-' + p).classList.toggle('oculto', p !== btn.dataset.p));
+  if(btn.dataset.p === 'escuela') cargarEscuela();
+});
+
+// ── tu idea → el Profesor la evalúa ───────────────────────────────────────
+$('form-idea').onsubmit = async ev => {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector('button');
+  const cuerpo = {
+    direccion: f.direccion.value,
+    tesis: f.tesis.value,
+    invalidacion: f.invalidacion.value || null,
+    objetivo: f.objetivo.value || null,
+  };
+  btn.disabled = true; btn.textContent = 'Evaluando…';
+  try{
+    const r = await fetch('/api/propuesta', {method:'POST',
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify(cuerpo)});
+    const d = await r.json();
+    $('resultado-idea').innerHTML = d.error
+      ? `<div class="msg"><pre style="color:var(--rojo)">${esc(d.error)}</pre></div>`
+      : `<div class="msg propuesta"><div class="cabecera"><span>EVALUACIÓN DEL PROFESOR</span></div>
+         <pre>${esc(d.texto)}</pre></div>`;
+    if(!d.error) f.tesis.value = '';
+  } catch(e){
+    $('resultado-idea').innerHTML =
+      `<div class="msg"><pre style="color:var(--rojo)">Sin conexión con el servidor.</pre></div>`;
+  }
+  btn.disabled = false; btn.textContent = 'Que el Profesor la evalúe';
+};
+
+// ── escuela ───────────────────────────────────────────────────────────────
+async function cargarEscuela(){
+  const d = await (await fetch('/api/escuela')).json();
+  let html = `<div class="esc-cab">Progreso: ${d.hechas}/${d.total} lecciones
+    — pulsa una para leerla</div>`;
+  let mod = null;
+  for(const l of d.lecciones){
+    if(l.modulo !== mod){ mod = l.modulo; html += `<div class="esc-mod">${esc(mod)}</div>`; }
+    html += `<div class="esc-item ${l.hecha ? 'hecha' : ''} ${l.actual ? 'actual' : ''}"
+      data-id="${esc(l.id)}">
+      <span class="marca">${l.hecha ? '✓' : ''}</span>
+      <span>${esc(l.titulo)}${l.tiene_tarea ? ' · tarea' : ''}</span></div>`;
+  }
+  $('lista-escuela').innerHTML = html;
+  document.querySelectorAll('.esc-item').forEach(el =>
+    el.onclick = () => abrirLeccion(el.dataset.id));
+}
+
+async function abrirLeccion(id){
+  const d = await (await fetch('/api/escuela/' + encodeURIComponent(id))).json();
+  if(d.error){ $('detalle-leccion').innerHTML =
+    `<div class="msg"><pre style="color:var(--rojo)">${esc(d.error)}</pre></div>`; return; }
+  $('detalle-leccion').innerHTML = `<div class="msg">
+    <div class="cabecera"><span>${esc(d.titulo)}</span></div>
+    <pre>${esc(d.texto)}</pre>
+    <button class="principal" style="margin-top:10px" id="btn-completar">
+      Completar lección</button>
+    <div id="res-completar" style="margin-top:8px"></div></div>`;
+  $('detalle-leccion').scrollIntoView({behavior:'smooth'});
+  $('btn-completar').onclick = async () => {
+    const r = await (await fetch('/api/escuela/' + encodeURIComponent(id) + '/completar',
+      {method:'POST'})).json();
+    $('res-completar').innerHTML =
+      `<pre style="color:${r.ok ? 'var(--verde)' : 'var(--rojo)'}">${esc(r.mensaje)}</pre>`;
+    if(r.ok) cargarEscuela();
+  };
+}
 </script>
 </body>
 </html>
