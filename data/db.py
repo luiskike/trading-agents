@@ -602,6 +602,15 @@ def cerrar_trade_autonomo(
             "motivo_cierre=?, razon_salida=?, slippage_pts=? WHERE id=?",
             (ts, precio_salida, pnl, motivo, razon_salida, slippage_pts, trade_id),
         )
+    # Auditoría de edge continua: tras CADA cierre reevalúa con honestidad si el
+    # motor ya tiene edge medible (IC95% bootstrap + sensibilidad al windfall).
+    # Import perezoso (evita ciclo) y try/except: NUNCA debe afectar el cierre.
+    try:
+        from core.auditoria_edge import registrar_auditoria_tras_cierre
+
+        registrar_auditoria_tras_cierre()
+    except Exception:
+        pass
 
 
 def contar_trades_autonomos_hoy() -> int:

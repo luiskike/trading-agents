@@ -644,17 +644,38 @@ def _trades_cerrados() -> list[dict]:
 
 
 def _anexo_costo_expectativa() -> str | None:
-    ts = _trades_cerrados()
-    if len(ts) < 10:
+    # La media cruda de PnL engaña: una sola operación windfall (p.ej. un take no
+    # vigilado que corrió un finde) la vuelve positiva aunque el sistema sea
+    # break-even. Usa la MISMA auditoría continua que corre tras cada cierre
+    # (core.auditoria_edge) — una sola fuente de verdad. Ver la auditoría
+    # 2026-07-15 en [[project_op76_dejar_correr_ganadores]].
+    from core.auditoria_edge import auditar_edge
+
+    a = auditar_edge()
+    if a is None or a["veredicto"] == "SIN_MUESTRA":
         return None
-    n = len(ts)
-    wins = sum(1 for t in ts if t["pnl"] > 0)
-    exp = sum(t["pnl"] for t in ts) / n
+    if a["veredicto"] == "NEGATIVO":
+        veredicto_ic = "queda enteramente NEGATIVO → el motor pierde dinero"
+    elif a["veredicto"] == "EDGE":
+        veredicto_ic = "excluye el cero por arriba → edge positivo"
+    else:  # SIN_EDGE
+        veredicto_ic = "CRUZA el cero → indistinguible de break-even, sin edge medible"
+    cierre = (
+        "Sobrevive a ambas pruebas y al peaje: señal rara, a mirar con lupa."
+        if a["veredicto"] == "EDGE"
+        else "No pasa: media positiva pero SIN edge real — break-even disfrazado "
+        "de ganador, justo la trampa de la lección 0.2."
+    )
     return (
-        f"El motor lleva {n} trades cerrados en paper: win rate {wins / n:.0%}, "
-        f"expectativa medida {exp:+.0f}$ por operación. Compárala siempre con el "
-        f"peaje (~$3/RT): esa resta es la lección entera. Estos números se "
-        f"actualizan con cada trade que ATLAS cierra."
+        f"El motor lleva {a['n']} trades cerrados en paper: win rate {a['wr']:.0%}, "
+        f"media {a['media']:+.0f}$/op. Pero la media sola miente; se mide con honestidad:\n"
+        f"  · IC95% (bootstrap) de la media: [{a['ci_lo']:+.0f}, {a['ci_hi']:+.0f}]$/op "
+        f"— {veredicto_ic}.\n"
+        f"  · Quita el MAYOR trade y la media cae a {a['media_sin_mayor']:+.0f}$/op "
+        f"(un solo windfall no es un edge).\n"
+        f"Un edge de verdad excluye el cero, sobrevive a quitar su mejor trade y "
+        f"aún supera el peaje (~$3/RT). {cierre} Se recalcula con cada trade que "
+        f"ATLAS cierra."
     )
 
 
