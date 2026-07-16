@@ -22,12 +22,8 @@ endlocal
 echo [ATLAS] Matando procesos Python viejos...
 taskkill /F /IM python.exe /T 2>nul
 timeout /t 3 /nobreak >nul
-echo [ATLAS] Verificando IB Gateway...
-tasklist | findstr /i "ibgateway.exe" >nul 2>&1
-if errorlevel 1 (
-    start "" "C:\ibgateway\ibgateway.exe"
-    timeout /t 15 /nobreak >nul
-)
+echo [ATLAS] Verificando IB Gateway (puerto 4002)...
+call :ensure_gateway
 call :start_watchdog
 echo [ATLAS] Iniciando motor...
 :loop
@@ -44,3 +40,22 @@ goto loop
 echo [ATLAS] Iniciando Watchdog...
 start /min "" venv\Scripts\python.exe core\atlas_watchdog.py
 exit /b
+
+:ensure_gateway
+:: IB Gateway lo arranca IBC como java.exe. NO existe C:\ibgateway\ibgateway.exe
+:: (el .exe real es ibgateway1.exe); buscarlo por nombre fallaba SIEMPRE y lanzar
+:: ese .exe fantasma colgaba el bat con un dialogo "archivo no encontrado" bajo
+:: Task Scheduler (paso el 2026-07-15). Detectar por PUERTO 4002 y, si esta caido,
+:: delegar el arranque CON auto-login a la tarea IBC-Gateway-AutoStart. Nunca
+:: lanzar un .exe a mano.
+netstat -an | findstr /c:":4002" | findstr /c:"LISTENING" >nul 2>&1
+if not errorlevel 1 exit /b 0
+echo [ATLAS] Gateway caido - arrancando IBC-Gateway-AutoStart...
+schtasks /run /tn "IBC-Gateway-AutoStart" >nul 2>&1
+for /l %%i in (1,1,20) do (
+    timeout /t 2 /nobreak >nul
+    netstat -an | findstr /c:":4002" | findstr /c:"LISTENING" >nul 2>&1
+    if not errorlevel 1 exit /b 0
+)
+echo [ATLAS] AVISO: Gateway no levanto en ~40s; el motor ira en modo degradado (yfinance).
+exit /b 0
