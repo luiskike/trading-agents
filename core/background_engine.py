@@ -468,6 +468,7 @@ class BackgroundEngine:
 
             precio_actual = None
             ts = None
+            es_nueva = False  # sin vela 1m nueva por defecto (p.ej. fallback IB)
 
             if df_raw is not None and not df_raw.empty:
                 df_raw = _flatten(df_raw)
