@@ -9,7 +9,7 @@ has been deployed. That result is the point of this repository: the interesting 
 here is the machinery that tells you when you *don't* have an edge.
 
 ```
-Market data → 12 analysis agents → strategy signals → validation harness → [GATE] → execution
+Market data → 11 analysis agents → strategy signals → validation harness → [GATE] → execution
                                                              ↓
                                                     rejected (PF ≈ 1.0)
 ```
@@ -56,7 +56,7 @@ Honest negative results, which are the actual output of the research so far:
 
 ## Architecture
 
-**Analysis layer** — 12 independent agents, each owning one question about market state:
+**Analysis layer** — 11 independent agents, each owning one question about market state:
 technical structure, regime (HMM-based), volatility, volume, session, day type,
 cross-asset correlation, macro context, and risk sizing. Agents implement a common base
 interface and are composable.
@@ -89,7 +89,7 @@ a multi-user web app (Starlette/Uvicorn), and a Streamlit dashboard.
 ## Repository layout
 
 ```
-agents/      12 analysis agents + 5 pluggable strategies
+agents/      11 analysis agents + 5 pluggable strategies
 core/        engine, broker abstraction, scheduler, watchdog, notifications
 training/    backtesting, validation harness, model training, research experiments
 tools/       data ingestion, diagnostics, pattern discovery, MCP server
