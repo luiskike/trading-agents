@@ -61,7 +61,7 @@ modos:
     overnight: false
 obsidian:
   activo: true
-  vault_path: C:\\ATLAS-Knowledge
+  vault_path: C:\\ruta\\a\\tu\\vault
 profesor:
   # Empujón diario por Telegram (09:25 ET, lun-vie) si aún no registraste
   # decisiones con el Profesor — el hábito es la compuerta de las Fases A-C.

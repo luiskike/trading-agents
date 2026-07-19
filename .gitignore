@@ -1,6 +1,18 @@
 # Secretos y entorno
 .env
 
+# Configuracion local (numero de cuenta, rutas de la maquina).
+# Plantilla publica: config.example.yaml
+config.yaml
+
+# Notas de trabajo internas (handoffs, planes por fase, bitacoras de fixes).
+# No forman parte de la documentacion publica del proyecto.
+docs/fase*.md.txt
+docs/fix_*.md.txt
+docs/handoff_*.md
+docs/pendientes_futuros.md.txt
+docs/poblar_obsidian.md.txt
+
 # Estado de runtime de ATLAS (lo escribe el proceso en vivo)
 storage/atlas.log
 storage/atlas.pid
