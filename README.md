@@ -1,5 +1,9 @@
 # Trading Agents — Multi-Agent Research System for Index Futures
 
+[![CI](https://github.com/luiskike/trading-agents/actions/workflows/ci.yml/badge.svg)](https://github.com/luiskike/trading-agents/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)
+
 A multi-agent system that analyzes Nasdaq-100 futures (NQ/MNQ), trades them autonomously
 on a paper account, and — critically — **puts every strategy it discovers through a
 statistical validation harness before any real money is allowed near it.**
