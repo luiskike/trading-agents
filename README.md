@@ -18,6 +18,14 @@ Market data → 11 analysis agents → strategy signals → validation harness �
                                                     rejected (PF ≈ 1.0)
 ```
 
+<p align="center">
+  <img src="docs/img/profesor_app.png" width="460"
+       alt="Profesor ATLAS desktop app: live NQ candlestick chart with regime context and real-time coaching">
+  <br>
+  <em>The Profesor desktop app — live NQ context, regime detection and real-time coaching,
+  built on top of the same engine (UI in Spanish).</em>
+</p>
+
 ---
 
 ## Why this project exists
