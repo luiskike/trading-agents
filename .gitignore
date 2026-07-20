@@ -42,6 +42,8 @@ storage/cripto_*.csv
 
 # Temporales de ediciones interrumpidas
 *.tmp.*
+storage/profesor_app_err.txt
+trading-agentstmp-skills/
 
 # Datos binarios y modelos
 *.db
